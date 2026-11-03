@@ -1008,6 +1008,18 @@ def test_list_exits_unsuccessful_on_unknown_pkg(
     )
 
 
+def test_list_reports_why_the_regex_is_invalid(
+    pixi: Path, tmp_pixi_workspace: Path, dummy_channel_1: str
+) -> None:
+    verify_cli_command([pixi, "init", "--channel", dummy_channel_1, tmp_pixi_workspace])
+
+    verify_cli_command(
+        [pixi, "list", "--manifest-path", tmp_pixi_workspace, "["],
+        ExitCode.FAILURE,
+        stderr_contains=["invalid regex", "unclosed character class"],
+    )
+
+
 def test_pixi_manifest_path(pixi: Path, tmp_pixi_workspace: Path) -> None:
     manifest_path = tmp_pixi_workspace / "pixi.toml"
 

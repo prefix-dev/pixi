@@ -79,7 +79,7 @@ pub enum ListPackagesError {
     PypiTags(#[from] PyPITagError),
 
     #[error("invalid regex")]
-    InvalidRegex,
+    InvalidRegex(#[source] regex::Error),
 }
 
 #[expect(clippy::too_many_arguments)]
@@ -240,7 +240,7 @@ pub async fn list(
 
     // Filter packages by regex if needed
     if let Some(regex) = regex {
-        let regex = regex::Regex::new(&regex).map_err(|_| ListPackagesError::InvalidRegex)?;
+        let regex = regex::Regex::new(&regex).map_err(ListPackagesError::InvalidRegex)?;
         packages_to_output = packages_to_output
             .into_iter()
             .filter(|p| regex.is_match(&p.name))
