@@ -2263,6 +2263,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "cvss"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f7fb220d3ce1b565af39cee5b89e47fd8dd1dab162900ee4363c8ee4169ee8a2"
+
+[[package]]
 name = "darling"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2582,7 +2588,7 @@ dependencies = [
  "libc",
  "option-ext",
  "redox_users",
- "windows-sys 0.61.2",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -5825,6 +5831,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "osv_client"
+version = "0.1.0"
+dependencies = [
+ "astral-reqwest-middleware",
+ "axum",
+ "osv_protocol",
+ "pixi_audit_test_support",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "osv_protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "outref"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6495,6 +6525,41 @@ dependencies = [
  "uv-redacted",
  "uv-types",
  "which",
+]
+
+[[package]]
+name = "pixi_audit"
+version = "0.1.0"
+dependencies = [
+ "astral-reqwest-middleware",
+ "axum",
+ "cvss",
+ "futures",
+ "osv_client",
+ "osv_protocol",
+ "pixi_audit_test_support",
+ "rattler_conda_types",
+ "rattler_lock",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "threat_feeds",
+ "tokio",
+ "url",
+ "uv-normalize",
+ "uv-pep440",
+]
+
+[[package]]
+name = "pixi_audit_test_support"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "osv_protocol",
+ "serde_json",
+ "tokio",
+ "url",
 ]
 
 [[package]]
@@ -11631,6 +11696,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f60246a4944f24f6e018aa17cdeffb7818b76356965d03b07d6a9886e8962185"
 dependencies = [
  "cfg-if 1.0.4",
+]
+
+[[package]]
+name = "threat_feeds"
+version = "0.1.0"
+dependencies = [
+ "astral-reqwest-middleware",
+ "axum",
+ "osv_client",
+ "pixi_audit_test_support",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
 ]
 
 [[package]]
