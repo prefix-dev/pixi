@@ -277,6 +277,11 @@ fn collapse_consecutive_stars(input: &str) -> String {
 pub enum PixiPlatformError {
     #[error("You tried to add a virtual package into a special subdir platform")]
     IsSubdirPlatform,
+    #[error("Cannot name a platform '{name}' (a conda subdir) while targeting subdir '{subdir}'")]
+    SubdirNameMismatch {
+        name: PixiPlatformName,
+        subdir: Subdir,
+    },
     #[error("`__cuda_arch` requires `__cuda` to be declared as well")]
     CudaArchRequiresCuda,
     #[error("`__amdgpu_arch` requires `__amdgpu` to be declared as well")]
@@ -315,6 +320,22 @@ fn check_gpu_arch_coupling(declared: &[GenericVirtualPackage]) -> Result<(), Pix
     if has("__amdgpu_arch") && !has("__amdgpu") {
         return Err(PixiPlatformError::AmdGpuArchRequiresAmdGpu);
     }
+    Ok(())
+}
+
+/// Rejects any subdir name unless it matches the platform's own subdir.
+fn reject_mismatched_subdir_name(
+    name: &PixiPlatformName,
+    subdir: Subdir,
+) -> Result<(), PixiPlatformError> {
+    let name_is_subdir = Subdir::from_str(name.as_str()).is_ok();
+    if name_is_subdir && name.as_str() != subdir.as_str() {
+        return Err(PixiPlatformError::SubdirNameMismatch {
+            name: name.clone(),
+            subdir,
+        });
+    }
+
     Ok(())
 }
 
@@ -395,6 +416,8 @@ impl PixiPlatform {
     }
 
     pub fn set_name(&mut self, name: PixiPlatformName) -> Result<(), PixiPlatformError> {
+        reject_mismatched_subdir_name(&name, self.subdir)?;
+
         // A platform without virtual packages must always be named after its
         // subdir, so a bare subdir-platform can't be renamed, and a VP-bearing
         // one can't be renamed onto its own subdir name.
@@ -470,6 +493,7 @@ impl PixiPlatform {
         subdir: Subdir,
         declared_virtual_packages: Vec<GenericVirtualPackage>,
     ) -> Result<Self, PixiPlatformError> {
+        reject_mismatched_subdir_name(&name, subdir)?;
         if name.as_str() == subdir.as_str()
             && declared_virtual_packages != subdir_default_virtual_packages(subdir)
         {
@@ -693,10 +717,6 @@ impl PixiPlatform {
         if was_auto {
             // Recompute the synthesised name from the new subdir + VPs.
             self.name = synthesized_name(self.subdir, declared)?;
-        } else if self.name.as_str() == self.subdir.as_str() {
-            // A preserved custom name that now equals the subdir while VPs
-            // remain would forge an illegal subdir-platform.
-            return Err(PixiPlatformError::IsSubdirPlatform);
         }
 
         Ok(())
@@ -1944,20 +1964,6 @@ mod tests {
     }
 
     #[test]
-    fn apply_edit_rejected_when_subdir_starts_matching_name() {
-        // Renaming the subdir onto the platform's own name while it still
-        // carries virtual packages would forge an illegal subdir-platform.
-        let mut p = make_platform("linux-64", Subdir::Win64, vec![gvp("__cuda", "12.0")]);
-        let err = p
-            .apply_edit(PlatformEdit {
-                set_subdir: Some(Subdir::Linux64),
-                ..Default::default()
-            })
-            .unwrap_err();
-        assert!(matches!(err, PixiPlatformError::IsSubdirPlatform));
-    }
-
-    #[test]
     fn apply_edit_set_subdir_changes_only_subdir() {
         let mut p = make_platform("gpu-linux", Subdir::Linux64, vec![gvp("__cuda", "12.0")]);
         p.apply_edit(PlatformEdit {
@@ -1997,6 +2003,17 @@ mod tests {
             .set_name(PixiPlatformName::try_from("linux-64").unwrap())
             .unwrap_err();
         assert!(matches!(err, PixiPlatformError::IsSubdirPlatform));
+    }
+
+    #[test]
+    fn set_name_rejected_on_subdir_name_mismatch() {
+        let mut p = make_platform("custom", Subdir::Linux64, vec![]);
+        let err = p
+            .set_name(PixiPlatformName::try_from("win-64").unwrap())
+            .unwrap_err();
+        assert!(
+            matches!(err, PixiPlatformError::SubdirNameMismatch { name, subdir } if name.as_str() == "win-64" && subdir == Subdir::Linux64)
+        );
     }
 
     #[test]
@@ -2076,6 +2093,22 @@ mod tests {
         assert!(
             matches!(err, PixiPlatformNameError::TooLong { .. }),
             "expected TooLong, got {err:?}",
+        );
+    }
+
+    #[test]
+    fn new_rejects_subdir_name_mismatch() {
+        let res = PixiPlatform::new("linux-64".try_into().unwrap(), Subdir::Win64, vec![]);
+        let err = res.unwrap_err();
+        assert!(
+            matches!(err, PixiPlatformError::SubdirNameMismatch { name, subdir} if name.as_str() == "linux-64" && subdir == Subdir::Win64)
+        );
+
+        let res =
+            PixiPlatform::new_with_defaults("linux-64".try_into().unwrap(), Subdir::Win64, vec![]);
+        let err = res.unwrap_err();
+        assert!(
+            matches!(err, PixiPlatformError::SubdirNameMismatch { name, subdir} if name.as_str() == "linux-64" && subdir == Subdir::Win64)
         );
     }
 
