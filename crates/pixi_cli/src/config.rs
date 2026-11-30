@@ -1150,6 +1150,8 @@ fn render_describe(
             }
         }
     }
+    // `config list` prints the output with a newline of its own.
+    out.pop();
     Ok(out)
 }
 
