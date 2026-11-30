@@ -176,18 +176,24 @@ async fn latest_version(
         .into_diagnostic()
         .wrap_err_with(|| format!("failed to fetch {url}"))?;
     if !response.status().is_success() {
-        miette::bail!("{url} returned {}", response.status())
+        miette::bail!("{url} returned {}", response.status());
     }
     let final_url = response.url();
     let mut segments = final_url.path_segments().into_iter().flatten().rev();
     match (segments.next(), segments.next()) {
         // /latest redirect took us back to /releases instead of /tag/vX.Y.Z
-        (Some("releases"), _) => miette::bail!("{url} does not contain any releases"),
+        (Some("releases"), _) => {
+            miette::bail!("{url} does not contain any releases");
+        }
         (Some(tag), Some("tag")) => match tag.strip_prefix('v') {
             Some(version) => Version::from_str(version).into_diagnostic(),
-            None => miette::bail!("tag name '{tag}' must start with 'v'"),
+            None => {
+                miette::bail!("tag name '{tag}' must start with 'v'");
+            }
         },
-        _ => miette::bail!("{url} redirected to {final_url}, which is not a release tag"),
+        _ => {
+            miette::bail!("{url} redirected to {final_url}, which is not a release tag");
+        }
     }
 }
 
@@ -229,7 +235,7 @@ async fn fetch_release_notes(
             release_response.body.trim()
         ))
     } else {
-        miette::bail!("Status code {}", response.status())
+        miette::bail!("Status code {}", response.status());
     }
 }
 
@@ -262,7 +268,7 @@ pub async fn execute(args: Args, global_options: &GlobalOptions) -> miette::Resu
     if let Some(ref url) = args.from_url
         && let Err(err) = Url::parse(url)
     {
-        miette::bail!("URL: {}. Url validation failed: {}", url, err)
+        miette::bail!("URL: {}. Url validation failed: {}", url, err);
     }
 
     // A single client serves every request so TLS, proxy, and auth settings
@@ -555,7 +561,7 @@ pub async fn execute_stub(_: Args, _: &GlobalOptions) -> miette::Result<()> {
     let message = option_env!("PIXI_SELF_UPDATE_DISABLED_MESSAGE");
     miette::bail!(
         message.unwrap_or("This version of pixi was built without self-update support. Please use your package manager to update pixi.")
-    )
+    );
 }
 
 #[cfg(test)]
