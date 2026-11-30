@@ -24,6 +24,7 @@ use crate::{
     GetFeatureError, KnownPreviewFlag, PixiPlatform, PixiPlatformError, PixiPlatformName,
     PlatformEdit, PlatformMove, Preview, PrioritizedChannel, PyPiConstraints,
     PypiDependencyLocation, SpecType, TargetSelector, Task, TaskName, TomlError, WorkspaceTarget,
+    channel::channel_identity,
     consts,
     environment::{Environment, EnvironmentName, NewEnvironment},
     environments::Environments,
@@ -1852,7 +1853,7 @@ impl WorkspaceManifestMut<'_> {
             .map(|channel| {
                 let key = channel_identity(&channel.channel);
                 let channel = match requested.get(&key) {
-                    Some(requested) => merge_channel_metadata(channel, requested),
+                    Some(requested) => channel.merge_metadata(requested),
                     None => channel.clone(),
                 };
                 (key, channel)
@@ -1985,32 +1986,28 @@ impl WorkspaceManifestMut<'_> {
             self.workspace.feature_mut(feature_name)?.channels_mut()
         };
         // Get the channels to remove, while checking if they exist
-        let to_remove: IndexSet<_> = channels
+        let to_remove: IndexSet<NamedChannelOrUrl> = channels
             .into_iter()
             .map(|c| {
+                let key = channel_identity(&c.channel);
                 current
                     .iter()
-                    .position(|x| x.channel.to_string() == c.channel.to_string())
+                    .any(|x| channel_identity(&x.channel) == key)
+                    .then_some(key)
                     .ok_or_else(|| RemoveChannelsError::NotFound(c.channel.clone()))
-                    .map(|_| c.channel.to_string())
             })
             .collect::<Result<_, _>>()?;
 
-        let retained: IndexSet<_> = current
-            .iter()
-            .filter(|channel| !to_remove.contains(&channel.channel.to_string()))
-            .cloned()
-            .collect();
-
         // Remove channels from the manifest
-        current.retain(|c| retained.contains(c));
+        current.retain(|c| !to_remove.contains(&channel_identity(&c.channel)));
 
         // And from the TOML document. Retain-and-filter (rather than
         // clear-and-rebuild) so the remaining entries keep their formatting.
         let channels = self.document.get_array_mut("channels", feature_name)?;
         pixi_toml_edit::retain_array_elements(channels, |item| {
             channel_array_element_name(item)
-                .is_none_or(|name| !to_remove.contains(&normalized_channel_name(name)))
+                .and_then(|name| NamedChannelOrUrl::from_str(name).ok())
+                .is_none_or(|channel| !to_remove.contains(&channel_identity(&channel)))
         });
 
         Ok(())
@@ -2220,19 +2217,6 @@ fn channel_array_element_name(item: &Value) -> Option<&str> {
     }
 }
 
-/// Returns `existing` with the metadata that `requested` specifies, keeping
-/// the existing metadata that `requested` omits.
-fn merge_channel_metadata(
-    existing: &PrioritizedChannel,
-    requested: &PrioritizedChannel,
-) -> PrioritizedChannel {
-    PrioritizedChannel {
-        channel: existing.channel.clone(),
-        priority: requested.priority.or(existing.priority),
-        exclude_newer: requested.exclude_newer.or(existing.exclude_newer),
-    }
-}
-
 /// Writes the metadata that `requested` specifies into an existing `channels`
 /// array element, turning a bare string into an inline table if needed. The
 /// element keeps its spelling, decor and other keys.
@@ -2262,29 +2246,6 @@ fn update_channel_metadata(item: &mut Value, requested: &PrioritizedChannel) {
             exclude_newer.to_string().into(),
         );
     }
-}
-
-/// The identity of a channel when adding channels: URLs compare without a
-/// trailing slash, paths and names by equality.
-fn channel_identity(channel: &NamedChannelOrUrl) -> NamedChannelOrUrl {
-    match channel {
-        NamedChannelOrUrl::Url(url) => {
-            let mut url = url.clone();
-            let path = url.path().trim_end_matches('/').to_string();
-            url.set_path(&path);
-            NamedChannelOrUrl::Url(url)
-        }
-        _ => channel.clone(),
-    }
-}
-
-/// Normalizes a raw channel string from the TOML document so it compares
-/// equal to the display form of a parsed channel (e.g. URLs lose their
-/// trailing slash and get a lowercased host).
-fn normalized_channel_name(name: &str) -> String {
-    NamedChannelOrUrl::from_str(name)
-        .map(|channel| channel.to_string())
-        .unwrap_or_else(|_| name.to_string())
 }
 
 /// Error for adding a platform whose (subdir, customised virtual packages)
@@ -5202,6 +5163,34 @@ platforms = ["linux-64"]
         name = "foo"
         channels = []
         platforms = ["linux-64"]
+        "#);
+    }
+
+    /// Removing a channel matches it the same way adding does, so a path
+    /// with a trailing slash and a URL with a query string are found even
+    /// when the manifest spells them differently.
+    #[test]
+    fn test_remove_channel_matches_add_identity() {
+        let file_contents = r#"[workspace]
+name = "foo"
+channels = ["z", "./local", "https://repo.example.com/ch?t=1"]
+platforms = []
+"#;
+        let mut workspace = parse_pixi_toml(file_contents);
+        let mut manifest = workspace.editable();
+        manifest
+            .remove_channels(
+                named_channels(&["./local/", "https://repo.example.com/ch/?t=1"]),
+                &FeatureName::Default,
+            )
+            .unwrap();
+
+        assert_eq!(channel_names(&manifest), ["z"]);
+        assert_snapshot!(manifest.document.to_string(), @r#"
+        [workspace]
+        name = "foo"
+        channels = ["z"]
+        platforms = []
         "#);
     }
 
