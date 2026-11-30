@@ -305,7 +305,7 @@ impl MojoBinConfig {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct MojoPkgConfig {
-    /// Name to give the Mojo package (`.mojoc` for current compilers, `.mojopkg` for legacy compilers).
+    /// Name of the directory the package sources are installed to under `lib/mojo`.
     ///
     /// This will default to the name of the project, any dashes will
     /// be replaced with `_`.
@@ -318,10 +318,6 @@ pub struct MojoPkgConfig {
     /// - `<manifest_root>/<package_name>/__init__.mojo`
     /// - `<manifest_root>/src/__init__.mojo`
     pub path: Option<String>,
-
-    /// Extra args to pass to the compiler.
-    #[serde(default, rename(serialize = "extra_args"))]
-    pub extra_args: Option<Vec<String>>,
 }
 
 impl MojoPkgConfig {
@@ -362,7 +358,6 @@ impl MojoPkgConfig {
                 Some(Self {
                     name: Some(package_name.to_owned()),
                     path: path.map(|p| p.display().to_string()),
-                    ..Default::default()
                 }),
                 true,
             ))
@@ -402,17 +397,7 @@ impl MojoPkgConfig {
             self.path.clone()
         };
 
-        let extra_args = if target_config.extra_args.is_some() {
-            target_config.extra_args.clone()
-        } else {
-            self.extra_args.clone()
-        };
-
-        Ok(Self {
-            name,
-            path,
-            extra_args,
-        })
+        Ok(Self { name, path })
     }
 }
 
@@ -597,7 +582,6 @@ mod tests {
         config: Some(MojoPkgConfig {
             name: Some("mypackage".to_string()),
             path: Some("custom/path".to_string()),
-            extra_args: Some(vec!["-O3".to_string()]),
         }),
         init_file: None,
         expected: ExpectedPkgResult::Success { name: Some("mypackage"), autodetected: false }
@@ -633,10 +617,9 @@ mod tests {
                     let pkg = pkg.unwrap();
                     assert_eq!(pkg.name, Some(expected_name.to_string()));
 
-                    // For the custom config case, check the custom path and args
+                    // For the custom config case, check the custom path
                     if expected_name == "mypackage" {
                         assert_eq!(pkg.path, Some("custom/path".to_string()));
-                        assert_eq!(pkg.extra_args, Some(vec!["-O3".to_string()]));
                     } else if let Some((dir, _)) = test_case.init_file {
                         assert_eq!(
                             pkg.path,

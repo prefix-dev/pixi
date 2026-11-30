@@ -18,7 +18,7 @@ use rattler_build_recipe::stage0::{
     SingleOutputRecipe, Value,
 };
 use rattler_build_types::NormalizedKey;
-use rattler_conda_types::{ChannelUrl, Subdir};
+use rattler_conda_types::{ChannelUrl, NoArchType, Subdir};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
@@ -86,8 +86,14 @@ impl GenerateRecipe for MojoGenerator {
             accelerator::configure_recipe(&mut generated_recipe.recipe)?;
         }
 
-        let needs_compiler_pin = !accelerator_variants_enabled
-            && (pkg.is_some() || bins.as_ref().is_some_and(|bins| !bins.is_empty()));
+        let has_bins = bins.as_ref().is_some_and(|bins| !bins.is_empty());
+        if !has_bins {
+            // Libraries ship their `.mojo` sources, which work on every platform.
+            generated_recipe.recipe.build.noarch =
+                Some(Value::new_concrete(NoArchType::generic(), None));
+        }
+
+        let needs_compiler_pin = !accelerator_variants_enabled && has_bins;
         let requirements = &mut generated_recipe.recipe.requirements;
         if needs_compiler_pin && let Some(targets) = &model.targets {
             // Run pins prefer host records. Align host with build when a build compiler is declared.
@@ -128,7 +134,7 @@ impl GenerateRecipe for MojoGenerator {
         }
 
         if needs_compiler_pin {
-            // Libraries require the producing compiler; binaries also need its shared runtime.
+            // Binaries need the shared runtime of the compiler that built them.
             // TODO: Pin only the runtime for binaries once Modular ships it separately from `mojo-compiler`.
             requirements.run.push(Item::Value(accelerator::template(
                 "${{ pin_compatible('mojo-compiler', exact=True) }}",
@@ -314,12 +320,12 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case(Subdir::Linux64, false, None, 1)]
+    #[case(Subdir::Linux64, false, None, 0)]
     #[case(Subdir::OsxArm64, true, None, 1)]
     #[case(Subdir::Linux64, true, Some("unix"), 1)]
-    #[case(Subdir::Linux64, false, Some("osx"), 0)]
+    #[case(Subdir::Linux64, true, Some("osx"), 0)]
     #[tokio::test]
-    async fn test_library_pins_build_compiler(
+    async fn test_binaries_pin_build_compiler(
         #[case] platform: Subdir,
         #[case] with_binary: bool,
         #[case] compiler_condition: Option<&str>,
@@ -374,7 +380,6 @@ mod tests {
                 pkg: Some(MojoPkgConfig {
                     name: Some("foobar".into()),
                     path: Some("src".into()),
-                    extra_args: None,
                 }),
                 ..Default::default()
             }
@@ -404,8 +409,10 @@ mod tests {
             .evaluate(&EvaluationContext::for_platform(platform))
             .unwrap();
 
+        // Libraries ship sources, so only packages with binaries are arch-specific and pinned.
+        assert_eq!(generated_recipe.recipe.build.noarch.is_some(), !with_binary);
         assert_eq!(requirements.host.len(), host_pins);
-        assert_eq!(requirements.run.len(), 2);
+        assert_eq!(requirements.run.len(), 1 + usize::from(with_binary));
         assert_eq!(requirements.run[0].to_string(), "boltons");
         for dependency in requirements.host.iter().chain(&requirements.run[1..]) {
             let Dependency::PinCompatible(pin) = dependency else {
@@ -437,7 +444,6 @@ mod tests {
                     pkg: Some(MojoPkgConfig {
                         name: Some(String::from("lib")),
                         path: Some(String::from("src/foobar")),
-                        extra_args: None,
                     }),
                     ..Default::default()
                 },
@@ -485,9 +491,51 @@ mod tests {
             "script should use absolute bin path:\n{script}"
         );
         assert!(
-            script.contains(&format!("\"{pkg_path}\"")),
+            script.contains(&format!("\"{pkg_path}/.\"")),
             "script should use absolute pkg path:\n{script}"
         );
+    }
+
+    #[tokio::test]
+    async fn test_library_installs_sources() {
+        let project_model = project_fixture!({"name": "foobar", "version": "0.1.0"});
+        let generated_recipe = MojoGenerator::default()
+            .generate_recipe(
+                &project_model,
+                &MojoBackendConfig {
+                    pkg: Some(MojoPkgConfig {
+                        name: Some(String::from("probe")),
+                        path: Some(String::from("/work/src")),
+                    }),
+                    ..Default::default()
+                },
+                PathBuf::from("/work"),
+                Subdir::Linux64,
+                None,
+                &HashSet::new(),
+                vec![],
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+
+        let content = generated_recipe
+            .recipe
+            .build
+            .plan
+            .script()
+            .unwrap()
+            .content
+            .clone()
+            .unwrap();
+        let script = content.iter().next().unwrap().as_value().unwrap();
+        insta::assert_snapshot!(script.as_concrete().unwrap(), @r#"
+        mkdir -p "$PREFIX/lib/mojo/probe"
+        cp -R "/work/src/." "$PREFIX/lib/mojo/probe/"
+        "#);
     }
 
     #[tokio::test]

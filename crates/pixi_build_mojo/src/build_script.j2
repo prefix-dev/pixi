@@ -1,6 +1,6 @@
 {# - Set up common variables -#}
 {%- set library_prefix = "$PREFIX" -%}
-
+{% if bins %}
 # Match pin_compatible's host-first compiler selection.
 MOJO_COMPILER=mojo
 if [[ -x "{{ library_prefix }}/bin/mojo" ]]; then
@@ -16,7 +16,6 @@ export MODULAR_CACHE_DIR="$SRC_DIR/.mojo-cache"
 {% endif %}
 
 {#- Build any binaries -#}
-{% if bins %}
 mkdir -p "{{ library_prefix }}/bin"
 mojo_build_args=()
 {% if accelerator_variants_enabled %}
@@ -49,16 +48,8 @@ esac
 {% endfor %}
 {% endif %}
 
-{#- Build pkg -#}
+{#- Install pkg sources -#}
 {% if pkg %}
-# Mojo v1.0 renamed `mojo package` to `mojo precompile`; probe which subcommand the installed compiler supports
-if "$MOJO_COMPILER" precompile --help >/dev/null 2>&1; then
-    MOJO_PKG_CMD=precompile
-    MOJO_PKG_EXT=mojoc
-else
-    MOJO_PKG_CMD=package
-    MOJO_PKG_EXT=mojopkg
-fi
-mkdir -p {{ library_prefix }}/lib/mojo
-"$MOJO_COMPILER" $MOJO_PKG_CMD {{ pkg.extra_args | join(" ") }} "{{ pkg.path }}" -o {{ library_prefix }}/lib/mojo/{{ pkg.name }}.$MOJO_PKG_EXT
+mkdir -p "{{ library_prefix }}/lib/mojo/{{ pkg.name }}"
+cp -R "{{ pkg.path }}/." "{{ library_prefix }}/lib/mojo/{{ pkg.name }}/"
 {% endif %}
