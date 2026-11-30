@@ -188,17 +188,34 @@ Write-Host "Getting it from this url: $(Mask-Credentials $DOWNLOAD_URL)"
 Write-Host "The binary will be installed into '$BinDir'"
 
 $TEMP_FILE = [System.IO.Path]::GetTempFileName()
+$ZIP_FILE = $TEMP_FILE + ".zip"
 $webClient = New-Object System.Net.WebClient
 
 try {
-    $webClient.DownloadFile($DOWNLOAD_URL, $TEMP_FILE)
+    $MaxAttempts = 5
+    for ($Attempt = 1; ; $Attempt++) {
+        try {
+            $webClient.DownloadFile($DOWNLOAD_URL, $TEMP_FILE)
+            break
+        } catch {
+            # Client errors such as 404 or 401 won't go away on retry, except 408 and 429
+            $WebException = $_.Exception
+            while ($WebException -and $WebException -isnot [System.Net.WebException]) {
+                $WebException = $WebException.InnerException
+            }
+            $StatusCode = if ($WebException -and $WebException.Response) { [int] $WebException.Response.StatusCode } else { 0 }
+            $IsClientError = $StatusCode -ge 400 -and $StatusCode -lt 500 -and $StatusCode -notin 408, 429
+            if ($Attempt -ge $MaxAttempts -or $IsClientError) { throw }
+            Write-Host "Download failed (attempt $Attempt/$MaxAttempts), retrying in 5 seconds..."
+            Start-Sleep -Seconds 5
+        }
+    }
 
     # Create the install dir if it doesn't exist
     if (!(Test-Path -Path $BinDir)) {
         New-Item -ItemType Directory -Path $BinDir | Out-Null
     }
 
-    $ZIP_FILE = $TEMP_FILE + ".zip"
     Rename-Item -Path $TEMP_FILE -NewName $ZIP_FILE
 
     # Extract pixi from the downloaded zip file
@@ -208,7 +225,8 @@ try {
     exit 1
 } finally {
     $webClient.Dispose()
-    Remove-Item -Path $ZIP_FILE
+    # Depending on where it failed, the download is at either path
+    Remove-Item -Path $TEMP_FILE, $ZIP_FILE -ErrorAction SilentlyContinue
 }
 
 # Send an anonymous installation ping (best-effort, never fails the install).
