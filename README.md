@@ -269,7 +269,7 @@ Usage: pixi [OPTIONS] [COMMAND]
 Commands:
   add         Add dependencies to the workspace [alias: a]
   auth        Login to prefix.dev or anaconda.org servers to access private channels
-  clean       Remove everything pixi generated in the current workspace
+  clean       Remove installed environments and/or caches
   completion  Generate a shell completion script
   config      Manage configuration
   exec        Run a command in a temporary environment [alias: x]

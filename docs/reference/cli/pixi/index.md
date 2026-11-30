@@ -16,7 +16,7 @@ pixi [OPTIONS] [COMMAND]
 |---------|-------------|
 | [`add`](add.md) | Add dependencies to the workspace |
 | [`auth`](auth/index.md) | Login to prefix.dev or anaconda.org servers to access private channels |
-| [`clean`](clean/index.md) | Remove everything pixi generated in the current workspace |
+| [`clean`](clean/index.md) | Remove installed environments and/or caches |
 | [`completion`](completion.md) | Generate a shell completion script |
 | [`config`](config/index.md) | Manage configuration |
 | [`exec`](exec.md) | Run a command in a temporary environment |

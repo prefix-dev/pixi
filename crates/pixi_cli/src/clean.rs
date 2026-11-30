@@ -33,16 +33,16 @@ pub enum Command {
     Cache(CacheArgs),
 }
 
-/// Remove everything pixi generated in the current workspace.
+/// Remove installed environments and/or caches.
 ///
-/// This command removes the information in the `.pixi` folder, i.e. the
-/// installed environments, task and activation caches, and build artifacts.
+/// The command `pixi clean` removes the information in the `.pixi` folder, i.e.
+/// the installed environments, task and activation caches, and build artifacts.
 /// Use options to only remove selected parts.
 ///
-/// Manifest and lock file are not changed. All removed parts will be
+/// Manifest and lock file are not changed. All removed parts can be
 /// regenerated from them as needed.
 ///
-/// Use the `cache` subcommand to clean the cache.
+/// The command `pixi clean cache` cleans the global caches.
 #[derive(Parser, Debug)]
 pub struct Args {
     #[clap(flatten)]
