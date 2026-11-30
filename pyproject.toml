@@ -131,3 +131,4 @@ include = ["docs/**", "examples/**"]
 [tool.ty.overrides.rules]
 missing-attribute = "ignore"
 import-not-found = "ignore"
+missing-module-member = "ignore"

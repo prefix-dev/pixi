@@ -18,8 +18,8 @@ use itertools::{Either, Itertools};
 use ordermap::OrderSet;
 use pixi_install_pypi::{LockedPypiRecord, UnresolvedPypiRecord};
 use pixi_manifest::{
-    EnvironmentName, HasWorkspaceManifest, PixiPlatform, PixiPlatformName, SolveStrategy,
-    pypi::pypi_options::PypiOptions,
+    EnvironmentName, HasWorkspaceManifest, PixiPlatform, PixiPlatformName, PyPiConstraints,
+    SolveStrategy, pypi::pypi_options::PypiOptions,
 };
 use pixi_pypi_spec::PixiPypiSpec;
 use pixi_record::{LockedGitUrl, PixiRecord};
@@ -44,14 +44,14 @@ use rattler_lock::{
 };
 use typed_path::Utf8TypedPathBuf;
 use url::Url;
-use uv_cache_key::RepositoryUrl;
+use uv_cache_key::GitUpstreamUrl;
 use uv_client::{RegistryClient, RegistryClientBuilder};
 use uv_configuration::{Constraints, DependencyModifiers, Overrides};
 use uv_distribution::DistributionDatabase;
 use uv_distribution_types::{
-    BuiltDist, ConfigSettings, DependencyMetadata, Diagnostic, Dist, FileLocation,
-    IndexCapabilities, IndexUrl, MetadataHashPolicy, Name, RequirementSource, RequiresPython,
-    Resolution, ResolvedDist, SourceDist, ToUrlError,
+    BuiltDist, CanonicalFileLocation, ConfigSettings, DependencyMetadata, Diagnostic, Dist,
+    FileLocation, IndexCapabilities, IndexUrl, MetadataHashPolicy, Name, RequirementSource,
+    RequiresPython, Resolution, ResolvedDist, SourceDist, ToUrlError,
 };
 use uv_git::RepositoryReference;
 use uv_install_wheel::LinkMode;
@@ -205,6 +205,13 @@ pub enum SolveError {
         source: AsPep508Error,
     },
 
+    #[error("failed to convert pypi constraint '{name}' to a uv requirement")]
+    PypiConstraint {
+        name: String,
+        #[source]
+        source: AsPep508Error,
+    },
+
     #[error(transparent)]
     PythonVersion(#[from] uv_pep440::VersionParseError),
 
@@ -335,6 +342,7 @@ pub async fn resolve_pypi(
     context: UvResolutionContext,
     pypi_options: &PypiOptions,
     dependencies: IndexMap<uv_normalize::PackageName, OrderSet<PixiPypiSpec>>,
+    pypi_constraints: PyPiConstraints,
     locked_pixi_records: &[PixiRecord],
     locked_pypi_packages: &[UnresolvedPypiRecord],
     platform: PixiPlatformName,
@@ -435,7 +443,7 @@ pub async fn resolve_pypi(
             specs.iter().filter_map(|spec| {
                 let git_spec = spec.source.as_git()?;
                 let git_url = GitUrlWithPrefix::from(&git_spec.git);
-                let repository_url = RepositoryUrl::new(git_url.to_display_safe_url());
+                let repository_url = GitUpstreamUrl::new(git_url.to_display_safe_url());
                 let git_ref = git_spec
                     .rev
                     .as_ref()
@@ -467,7 +475,7 @@ pub async fn resolve_pypi(
 
                 let display_safe_url = uv_redacted::SafeUrl::from_url(pinned_git_spec.git.clone());
 
-                let repository_url = RepositoryUrl::new(display_safe_url);
+                let repository_url = GitUpstreamUrl::new(display_safe_url);
                 let reference = RepositoryReference {
                     url: repository_url,
                     reference: uv_reference,
@@ -590,6 +598,18 @@ pub async fn resolve_pypi(
         })
         .transpose()?
         .unwrap_or_default();
+
+    let pypi_constraints = pypi_constraints
+        .iter_specs()
+        .map(|(name, spec)| {
+            as_uv_req(spec, name.as_normalized().as_ref(), project_root).map_err(|source| {
+                SolveError::PypiConstraint {
+                    name: name.as_source().to_string(),
+                    source,
+                }
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
 
     // Lock-time resolution creates the lock file; there are no locked
     // digests to verify against yet.
@@ -782,7 +802,8 @@ pub async fn resolve_pypi(
 
     let resolver_env = ResolverEnvironment::specific(marker_environment.clone().into());
 
-    let constraints = Constraints::from_requirements(constraints.iter().cloned());
+    let constraints =
+        Constraints::from_requirements(constraints.into_iter().chain(pypi_constraints));
 
     // Pixi does not exclude any dependencies.
     let modifiers = DependencyModifiers::new(
@@ -983,7 +1004,7 @@ pub enum GetUrlOrPathError {
 /// coming from a registry index or a `--find-links` path
 fn get_url_or_path(
     index_url: &IndexUrl,
-    file_location: &FileLocation,
+    file_location: &CanonicalFileLocation,
     abs_project_root: &Path,
 ) -> Result<UrlOrPath, GetUrlOrPathError> {
     const RELATIVE_BASE: &str = "./";
@@ -994,14 +1015,18 @@ fn get_url_or_path(
             let url = match file_location {
                 // Normal case, can be something like:
                 // https://files.pythonhosted.org/packages/12/90/3c9ff0512038035f59d279fddeb79f5f1eccd8859f06d6163c58798b9487/certifi-2024.8.30-py3-none-any.whl
-                FileLocation::AbsoluteUrl(url) => {
+                FileLocation::AbsoluteUrl { 0: url, .. } => {
                     UrlOrPath::Url(Url::from_str(url.as_ref()).map_err(|_| {
                         GetUrlOrPathError::InvalidAbsolutePath(PathBuf::from(url.to_string()))
                     })?)
                 }
                 // This happens when it is relative to the non-standard index
                 // because we only lock absolute URLs, we need to join with the base
-                FileLocation::RelativeUrl(base, relative) => {
+                FileLocation::RelativeUrl {
+                    0: base,
+                    1: relative,
+                    ..
+                } => {
                     let base = Url::from_str(base)
                         .map_err(|_| GetUrlOrPathError::InvalidBaseUrl(base.to_string()))?;
                     let url = base.join(relative).map_err(|_| {
@@ -1019,7 +1044,7 @@ fn get_url_or_path(
             let url = match file_location {
                 // Okay we would have something like:
                 // file:///home/user/project/dist/certifi-2024.8.30-py3-none-any.whl
-                FileLocation::AbsoluteUrl(url) => {
+                FileLocation::AbsoluteUrl { 0: url, .. } => {
                     // Convert to a relative path from the base path
                     let absolute = url
                         .to_url()?
@@ -1046,7 +1071,11 @@ fn get_url_or_path(
                 }
                 // This happens when it is relative to the non-standard index
                 // location on disk.
-                FileLocation::RelativeUrl(base, relative) => {
+                FileLocation::RelativeUrl {
+                    0: base,
+                    1: relative,
+                    ..
+                } => {
                     // base is a file:// url, but we need to convert it to a path
                     // This is the same logic as the `AbsoluteUrl` case
                     // basically but we just make an absolute path first
@@ -1149,7 +1178,7 @@ async fn lock_pypi_packages(
                                 .map_err(LockPypiPackagesError::RegistryDistHashes)?;
                             let url_or_path = get_url_or_path(
                                 &best_wheel.index,
-                                &best_wheel.file.url,
+                                &best_wheel.file.location,
                                 abs_project_root,
                             )
                             .map_err(LockPypiPackagesError::RegistryDistLocation)?;
@@ -1250,7 +1279,7 @@ async fn lock_pypi_packages(
                         SourceDist::Registry(reg) => {
                             locked_packages.push(wheel(
                                 metadata,
-                                get_url_or_path(&reg.index, &reg.file.url, abs_project_root)
+                                get_url_or_path(&reg.index, &reg.file.location, abs_project_root)
                                     .map_err(LockPypiPackagesError::RegistrySdistLocation)?,
                                 hash,
                                 Some((*reg.index).clone().into_unsafe_url()),
