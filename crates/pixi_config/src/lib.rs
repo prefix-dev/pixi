@@ -51,6 +51,18 @@ static CONFIG_OPTION_DESCRIPTIONS: &[ConfigOptionDescription] = &[
         default: "(unset)",
     },
     ConfigOptionDescription {
+        key: "build",
+        description: "Build settings for `rattler-build`, which reads them from the shared `rattler` configuration. Pixi itself does not use them. See `build.*` keys; can also be set as a JSON object.",
+        value_type: "table",
+        default: "(empty)",
+    },
+    ConfigOptionDescription {
+        key: "build.package-format",
+        description: "Package format and compression level `rattler-build` writes, e.g. `\"conda:max\"`. Pixi itself does not use it; `pixi publish` takes `--package-format` instead.",
+        value_type: "`conda` or `tar-bz2`, optionally followed by `:` and a compression level",
+        default: "\"conda\"",
+    },
+    ConfigOptionDescription {
         key: "cache",
         description: "Per-cache-directory overrides. See `cache.*` keys; can also be set as a JSON object.",
         value_type: "table",
@@ -2620,6 +2632,8 @@ impl Config {
     pub fn get_keys(&self) -> &[&str] {
         &[
             "authentication-override-file",
+            "build",
+            "build.package-format",
             "cache",
             "cache.build-tool-environments",
             "cache.conda-packages",
@@ -2997,6 +3011,19 @@ impl Config {
                 return Err(SetConfigError::Deprecated {
                     key: key.to_string(),
                 });
+            }
+            "build" => {
+                self.build = value
+                    .map(|v| serde_json::de::from_str(&v))
+                    .transpose()
+                    .map_err(invalid_value(key))?
+                    .unwrap_or_default();
+            }
+            "build.package-format" => {
+                self.build.package_format = value
+                    .map(|v| serde_json::from_value(serde_json::Value::String(v)))
+                    .transpose()
+                    .map_err(invalid_value(key))?;
             }
             "tool-platform" => {
                 self.tool_platform = value
@@ -5055,6 +5082,29 @@ UNUSED = "unused"
                 Some("virtual-host".to_string()),
             )
             .unwrap();
+
+        config
+            .set("build.package-format", Some("tar-bz2:1".to_string()))
+            .unwrap();
+        assert_eq!(
+            config.build.package_format,
+            Some(PackageFormatAndCompression::from_str("tar-bz2:1").unwrap())
+        );
+        config
+            .set(
+                "build",
+                Some(r#"{"package-format": "conda:max"}"#.to_string()),
+            )
+            .unwrap();
+        assert_eq!(
+            config.build.package_format,
+            Some(PackageFormatAndCompression::from_str("conda:max").unwrap())
+        );
+        assert!(
+            config
+                .set("build.package-format", Some("zip".to_string()))
+                .is_err()
+        );
 
         // Test concurrency configuration
         config

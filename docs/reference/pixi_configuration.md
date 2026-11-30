@@ -476,6 +476,17 @@ architecture for which there is fewer support for certain build backends.
     The virtual packages for the tool platform are detected from the current system. If the tool platform is for a different
     operating system than the current system, no virtual packages will be used.
 
+### `build`
+
+Build settings for `rattler-build`, which reads them from the shared `rattler` configuration (see [Configuration shared with other rattler-based tools](#configuration-shared-with-other-rattler-based-tools)).
+Pixi itself does not use them; `pixi publish` takes a `--package-format` option instead.
+
+- `package-format`: the package format, `conda` or `tar-bz2`, optionally followed by `:` and a compression level such as `max`, `min` or a number.
+
+```toml title="config.toml"
+--8<-- "docs/source_files/pixi_config_tomls/main_config.toml:build"
+```
+
 ### `cache`
 
 The `[cache]` table lets you redirect specific pixi caches independently.
