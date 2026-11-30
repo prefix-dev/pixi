@@ -72,6 +72,10 @@ else
     export QT_HOST_PATH="$BUILD_PREFIX"
   fi
   echo "USING PKG_CONFIG_EXECUTABLE=${PKG_CONFIG_EXECUTABLE}"
+  # Build for macOS 11.0 or newer, also where conda's default is older (10.9 on osx-64)
+  if [[ "${target_platform}" == osx-* && "${MACOSX_DEPLOYMENT_TARGET:-0}" =~ ^([0-9]+) && ${BASH_REMATCH[1]} -lt 11 ]]; then
+    export MACOSX_DEPLOYMENT_TARGET="11.0"
+  fi
   PLATFORM_CMAKE_ARGS="-DPKG_CONFIG_EXECUTABLE=$PKG_CONFIG_EXECUTABLE -DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-}"
   PLATFORM_CMAKE_ARGS="$PLATFORM_CMAKE_ARGS -DCMAKE_IGNORE_PREFIX_PATH=/opt/homebrew;/usr/local/homebrew"
 fi
