@@ -19,7 +19,7 @@ default-members = ["crates/pixi"]
 authors = ["pixi contributors <hi@prefix.dev>"]
 edition = "2024"
 readme = "README.md"
-homepage = "https://github.com/prefix-dev/pixi"
+homepage = "https://pixi.prefix.dev"
 repository = "https://github.com/prefix-dev/pixi"
 license = "BSD-3-Clause"
 
