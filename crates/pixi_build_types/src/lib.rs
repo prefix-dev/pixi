@@ -43,10 +43,6 @@ pub use variant::VariantValue;
 // Version 7: (BREAKING) Add `pin-subpackage` and `pin-compatible` specs to
 //   the project model dependency and run-export tables. Older backends
 //   error on (or don't know) the pin variants.
-// Version 8: The `manifest_path` of a package discovered from a `package.xml`
-//   is the `package.xml` itself instead of its directory. Version 7 backends
-//   handle both; pixi-build-ros requires version 8 because its outputs refer
-//   to each other through that path.
 
 /// The constraint for the pixi build api version package
 /// Adding this constraint when solving a pixi build backend environment ensures
@@ -54,7 +50,7 @@ pub use variant::VariantValue;
 pub static PIXI_BUILD_API_VERSION_NAME: LazyLock<PackageName> =
     LazyLock::new(|| PackageName::new_unchecked("pixi-build-api-version"));
 pub const PIXI_BUILD_API_VERSION_LOWER: u64 = 7;
-pub const PIXI_BUILD_API_VERSION_CURRENT: u64 = 8;
+pub const PIXI_BUILD_API_VERSION_CURRENT: u64 = 7;
 pub const PIXI_BUILD_API_VERSION_UPPER: u64 = PIXI_BUILD_API_VERSION_CURRENT + 1;
 pub static PIXI_BUILD_API_VERSION_SPEC: LazyLock<VersionSpec> = LazyLock::new(|| {
     VersionSpec::Group(
@@ -120,9 +116,6 @@ impl PixiBuildApiVersion {
             },
             7 => BackendCapabilities {
                 ..Self(6).expected_backend_capabilities()
-            },
-            8 => BackendCapabilities {
-                ..Self(7).expected_backend_capabilities()
             },
             _ => BackendCapabilities::default(),
         }

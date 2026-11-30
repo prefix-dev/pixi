@@ -118,6 +118,9 @@ pub enum DiscoveryError {
     #[error("the source directory '{path}', does not contain a supported manifest")]
     #[diagnostic(help("{help}"))]
     FailedToDiscover { path: String, help: String },
+
+    #[error("the manifest path '{0}', does not have a parent directory")]
+    NoParentDir(PathBuf),
 }
 
 impl DiscoveredBackend {
@@ -440,7 +443,12 @@ impl DiscoveredBackend {
                 workspace_root,
                 build_source: None,
                 source_anchor: source_dir,
-                manifest_path: package_xml_absolute_path,
+                manifest_path: package_xml_absolute_path
+                    .parent()
+                    .ok_or(DiscoveryError::NoParentDir(
+                        package_xml_absolute_path.clone(),
+                    ))?
+                    .to_path_buf(),
                 project_model: Some(ProjectModel::default()),
                 configuration: None,
                 target_configuration: None,

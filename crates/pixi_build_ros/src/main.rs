@@ -419,19 +419,6 @@ impl GenerateRecipe for RosGenerator {
         Ok(generated.map_recipe(|recipe| with_compat_alias(recipe, pin, &alias, &distro)))
     }
 
-    /// The path the compatibility alias uses to depend on `ros2-<name>`. It
-    /// encodes whether the package was discovered from a directory (through
-    /// its pixi.toml) or from a package.xml the user named explicitly, so the
-    /// dependency resolves through the same manifest. Pixi does not
-    /// automatically discover a lone `package.xml` from its directory, so that
-    /// case must name the file.
-    fn self_source_path(&self, manifest_path: &Path) -> String {
-        match manifest_path.file_name().and_then(|name| name.to_str()) {
-            Some("package.xml") => "package.xml".to_string(),
-            _ => ".".to_string(),
-        }
-    }
-
     fn extract_input_globs_from_build(
         &self,
         config: &Self::Config,
@@ -922,18 +909,6 @@ mod tests {
         assert!(
             matches!(generate("noetic").await, Recipe::SingleOutput(_)),
             "ROS 1 packages already have RoboStack's ros-<distro>- name"
-        );
-
-        // The alias pins its sibling by path: a directory with only a
-        // package.xml is not discoverable, so it points at the file itself.
-        let generator = RosGenerator::default();
-        assert_eq!(
-            generator.self_source_path(&temp_dir.path().join("package.xml")),
-            "package.xml"
-        );
-        assert_eq!(
-            generator.self_source_path(&temp_dir.path().join("pixi.toml")),
-            "."
         );
     }
 
