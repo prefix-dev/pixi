@@ -188,6 +188,7 @@ Write-Host "Getting it from this url: $(Mask-Credentials $DOWNLOAD_URL)"
 Write-Host "The binary will be installed into '$BinDir'"
 
 $TEMP_FILE = [System.IO.Path]::GetTempFileName()
+$ZIP_FILE = $TEMP_FILE + ".zip"
 $webClient = New-Object System.Net.WebClient
 
 try {
@@ -215,7 +216,6 @@ try {
         New-Item -ItemType Directory -Path $BinDir | Out-Null
     }
 
-    $ZIP_FILE = $TEMP_FILE + ".zip"
     Rename-Item -Path $TEMP_FILE -NewName $ZIP_FILE
 
     # Extract pixi from the downloaded zip file
@@ -225,7 +225,8 @@ try {
     exit 1
 } finally {
     $webClient.Dispose()
-    Remove-Item -Path $ZIP_FILE
+    # Depending on where it failed, the download is at either path
+    Remove-Item -Path $TEMP_FILE, $ZIP_FILE -ErrorAction SilentlyContinue
 }
 
 # Send an anonymous installation ping (best-effort, never fails the install).
