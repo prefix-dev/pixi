@@ -579,7 +579,7 @@ fn package_spec_to_package_dependency(
         PackageSpec::PinCompatible(_) | PackageSpec::PinSubpackage(_) => {
             miette::bail!(
                 "pin specs cannot be converted to a concrete match spec; they are only supported where they can be rendered as jinja template items"
-            )
+            );
         }
     }
 }

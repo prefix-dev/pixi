@@ -551,9 +551,11 @@ async fn execute_add(
         }
         let explicit_name = match platform_entries.first() {
             None => None,
-            Some(entry) if entry.contains('=') => miette::bail!(
-                "`--auto-detect` detects this machine's subdir; pass a bare `<name>`, not `<name>=<subdir>`"
-            ),
+            Some(entry) if entry.contains('=') => {
+                miette::bail!(
+                    "`--auto-detect` detects this machine's subdir; pass a bare `<name>`, not `<name>=<subdir>`"
+                );
+            }
             Some(name) => Some(
                 PixiPlatformName::try_from(name.as_str())
                     .into_diagnostic()

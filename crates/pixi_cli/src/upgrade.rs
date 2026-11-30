@@ -95,14 +95,18 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             let feature_name = FeatureName::environment(environment_arg);
             match manifest.feature(&feature_name) {
                 Some(feature) => Vec::from([feature.clone()]),
-                None if manifest.environment(environment_arg).is_some() => miette::bail!(
-                    "the environment {} does not define any content inline",
-                    environment_arg.fancy_display()
-                ),
-                None => miette::bail!(
-                    "could not find an environment named {}",
-                    environment_arg.fancy_display()
-                ),
+                None if manifest.environment(environment_arg).is_some() => {
+                    miette::bail!(
+                        "the environment {} does not define any content inline",
+                        environment_arg.fancy_display()
+                    );
+                }
+                None => {
+                    miette::bail!(
+                        "could not find an environment named {}",
+                        environment_arg.fancy_display()
+                    );
+                }
             }
         } else if let Some(feature_arg) = &args.specs.feature {
             // Ensure that the given feature exists
@@ -110,7 +114,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                 miette::bail!(
                     "could not find a feature named {}",
                     feature_arg.fancy_display()
-                )
+                );
             };
             Vec::from([feature.clone()])
         } else {
