@@ -197,7 +197,14 @@ try {
             $webClient.DownloadFile($DOWNLOAD_URL, $TEMP_FILE)
             break
         } catch {
-            if ($Attempt -ge $MaxAttempts) { throw }
+            # Client errors such as 404 or 401 won't go away on retry, except 408 and 429
+            $WebException = $_.Exception
+            while ($WebException -and $WebException -isnot [System.Net.WebException]) {
+                $WebException = $WebException.InnerException
+            }
+            $StatusCode = if ($WebException -and $WebException.Response) { [int] $WebException.Response.StatusCode } else { 0 }
+            $IsClientError = $StatusCode -ge 400 -and $StatusCode -lt 500 -and $StatusCode -notin 408, 429
+            if ($Attempt -ge $MaxAttempts -or $IsClientError) { throw }
             Write-Host "Download failed (attempt $Attempt/$MaxAttempts), retrying in 5 seconds..."
             Start-Sleep -Seconds 5
         }
