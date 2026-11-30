@@ -499,17 +499,18 @@ mod tests {
     #[tokio::test]
     async fn test_library_installs_sources() {
         let project_model = project_fixture!({"name": "foobar", "version": "0.1.0"});
+        let temp = tempfile::TempDir::new().unwrap();
         let generated_recipe = MojoGenerator::default()
             .generate_recipe(
                 &project_model,
                 &MojoBackendConfig {
                     pkg: Some(MojoPkgConfig {
                         name: Some(String::from("probe")),
-                        path: Some(String::from("/work/src")),
+                        path: Some(String::from("src")),
                     }),
                     ..Default::default()
                 },
-                PathBuf::from("/work"),
+                temp.path().to_path_buf(),
                 Subdir::Linux64,
                 None,
                 &HashSet::new(),
@@ -532,9 +533,10 @@ mod tests {
             .clone()
             .unwrap();
         let script = content.iter().next().unwrap().as_value().unwrap();
-        insta::assert_snapshot!(script.as_concrete().unwrap(), @r#"
+        let pkg_path = temp.path().join("src").display().to_string();
+        insta::assert_snapshot!(script.as_concrete().unwrap().replace(&pkg_path, "<pkg>"), @r#"
         mkdir -p "$PREFIX/lib/mojo/probe"
-        cp -R "/work/src/." "$PREFIX/lib/mojo/probe/"
+        cp -R "<pkg>/." "$PREFIX/lib/mojo/probe/"
         "#);
     }
 
