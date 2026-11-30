@@ -3,6 +3,9 @@
 //! evaluation, package.xml licenses as SPDX, rosdep -> conda package mapping,
 //! build script templates and workspace discovery.
 
+// This crate is an edge of the error handling, where errors become `miette::Report`s.
+#![allow(clippy::disallowed_types, clippy::disallowed_macros)]
+
 pub mod build_script;
 pub mod config;
 pub mod distro;
