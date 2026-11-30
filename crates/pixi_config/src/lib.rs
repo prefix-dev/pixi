@@ -414,7 +414,7 @@ static CONFIG_OPTION_DESCRIPTIONS: &[ConfigOptionDescription] = &[
         key: "tls-root-certs",
         description: "Which TLS root certificate store to use. `SSL_CERT_FILE` / `SSL_CERT_DIR` take precedence when set.",
         value_type: "one of `webpki`, `system`",
-        default: "\"system\" (or \"webpki\" on rustls builds)",
+        default: "\"webpki\" (\"system\" on native-tls builds, such as the conda-forge package)",
     },
     ConfigOptionDescription {
         key: "tool-platform",
