@@ -59,11 +59,6 @@ if "%SKIP_TESTING%" == "OFF" (
 
 cmake --build . --config Release --target install
 if errorlevel 1 exit 1
-@[incremental]
-@[incremental]:: The prefix is reused and `cmake --install` never removes files, so package
-@[incremental]:: what this build installed rather than everything new in the prefix.
-@[incremental]type install_manifest.txt >>"%RATTLER_BUILD_PACKAGE_FILES%"
-@[incremental]if %errorlevel% neq 0 exit 1
 
 :: Activation scripts the recipe ships (e.g. RoboStack's catkin) run on
 :: environment activation; the .sh scripts are what conda runs in Git Bash / MSYS2.

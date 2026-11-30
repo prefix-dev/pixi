@@ -81,6 +81,11 @@ else
     GENERATOR="Ninja"
 fi
 
+# Build for macOS 11.0 or newer, also where conda's default is older (10.9 on osx-64)
+if [[ "${target_platform}" == osx-* && "${MACOSX_DEPLOYMENT_TARGET:-0}" =~ ^([0-9]+) && ${BASH_REMATCH[1]} -lt 11 ]]; then
+    export MACOSX_DEPLOYMENT_TARGET="11.0"
+fi
+
 cmake ${CMAKE_ARGS} --compile-no-warning-as-error \
     -DCMAKE_INSTALL_PREFIX=$PREFIX \
     -DCMAKE_PREFIX_PATH=$PREFIX \
@@ -99,7 +104,7 @@ cmake ${CMAKE_ARGS} --compile-no-warning-as-error \
     -DSETUPTOOLS_DEB_LAYOUT=OFF \
     -DCATKIN_SKIP_TESTING=$SKIP_TESTING \
     -DCATKIN_BUILD_BINARY_PACKAGE=$CATKIN_BUILD_BINARY_PACKAGE \
-    -DCMAKE_OSX_DEPLOYMENT_TARGET=$OSX_DEPLOYMENT_TARGET \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-} \
     -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     $EXTRA_CMAKE_ARGS \
     @(cmake_args) \
@@ -113,10 +118,6 @@ if [[ $SKIP_TESTING == "OFF" ]]; then
 fi
 
 cmake --build . --config Release --target install
-@[incremental]
-@[incremental]# The prefix is reused and `cmake --install` never removes files, so package
-@[incremental]# what this build installed rather than everything new in the prefix.
-@[incremental]cat install_manifest.txt >>"$RATTLER_BUILD_PACKAGE_FILES"
 
 # Activation scripts the recipe ships (e.g. RoboStack's catkin) run on
 # environment activation.
