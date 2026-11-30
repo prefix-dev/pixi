@@ -979,39 +979,54 @@ fn render_describe(
 ) -> Result<String, DescribeError> {
     let descriptions = config.describe_keys();
     let doc = toml_edit::ser::to_string_pretty(config)?.parse::<toml_edit::DocumentMut>()?;
-    // A key with a placeholder segment is listed once per configured name,
-    // e.g. once per bucket for `s3-options.<bucket>.region`. With nothing
-    // configured, it is listed as-is with no value to show.
+    // A key with placeholder segments is listed once per configured name,
+    // e.g. once per bucket for `s3-options.<bucket>.region`. A placeholder
+    // with nothing configured is kept as-is, and the row has no value to show.
     let as_listed = |opt: &'static pixi_config::ConfigOptionDescription| {
-        let segments: Vec<String> = opt.key.split('.').map(str::to_string).collect();
-        let Some(placeholder) = segments.iter().position(|s| s.starts_with('<')) else {
-            return vec![(opt, opt.key.to_string(), Some(segments))];
-        };
-        let (parents, rest) = (&segments[..placeholder], &segments[placeholder + 1..]);
-        let names: Vec<String> = lookup_path(doc.as_table(), parents)
-            .and_then(toml_edit::Item::as_table_like)
-            .map(|table| table.iter().map(|(name, _)| name.to_string()).collect())
-            .unwrap_or_default();
-        if names.is_empty() {
-            return vec![(opt, opt.key.to_string(), None)];
+        // The segments of each listed key, and whether each is a placeholder.
+        let mut paths: Vec<Vec<(String, bool)>> = vec![Vec::new()];
+        for segment in opt.key.split('.') {
+            let placeholder = segment.starts_with('<');
+            paths = paths
+                .into_iter()
+                .flat_map(|path| {
+                    let names: Vec<String> = if placeholder && path.iter().all(|(_, p)| !p) {
+                        let parents: Vec<String> = path.iter().map(|(s, _)| s.clone()).collect();
+                        lookup_path(doc.as_table(), &parents)
+                            .and_then(toml_edit::Item::as_table_like)
+                            .map(|table| table.iter().map(|(name, _)| name.to_string()).collect())
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+                    if names.is_empty() {
+                        return vec![[path, vec![(segment.to_string(), placeholder)]].concat()];
+                    }
+                    names
+                        .into_iter()
+                        .map(|name| [path.clone(), vec![(name, false)]].concat())
+                        .collect()
+                })
+                .collect();
         }
-        names
+        paths
             .into_iter()
-            .map(|name| {
-                let path: Vec<String> = parents
-                    .iter()
-                    .cloned()
-                    .chain(once(name))
-                    .chain(rest.iter().cloned())
-                    .collect();
+            .map(|path| {
                 let display = path
                     .iter()
-                    .map(|segment| Key::new(segment.as_str()).display_repr().into_owned())
+                    .map(|(segment, placeholder)| match placeholder {
+                        true => segment.clone(),
+                        false => Key::new(segment.as_str()).display_repr().into_owned(),
+                    })
                     .collect::<Vec<_>>()
                     .join(".");
-                (opt, display, Some(path))
+                let lookup = path
+                    .iter()
+                    .all(|(_, placeholder)| !placeholder)
+                    .then(|| path.into_iter().map(|(segment, _)| segment).collect());
+                (opt, display, lookup)
             })
-            .collect()
+            .collect::<Vec<_>>()
     };
 
     // Each selected option is paired with the name to display and the path to

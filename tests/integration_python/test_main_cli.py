@@ -1105,6 +1105,37 @@ def test_config_describe(pixi: Path, tmp_pixi_workspace: Path, dummy_channel_1: 
         stdout_excludes=["<bucket>.region ="],
     )
 
+    # Every placeholder segment expands, not only the first one.
+    verify_cli_command(
+        [
+            pixi,
+            "config",
+            "set",
+            "--manifest-path",
+            manifest_path,
+            "--local",
+            "exclude-newer",
+            '{"cutoff": "7d", "exemptions": {"scipy": {"version": ">=1.0", "build": "py3*"}}}',
+        ]
+    )
+    verify_cli_command(
+        [
+            pixi,
+            "config",
+            "list",
+            "--describe",
+            "--no-config",
+            "exclude-newer.exemptions.<package>.<field>",
+            "--manifest-path",
+            manifest_path,
+        ],
+        stdout_contains=[
+            'exclude-newer.exemptions.scipy.version = ">=1.0"',
+            'exclude-newer.exemptions.scipy.build = "py3*"',
+        ],
+        stdout_excludes=["<field>"],
+    )
+
     verify_cli_command(
         [
             pixi,
