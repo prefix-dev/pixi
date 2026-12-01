@@ -2,18 +2,29 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use itertools::Itertools;
-use miette::IntoDiagnostic;
+use miette::Diagnostic;
 use pixi_core::{
     UpdateLockFileOptions, Workspace,
     environment::LockFileUsage,
-    lock_file::UvResolutionContext,
-    lock_file::resolve_lock_platform_for,
-    workspace::platform_selection::{PrefixPolicy, resolve_operational_platform},
+    host::HostProbeError,
+    lock_file::{
+        UpdateLockFileError, UvResolutionContext, UvResolutionContextError,
+        resolve_lock_platform_for,
+    },
+    workspace::{
+        EnvironmentFromNameError,
+        platform_selection::{PlatformResolutionError, PrefixPolicy, resolve_operational_platform},
+    },
 };
-use pixi_manifest::{FeaturesExt, HasWorkspaceManifest, PixiPlatformName};
-use pixi_uv_conversions::{ConversionError, pypi_options_to_index_locations, to_uv_normalize};
-use pypi_modifiers::pypi_tags::{get_pypi_tags, is_python_package_name};
+use pixi_manifest::{FeaturesExt, HasWorkspaceManifest, PixiPlatformName, PlatformEditError};
+use pixi_utils::reqwest::ReqwestClientError;
+use pixi_uv_conversions::{
+    ConversionError, ConvertFlatIndexLocationError, pypi_options_to_index_locations,
+    to_uv_normalize,
+};
+use pypi_modifiers::pypi_tags::{PyPITagError, get_pypi_tags, is_python_package_name};
 use rattler_lock::LockedPackage;
+use thiserror::Error;
 
 use crate::workspace::platforms::resolve_platforms;
 use uv_distribution::RegistryWheelIndex;
@@ -26,6 +37,51 @@ mod package;
 use package::PackageExt;
 pub use package::{Package, PackageKind};
 
+/// An error that can occur while listing the packages of an environment.
+#[derive(Debug, Error, Diagnostic)]
+pub enum ListPackagesError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    EnvironmentFromName(#[from] EnvironmentFromNameError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    HostProbe(#[from] HostProbeError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    UpdateLockFile(#[from] UpdateLockFileError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Platform(#[from] PlatformEditError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    PlatformResolution(#[from] PlatformResolutionError),
+
+    #[error(transparent)]
+    Conversion(#[from] ConversionError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Client(#[from] ReqwestClientError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    UvResolutionContext(#[from] UvResolutionContextError),
+
+    #[error(transparent)]
+    IndexLocations(#[from] ConvertFlatIndexLocationError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    PypiTags(#[from] PyPITagError),
+
+    #[error("invalid regex")]
+    InvalidRegex(#[source] regex::Error),
+}
+
 #[expect(clippy::too_many_arguments)]
 pub async fn list(
     workspace: &Workspace,
@@ -36,7 +92,7 @@ pub async fn list(
     no_install: bool,
     lock_file_usage: LockFileUsage,
     progress: Option<&Arc<pixi_reporters::TopLevelProgress>>,
-) -> miette::Result<(Vec<Package>, PixiPlatformName)> {
+) -> Result<(Vec<Package>, PixiPlatformName), ListPackagesError> {
     let environment = workspace.environment_from_name_or_env_var(environment)?;
 
     // Held across the solve so the package table is not written over bars that
@@ -106,8 +162,7 @@ pub async fn list(
             }
             LockedPackage::Conda(c) => Ok(PackageExt::Conda(c.clone())),
         })
-        .collect::<Result<Vec<_>, ConversionError>>()
-        .into_diagnostic()?;
+        .collect::<Result<Vec<_>, ConversionError>>()?;
 
     // Get the python record from the lock file
     let mut conda_records = locked_deps_ext.iter().filter_map(|d| d.as_conda());
@@ -128,8 +183,7 @@ pub async fn list(
             uv_context =
                 UvResolutionContext::from_config(workspace.config(), workspace.client()?.clone())?;
             index_locations =
-                pypi_options_to_index_locations(&environment.pypi_options(), workspace.root())
-                    .into_diagnostic()?;
+                pypi_options_to_index_locations(&environment.pypi_options(), workspace.root())?;
             let record = python_record
                 .record()
                 .expect("python record should have full metadata");
@@ -186,7 +240,7 @@ pub async fn list(
 
     // Filter packages by regex if needed
     if let Some(regex) = regex {
-        let regex = regex::Regex::new(&regex).map_err(|_| miette::miette!("Invalid regex"))?;
+        let regex = regex::Regex::new(&regex).map_err(ListPackagesError::InvalidRegex)?;
         packages_to_output = packages_to_output
             .into_iter()
             .filter(|p| regex.is_match(&p.name))

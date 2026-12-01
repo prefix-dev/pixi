@@ -21,9 +21,10 @@ use crate::interface::Interface;
 use crate::workspace::add::GitOptions;
 use crate::workspace::{
     AddError, ChannelError, ChannelOptions, DependencyOptions, EditActivationError,
-    EnvironmentError, InitError, InitOptions, Package, PlatformError, PreviewFlagsError,
-    ReinstallOptions, RemoveError, RemoveFeatureError, RunError, RunOptions, SetDescriptionError,
-    SetNameError, ShellError, ShellOptions, TaskError,
+    EnvironmentError, InitError, InitOptions, ListPackagesError, Package, PlatformError,
+    PreviewFlagsError, ReinstallError, ReinstallOptions, RemoveError, RemoveFeatureError, RunError,
+    RunOptions, SearchError, SearchResult, SetDescriptionError, SetNameError, ShellError,
+    ShellOptions, TaskError,
 };
 
 pub struct DefaultContext<I: Interface> {
@@ -45,7 +46,7 @@ impl<I: Interface> DefaultContext<I> {
         channels: IndexSet<Channel>,
         platforms: Vec<Subdir>,
         fuzzy_limit: Option<usize>,
-    ) -> miette::Result<crate::workspace::search::SearchResult> {
+    ) -> Result<SearchResult, SearchError> {
         crate::workspace::search::search(None, config, matchspec, channels, platforms, fuzzy_limit)
             .await
     }
@@ -452,7 +453,7 @@ impl<I: Interface> WorkspaceContext<I> {
         explicit: bool,
         no_install: bool,
         lock_file_usage: LockFileUsage,
-    ) -> miette::Result<(Vec<Package>, PixiPlatformName)> {
+    ) -> Result<(Vec<Package>, PixiPlatformName), ListPackagesError> {
         crate::workspace::list::list(
             &self.workspace,
             regex,
@@ -605,7 +606,7 @@ impl<I: Interface> WorkspaceContext<I> {
         &self,
         options: ReinstallOptions,
         lock_file_usage: LockFileUsage,
-    ) -> miette::Result<()> {
+    ) -> Result<(), ReinstallError> {
         crate::workspace::reinstall::reinstall(
             &self.interface,
             &self.workspace,
@@ -702,7 +703,7 @@ impl<I: Interface> WorkspaceContext<I> {
         channels: IndexSet<Channel>,
         platforms: Vec<Subdir>,
         fuzzy_limit: Option<usize>,
-    ) -> miette::Result<crate::workspace::search::SearchResult> {
+    ) -> Result<SearchResult, SearchError> {
         crate::workspace::search::search(
             Some(&self.workspace),
             self.workspace.config().clone(),

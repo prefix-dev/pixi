@@ -12,15 +12,16 @@ pub(crate) mod init;
 pub use init::{GitAttributes, InitError, InitOptions, ManifestFormat};
 
 pub(crate) mod list;
-pub use list::{Package, PackageKind};
+pub use list::{ListPackagesError, Package, PackageKind};
 
 pub(crate) mod reinstall;
-pub use reinstall::ReinstallOptions;
+pub use reinstall::{ReinstallError, ReinstallOptions};
 
 pub(crate) mod run;
 pub use run::{RunError, RunOptions, RunOutcome, run_future_forwarding_signals};
 
 pub(crate) mod search;
+pub use search::{SearchError, SearchResult};
 
 pub(crate) mod shell;
 pub use shell::{ShellError, ShellOptions};
