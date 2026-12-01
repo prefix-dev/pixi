@@ -6,7 +6,6 @@ use ahash::HashSet;
 use clap::Parser;
 use console::Color;
 use fancy_display::FancyDisplay;
-use miette::WrapErr;
 use pep508_rs::{ExtraName, MarkerEnvironment, Requirement};
 use pixi_core::lock_file::{UpdateLockFileOptions, resolve_lock_platform_for};
 use pixi_core::workspace::Environment;
@@ -82,9 +81,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         .locate()
         .await?;
 
-    let environment = workspace
-        .environment_from_name_or_env_var(args.environment)
-        .wrap_err("Environment not found")?;
+    let environment = workspace.environment_from_name_or_env_var(args.environment)?;
 
     let lock_file_usage = script_lock_file_usage(
         args.lock_file_update_config.lock_file_usage()?,
@@ -104,8 +101,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                 ..Default::default()
             },
         )
-        .await
-        .wrap_err("Failed to update lock file")?
+        .await?
         .0
         .into_lock_file();
     drop(clear_progress);
@@ -141,13 +137,13 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         eprintln!("Installed for: {platform}");
     }
 
-    print_requested_tree(
+    Ok(print_requested_tree(
         &dep_map,
         &direct_deps,
         args.regex.as_deref(),
         args.invert,
         args.json,
-    )
+    )?)
 }
 
 /// Per-package activated PyPI extras, propagated transitively from the

@@ -2,7 +2,6 @@
 
 use ahash::{HashSet, HashSetExt};
 use console::Color;
-use miette::{Context, IntoDiagnostic};
 use regex::Regex;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -95,6 +94,19 @@ impl Tree {
     }
 }
 
+/// An error from building or printing a dependency tree.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub enum TreeError {
+    #[error("invalid regular expression")]
+    InvalidRegex(#[source] regex::Error),
+
+    #[error("no packages match '{0}'")]
+    NoMatch(String),
+
+    #[error("failed to write the dependency tree")]
+    Write(#[source] std::io::Error),
+}
+
 struct Symbols {
     down: &'static str,
     tee: &'static str,
@@ -116,13 +128,15 @@ pub fn print_requested_tree(
     regex: Option<&str>,
     invert: bool,
     json: bool,
-) -> miette::Result<()> {
-    let tree = if invert {
-        build_inverted_dependency_tree(&build_reverse_dependency_map(dep_map), direct_deps, regex)
-            .wrap_err("Couldn't build the inverted dependency tree")?
-    } else {
-        build_dependency_tree(dep_map, direct_deps, regex)
-            .wrap_err("Couldn't build the dependency tree")?
+) -> Result<(), TreeError> {
+    let tree = match regex {
+        // clap only accepts `--invert` together with a regex.
+        Some(regex) if invert => build_inverted_dependency_tree(
+            &build_reverse_dependency_map(dep_map),
+            direct_deps,
+            regex,
+        )?,
+        _ => build_dependency_tree(dep_map, direct_deps, regex)?,
     };
 
     let mut handle = std::io::stdout().lock();
@@ -131,6 +145,7 @@ pub fn print_requested_tree(
     } else {
         print_tree(&mut handle, &tree)
     }
+    .map_err(TreeError::Write)
 }
 
 /// Builds a tree with the direct dependencies as roots and their transitive
@@ -142,14 +157,12 @@ pub fn build_dependency_tree(
     dep_map: &HashMap<String, Package>,
     direct_deps: &HashSet<String>,
     regex: Option<&str>,
-) -> miette::Result<Tree> {
+) -> Result<Tree, TreeError> {
     let mut root_names = direct_deps.clone();
     let mut transitive_roots = false;
 
-    if let Some(regex) = regex {
-        let regex = Regex::new(regex)
-            .into_diagnostic()
-            .wrap_err("Invalid regular expression")?;
+    if let Some(pattern) = regex {
+        let regex = Regex::new(pattern).map_err(TreeError::InvalidRegex)?;
 
         root_names.retain(|p| regex.is_match(p));
 
@@ -161,9 +174,7 @@ pub fn build_dependency_tree(
                 .collect();
 
             if root_names.is_empty() {
-                return Err(miette::miette!(
-                    "No dependencies matched the given regular expression"
-                ));
+                return Err(TreeError::NoMatch(pattern.to_string()));
             }
 
             tracing::info!(
@@ -252,21 +263,16 @@ fn dependency_nodes(
 pub fn build_inverted_dependency_tree(
     inverted_dep_map: &HashMap<String, Package>,
     direct_deps: &HashSet<String>,
-    regex: Option<&str>,
-) -> miette::Result<Tree> {
-    let regex = regex.ok_or_else(|| miette::miette!("The -i flag requires a package name."))?;
-    let regex = Regex::new(regex)
-        .into_diagnostic()
-        .wrap_err("Invalid regular expression")?;
+    pattern: &str,
+) -> Result<Tree, TreeError> {
+    let regex = Regex::new(pattern).map_err(TreeError::InvalidRegex)?;
 
     let mut root_names: Vec<&String> = inverted_dep_map
         .keys()
         .filter(|p| regex.is_match(p))
         .collect();
     if root_names.is_empty() {
-        return Err(miette::miette!(
-            "Nothing depends on the given regular expression"
-        ));
+        return Err(TreeError::NoMatch(pattern.to_string()));
     }
     root_names.sort();
 
@@ -341,7 +347,7 @@ fn package_node(
 }
 
 /// Prints the tree with box-drawing characters.
-pub fn print_tree(handle: &mut impl Write, tree: &Tree) -> miette::Result<()> {
+pub fn print_tree(handle: &mut impl Write, tree: &Tree) -> std::io::Result<()> {
     match tree {
         Tree::Dependencies {
             roots,
@@ -373,7 +379,7 @@ pub fn print_tree(handle: &mut impl Write, tree: &Tree) -> miette::Result<()> {
     Ok(())
 }
 
-fn print_children(handle: &mut impl Write, prefix: &str, node: &TreeNode) -> miette::Result<()> {
+fn print_children(handle: &mut impl Write, prefix: &str, node: &TreeNode) -> std::io::Result<()> {
     let children = node.children.nodes();
     for (index, child) in children.iter().enumerate() {
         let last = index == children.len() - 1;
@@ -388,7 +394,7 @@ fn print_children(handle: &mut impl Write, prefix: &str, node: &TreeNode) -> mie
     Ok(())
 }
 
-fn print_node(handle: &mut impl Write, prefix: &str, node: &TreeNode) -> miette::Result<()> {
+fn print_node(handle: &mut impl Write, prefix: &str, node: &TreeNode) -> std::io::Result<()> {
     let extras_label = if node.via_extras.is_empty() {
         String::new()
     } else {
@@ -417,24 +423,23 @@ fn print_node(handle: &mut impl Write, prefix: &str, node: &TreeNode) -> miette:
         console::style(extras_label).fg(Color::Cyan),
         if node.is_deduplicated { " (*)" } else { "" }
     ))
-    .wrap_err("Failed to write package information")
 }
 
 /// Prints the roots of the tree as a JSON array.
-pub fn print_tree_json(handle: &mut impl Write, tree: &Tree) -> miette::Result<()> {
+pub fn print_tree_json(handle: &mut impl Write, tree: &Tree) -> std::io::Result<()> {
     let json = serde_json::to_string_pretty(tree.roots())
         .expect("a tree only contains strings and booleans");
-    write_or_exit(writeln!(handle, "{json}")).wrap_err("Failed to write the dependency tree")
+    write_or_exit(writeln!(handle, "{json}"))
 }
 
 /// Exits gracefully if the reader closed the pipe, e.g. `pixi tree | head`.
-fn write_or_exit(result: std::io::Result<()>) -> miette::Result<()> {
+fn write_or_exit(result: std::io::Result<()>) -> std::io::Result<()> {
     if let Err(e) = &result
         && e.kind() == std::io::ErrorKind::BrokenPipe
     {
         std::process::exit(0);
     }
-    result.into_diagnostic()
+    result
 }
 
 /// Creates an inverted dependency graph by populating each package's `needed_by` field with the packages
@@ -534,10 +539,7 @@ mod tests {
     fn regex_without_match() {
         let (dep_map, direct_deps) = graph();
         let error = build_dependency_tree(&dep_map, &direct_deps, Some("^nope$")).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "No dependencies matched the given regular expression"
-        );
+        assert!(matches!(error, TreeError::NoMatch(_)), "{error:?}");
     }
 
     #[test]
@@ -546,7 +548,7 @@ mod tests {
         let tree = build_inverted_dependency_tree(
             &build_reverse_dependency_map(&dep_map),
             &direct_deps,
-            Some("^[bc]$"),
+            "^[bc]$",
         )
         .unwrap();
         insta::assert_snapshot!(render(&tree));
@@ -558,12 +560,9 @@ mod tests {
         let error = build_inverted_dependency_tree(
             &build_reverse_dependency_map(&dep_map),
             &direct_deps,
-            Some("^nope$"),
+            "^nope$",
         )
         .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "Nothing depends on the given regular expression"
-        );
+        assert!(matches!(error, TreeError::NoMatch(_)), "{error:?}");
     }
 }

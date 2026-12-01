@@ -89,11 +89,11 @@ pub async fn execute(args: Args) -> miette::Result<()> {
 
     let direct_deps =
         HashSet::from_iter(environment.dependencies.iter().map(|dep| dep.name.clone()));
-    print_requested_tree(
+    Ok(print_requested_tree(
         &packages,
         &direct_deps,
         args.regex.as_deref(),
         args.invert,
         args.json,
-    )
+    )?)
 }
