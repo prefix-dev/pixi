@@ -478,6 +478,9 @@
         <loc>https://pixi.prefix.dev/latest/reference/cli/pixi/workspace/channel/list/</loc>
       </url>
       <url>
+        <loc>https://pixi.prefix.dev/latest/reference/cli/pixi/workspace/channel/prepend/</loc>
+      </url>
+      <url>
         <loc>https://pixi.prefix.dev/latest/reference/cli/pixi/workspace/channel/remove/</loc>
       </url>
       <url>
