@@ -96,4 +96,5 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         args.invert,
         args.json,
     )
+    .map_err(miette::Report::new)
 }
