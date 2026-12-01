@@ -194,7 +194,10 @@ impl Certificates {
         }
 
         if certs.0.is_empty() {
-            tracing::warn!(
+            // Unlike `SSL_CERT_FILE`, it's plausible for this to be intentionally set to an
+            // empty directory that a user _could_ put certificates in, e.g. by the `openssl`
+            // package's activation script, so only report it with `-v` (uv PR #19018).
+            tracing::info!(
                 "ignoring `SSL_CERT_DIR`: no certificates found in {}",
                 existing.iter().map(|p| p.display().to_string()).join(", ")
             );
