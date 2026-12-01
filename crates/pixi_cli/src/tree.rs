@@ -137,13 +137,14 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         eprintln!("Installed for: {platform}");
     }
 
-    Ok(print_requested_tree(
+    print_requested_tree(
         &dep_map,
         &direct_deps,
         args.regex.as_deref(),
         args.invert,
         args.json,
-    )?)
+    )
+    .map_err(miette::Report::new)
 }
 
 /// Per-package activated PyPI extras, propagated transitively from the
