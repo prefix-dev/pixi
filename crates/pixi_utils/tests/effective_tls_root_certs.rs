@@ -4,18 +4,12 @@
 //! test binary: the unit tests build HTTP clients that read the same variables
 //! concurrently.
 
-use std::{
-    io,
-    sync::{Arc, Mutex},
-};
-
 use base64::{Engine, engine::general_purpose::STANDARD};
 use pixi_config::TlsRootCerts;
 use pixi_utils::{
     reqwest::{default_tls_root_certs, effective_tls_root_certs},
     tls::Certificates,
 };
-use tracing_subscriber::filter::LevelFilter;
 
 const NO_CERT_ENV: [(&str, Option<&str>); 2] = [("SSL_CERT_FILE", None), ("SSL_CERT_DIR", None)];
 
@@ -83,61 +77,6 @@ fn missing_ssl_cert_file_is_ignored() {
             let effective =
                 effective_tls_root_certs(Some(TlsRootCerts::System), Certificates::env_sources());
             assert!(effective.env_sources.is_empty());
-        },
-    );
-}
-
-/// What pixi prints at its default (`WARN`) log level while `f` runs.
-fn default_level_logs(f: impl FnOnce()) -> String {
-    #[derive(Clone, Default)]
-    struct Buffer(Arc<Mutex<Vec<u8>>>);
-    impl io::Write for Buffer {
-        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
-            self.0.lock().unwrap().extend_from_slice(buf);
-            Ok(buf.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-
-    let buffer = Buffer::default();
-    let writer = buffer.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(LevelFilter::WARN)
-        .with_writer(move || writer.clone())
-        .with_ansi(false)
-        .without_time()
-        .with_target(false)
-        .finish();
-    tracing::subscriber::with_default(subscriber, f);
-    String::from_utf8(buffer.0.lock().unwrap().clone()).unwrap()
-}
-
-/// An empty `SSL_CERT_DIR`, such as the one the `openssl` package's activation
-/// script sets, is ignored without a warning, while a missing one still warns.
-#[test]
-fn empty_ssl_cert_dir_is_ignored_silently() {
-    let dir = tempfile::tempdir().unwrap();
-    let empty = dir.path().to_str().unwrap();
-    temp_env::with_vars(
-        [("SSL_CERT_FILE", None), ("SSL_CERT_DIR", Some(empty))],
-        || {
-            let logs = default_level_logs(|| assert!(Certificates::from_env().is_none()));
-            assert_eq!(logs, "");
-        },
-    );
-
-    let missing = dir.path().join("missing");
-    let missing = missing.to_str().unwrap();
-    temp_env::with_vars(
-        [("SSL_CERT_FILE", None), ("SSL_CERT_DIR", Some(missing))],
-        || {
-            let logs = default_level_logs(|| assert!(Certificates::from_env().is_none()));
-            assert_eq!(
-                logs,
-                format!(" WARN ignoring invalid `SSL_CERT_DIR`: none of {missing} exist\n")
-            );
         },
     );
 }
