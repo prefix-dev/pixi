@@ -1,3 +1,6 @@
+// This crate is an edge of the error handling, where errors become `miette::Report`s.
+#![allow(clippy::disallowed_types, clippy::disallowed_macros)]
+
 mod accelerator;
 mod build_script;
 mod config;

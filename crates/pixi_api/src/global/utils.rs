@@ -1,3 +1,4 @@
+use itertools::Itertools;
 use pixi_manifest::PrioritizedChannel;
 use rattler_conda_types::NamedChannelOrUrl;
 use tokio::fs as tokio_fs;
@@ -54,7 +55,11 @@ pub async fn revert_environment_after_error(
 ) {
     if let Err(err) = try_revert_environment(env_name, project_to_revert_to).await {
         tracing::warn!("Reverting of the operation failed");
-        tracing::info!("Reversion error: {:?}", miette::Report::new(err));
+        tracing::info!(
+            "Reversion error: {}",
+            std::iter::successors(Some(&err as &dyn std::error::Error), |e| e.source())
+                .format(": ")
+        );
     }
 }
 
