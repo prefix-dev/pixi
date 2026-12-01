@@ -1250,6 +1250,23 @@ impl WorkspaceManifestMut<'_> {
             return Ok(());
         }
 
+        // A rename onto another declared platform would leave two entries with
+        // one name in the document, which no longer loads.
+        let renamed = updated.name();
+        if renamed != name
+            && self
+                .workspace
+                .workspace
+                .platforms
+                .iter()
+                .any(|platform| platform.name() == renamed)
+        {
+            return Err(PlatformEditError::EditRenamesOntoExisting {
+                name: name.clone(),
+                renamed: renamed.clone(),
+            });
+        }
+
         // A pending legacy migration re-renders the whole array (every subdir
         // entry becomes an inline-table entry and `[system-requirements]` drops out),
         // so the in-memory set and the document diverge. Capture this before
@@ -2492,6 +2509,15 @@ pub enum PlatformEditError {
 
     #[error("cannot move platform '{0}' relative to itself")]
     MoveRelativeToItself(PixiPlatformName),
+
+    #[error("editing platform '{name}' would rename it to '{renamed}', which is already declared")]
+    #[diagnostic(help(
+        "remove '{renamed}' first, or edit '{name}' so its definition differs from '{renamed}'"
+    ))]
+    EditRenamesOntoExisting {
+        name: PixiPlatformName,
+        renamed: PixiPlatformName,
+    },
 
     #[error(
         "{} does not declare platform(s): {}",
@@ -7875,6 +7901,43 @@ exclude-newer = "2015-12-02T02:07:43Z"
             before,
             "a no-op edit must leave the manifest untouched",
         );
+    }
+
+    #[test]
+    fn test_edit_rejects_rename_onto_declared_platform() {
+        // `macos = "13"` is the osx default, so moving `mac` to win-64 leaves it
+        // without custom virtual packages and names it `win-64`, which is taken.
+        let file_contents = r#"
+            [workspace]
+            name = "foo"
+            channels = []
+            platforms = [{ name = "mac", subdir = "osx-64", macos = "13" }, "win-64"]
+        "#;
+
+        let mut workspace = parse_pixi_toml(file_contents);
+        let before = workspace.editable().document.to_string();
+
+        let mut editable = workspace.editable();
+        let error = editable
+            .edit_workspace_platform(
+                &PixiPlatformName::try_from("mac").unwrap(),
+                PlatformEdit {
+                    set_subdir: Some(Subdir::Win64),
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+
+        assert!(
+            matches!(
+                &error,
+                PlatformEditError::EditRenamesOntoExisting { name, renamed }
+                    if name.as_str() == "mac" && renamed.as_str() == "win-64"
+            ),
+            "{error:?}"
+        );
+        assert_eq!(editable.document.to_string(), before);
+        assert_eq!(editable.workspace.workspace.platforms.len(), 2);
     }
 
     #[test]
