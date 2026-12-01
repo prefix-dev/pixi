@@ -5,28 +5,143 @@ use std::str::FromStr;
 
 use clap::Parser;
 use itertools::Itertools;
-use miette::IntoDiagnostic;
-use pixi_api::WorkspaceContext;
+use pixi_api::{WorkspaceContext, workspace::PlatformError};
 use pixi_core::environment::LockFileUsage;
 use pixi_core::host::{HostProbeError, HostUndetected};
-use pixi_core::workspace::grouped_environment::GroupedEnvironment;
+use pixi_core::workspace::{EnvironmentFromNameError, grouped_environment::GroupedEnvironment};
 use pixi_manifest::{
     EnvironmentName, FeatureName, FeaturesExt, HasWorkspaceManifest, PixiPlatform,
-    PixiPlatformName, PlatformEdit, PlatformMove, PrioritizedChannel,
+    PixiPlatformName, PixiPlatformNameError, PlatformEdit, PlatformMove, PrioritizedChannel,
     platform::{
         candidate_subdirs, capability_satisfied_by, host::machine_virtual_packages,
         is_builtin_virtual_package, subdir_default_virtual_packages,
     },
 };
 use rattler_conda_types::{
-    GenericVirtualPackage, PackageName, Subdir, Version, package::BuildString,
-    virtual_package_detector::VirtualPackageName,
+    GenericVirtualPackage, PackageName, ParseSubdirError, Subdir, Version,
+    package::BuildString,
+    virtual_package_detector::{InvalidVirtualPackageNameError, VirtualPackageName},
 };
 
 use crate::{
     cli_config::{ScriptWorkspaceConfig, script_lock_file_usage},
     cli_interface::{CliInterface, cli_workspace_context},
 };
+
+/// An error from a `pixi workspace platform` subcommand.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub enum PlatformCommandError {
+    #[error("`pixi workspace platform --script` does not support {0}")]
+    #[diagnostic(help("A PEP 723 script has one implicit default run environment."))]
+    ScriptOptions(String),
+
+    #[error("{flag}: {message}")]
+    VirtualPackageFlag { flag: &'static str, message: String },
+
+    #[error("--archspec requires a non-empty microarchitecture string")]
+    EmptyArchspec,
+
+    /// A virtual package value that `pixi_manifest` rejected, with its message.
+    #[error("{0}")]
+    VirtualPackage(String),
+
+    #[error("'{name}' is not a valid virtual package name")]
+    VirtualPackageName {
+        name: String,
+        #[source]
+        source: InvalidVirtualPackageNameError,
+    },
+
+    #[error("virtual package '{0}' was specified more than once on the command line")]
+    DuplicateVirtualPackage(String),
+
+    #[error("{flag} only applies to {family} subdirs, but the platform's subdir is '{subdir}'")]
+    WrongSubdirFamily {
+        flag: &'static str,
+        family: &'static str,
+        subdir: Subdir,
+    },
+
+    #[error("invalid platform name '{name}'")]
+    PlatformName {
+        name: String,
+        #[source]
+        source: PixiPlatformNameError,
+    },
+
+    #[error(transparent)]
+    Subdir(#[from] ParseSubdirError),
+
+    #[error("invalid value for --remove-virtual-package")]
+    RemoveVirtualPackage(#[source] InvalidVirtualPackageNameError),
+
+    #[error("`--auto-detect` accepts at most one platform name; got {0}")]
+    AutoDetectNames(usize),
+
+    #[error(
+        "`--auto-detect` detects this machine's subdir; pass a bare `<name>`, not `<name>=<subdir>`"
+    )]
+    AutoDetectSubdir,
+
+    #[error("at least one platform argument is required")]
+    NoPlatform,
+
+    #[error(
+        "virtual-package flags or `__name[=version]` positionals require exactly one platform argument; got {0}"
+    )]
+    VirtualPackagesPlatformCount(usize),
+
+    #[error(
+        "virtual packages require a custom platform name; use `<name>=<subdir>` to define or replace a platform instead of a bare name or subdir"
+    )]
+    VirtualPackagesNeedName,
+
+    #[error(
+        "virtual packages require a custom platform name; use `<name>=<subdir>` (e.g. `gpu-{0}={0}`) instead of the bare subdir"
+    )]
+    VirtualPackagesOnSubdir(Subdir),
+
+    #[error("platform '{0}' was specified more than once on the command line")]
+    DuplicatePlatform(PixiPlatformName),
+
+    #[error("workspace does not define a platform named '{0}'")]
+    UnknownPlatform(PixiPlatformName),
+
+    #[error(
+        "nothing to do: pass at least one of --subdir, a virtual-package flag ({flags}), a `__name=version` positional, --remove-virtual-package, or --clear-virtual-packages"
+    )]
+    NothingToEdit { flags: String },
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Environment(#[from] EnvironmentFromNameError),
+
+    #[error(transparent)]
+    Platform(#[from] pixi_manifest::platform::PixiPlatformError),
+
+    #[error(transparent)]
+    HostUndetected(#[from] HostUndetected),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    HostProbe(#[from] HostProbeError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Workspace(Box<PlatformError>),
+
+    #[error("failed to serialize the platforms as JSON")]
+    Json(#[source] serde_json::Error),
+
+    #[error("failed to write the platform list")]
+    Write(#[source] std::io::Error),
+}
+
+impl From<PlatformError> for PlatformCommandError {
+    fn from(error: PlatformError) -> Self {
+        Self::Workspace(Box::new(error))
+    }
+}
 
 /// Commands to manage workspace platforms.
 #[derive(Parser, Debug)]
@@ -112,7 +227,7 @@ impl VirtualPackageArgs {
         self,
         subdir: Subdir,
         custom_specs: &[String],
-    ) -> miette::Result<Vec<GenericVirtualPackage>> {
+    ) -> Result<Vec<GenericVirtualPackage>, PlatformCommandError> {
         let mut specs = Vec::new();
         let mut seen_names = HashSet::new();
 
@@ -148,8 +263,12 @@ impl VirtualPackageArgs {
             )?;
         }
         if let Some(value) = self.amdgpu_arch {
-            let version = pixi_manifest::platform::amdgpu_arch_from_target_name(&value)
-                .map_err(|message| miette::miette!("--amdgpu-arch: {message}"))?;
+            let version = pixi_manifest::platform::amdgpu_arch_from_target_name(&value).map_err(
+                |message| PlatformCommandError::VirtualPackageFlag {
+                    flag: "--amdgpu-arch",
+                    message,
+                },
+            )?;
             push_unique(
                 &mut specs,
                 &mut seen_names,
@@ -162,10 +281,10 @@ impl VirtualPackageArgs {
         }
         if let Some(value) = self.archspec {
             if value.is_empty() {
-                miette::bail!("--archspec requires a non-empty microarchitecture string");
+                return Err(PlatformCommandError::EmptyArchspec);
             }
             let build_string = pixi_manifest::platform::parse_archspec_build_string(&value)
-                .map_err(|message| miette::miette!("{message}"))?;
+                .map_err(PlatformCommandError::VirtualPackage)?;
             push_unique(
                 &mut specs,
                 &mut seen_names,
@@ -213,9 +332,7 @@ impl VirtualPackageArgs {
             let gvp = parse_raw_virtual_package(spec)?;
             let name = gvp.name.as_normalized().to_string();
             if !seen_names.insert(name.clone()) {
-                miette::bail!(
-                    "virtual package '{name}' was specified more than once on the command line"
-                );
+                return Err(PlatformCommandError::DuplicateVirtualPackage(name));
             }
             specs.push(gvp);
         }
@@ -228,12 +345,10 @@ fn push_unique(
     specs: &mut Vec<GenericVirtualPackage>,
     seen: &mut HashSet<String>,
     package: GenericVirtualPackage,
-) -> miette::Result<()> {
+) -> Result<(), PlatformCommandError> {
     let normalized = package.name.as_normalized().to_string();
     if !seen.insert(normalized.clone()) {
-        miette::bail!(
-            "virtual package '{normalized}' was specified more than once on the command line"
-        );
+        return Err(PlatformCommandError::DuplicateVirtualPackage(normalized));
     }
     specs.push(package);
     Ok(())
@@ -242,14 +357,15 @@ fn push_unique(
 fn require_subdir_family(
     subdir: Subdir,
     predicate: impl Fn(Subdir) -> bool,
-    flag: &str,
-    family: &str,
-) -> miette::Result<()> {
+    flag: &'static str,
+    family: &'static str,
+) -> Result<(), PlatformCommandError> {
     if !predicate(subdir) {
-        miette::bail!(
-            "{flag} only applies to {family} subdirs, but the platform's subdir is '{}'",
-            subdir.as_str()
-        );
+        return Err(PlatformCommandError::WrongSubdirFamily {
+            flag,
+            family,
+            subdir,
+        });
     }
     Ok(())
 }
@@ -264,44 +380,45 @@ fn zero_version() -> Version {
 
 /// Parse a version-style flag the way the manifest parses the matching key.
 fn parse_virtual_package_flag(
-    flag: &str,
+    flag: &'static str,
     conda_name: &str,
     value: &str,
-) -> miette::Result<GenericVirtualPackage> {
+) -> Result<GenericVirtualPackage, PlatformCommandError> {
     pixi_manifest::platform::parse_versioned_virtual_package(
         virtual_package_name(conda_name),
         value,
     )
-    .map_err(|message| miette::miette!("{flag}: {message}"))
+    .map_err(|message| PlatformCommandError::VirtualPackageFlag { flag, message })
 }
 
-fn parse_raw_virtual_package(spec: &str) -> miette::Result<GenericVirtualPackage> {
+fn parse_raw_virtual_package(spec: &str) -> Result<GenericVirtualPackage, PlatformCommandError> {
     let (name, value) = spec.split_once('=').unwrap_or((spec, "0"));
     let name = VirtualPackageName::try_from(name)
-        .into_diagnostic()
-        .map_err(|e| miette::miette!("'{name}' is not a valid virtual package name: {e}"))?
+        .map_err(|source| PlatformCommandError::VirtualPackageName {
+            name: name.to_string(),
+            source,
+        })?
         .into_package_name();
     pixi_manifest::platform::parse_versioned_virtual_package(name, value)
-        .map_err(|message| miette::miette!("{message}"))
+        .map_err(PlatformCommandError::VirtualPackage)
 }
 
 /// Parse a positional add argument. Accepts either a bare subdir
 /// (`linux-64`) or `<name>=<subdir>` (`gpu-linux=linux-64`).
-fn parse_add_positional(input: &str) -> miette::Result<(PixiPlatformName, Subdir)> {
+fn parse_add_positional(input: &str) -> Result<(PixiPlatformName, Subdir), PlatformCommandError> {
     if let Some((name, subdir)) = input.split_once('=') {
-        let name = PixiPlatformName::try_from(name)
-            .into_diagnostic()
-            .map_err(|e| miette::miette!("invalid platform name '{name}': {e}"))?;
-        let subdir = Subdir::from_str(subdir)
-            .into_diagnostic()
-            .map_err(|e| miette::miette!("'{subdir}' is not a valid conda subdir: {e}"))?;
-        Ok((name, subdir))
+        Ok((parse_platform_name(name)?, Subdir::from_str(subdir)?))
     } else {
-        let subdir = Subdir::from_str(input)
-            .into_diagnostic()
-            .map_err(|e| miette::miette!("'{input}' is not a valid conda subdir: {e}"))?;
+        let subdir = Subdir::from_str(input)?;
         Ok((subdir.into(), subdir))
     }
+}
+
+fn parse_platform_name(name: &str) -> Result<PixiPlatformName, PlatformCommandError> {
+    PixiPlatformName::try_from(name).map_err(|source| PlatformCommandError::PlatformName {
+        name: name.to_string(),
+        source,
+    })
 }
 
 #[derive(Parser, Debug, Default)]
@@ -465,7 +582,7 @@ pub enum Command {
 }
 
 impl Args {
-    fn validate_script_options(&self) -> miette::Result<()> {
+    fn validate_script_options(&self) -> Result<(), PlatformCommandError> {
         if self.workspace_config.script.is_none() {
             return Ok(());
         }
@@ -487,11 +604,7 @@ impl Args {
         if unsupported.is_empty() {
             Ok(())
         } else {
-            Err(miette::miette!(
-                help = "A PEP 723 script has one implicit default run environment.",
-                "`pixi workspace platform --script` does not support {}",
-                unsupported.join(", ")
-            ))
+            Err(PlatformCommandError::ScriptOptions(unsupported.join(", ")))
         }
     }
 }
@@ -513,7 +626,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let workspace_ctx = cli_workspace_context(workspace.clone());
 
     // Keep mutation state off the enclosing CLI dispatch futures.
-    match args.command {
+    let result = match args.command {
         Command::Add(args) => Box::pin(execute_add(&workspace_ctx, args, lock_file_usage)).await,
         Command::Edit(args) => Box::pin(execute_edit(&workspace_ctx, args, lock_file_usage)).await,
         Command::Move(args) => Box::pin(execute_move(&workspace_ctx, args, lock_file_usage)).await,
@@ -527,14 +640,15 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             ))
             .await
         }
-    }
+    };
+    result.map_err(miette::Report::new)
 }
 
 async fn execute_add(
     workspace_ctx: &WorkspaceContext<CliInterface>,
     args: AddArgs,
     lock_file_usage: LockFileUsage,
-) -> miette::Result<()> {
+) -> Result<(), PlatformCommandError> {
     let (custom_specs, platform_entries): (Vec<String>, Vec<String>) = args
         .platform
         .into_iter()
@@ -544,23 +658,16 @@ async fn execute_add(
     // virtual-package flags then override the detected values.
     if args.auto_detect {
         if platform_entries.len() > 1 {
-            miette::bail!(
-                "`--auto-detect` accepts at most one platform name; got {}",
-                platform_entries.len()
-            );
+            return Err(PlatformCommandError::AutoDetectNames(
+                platform_entries.len(),
+            ));
         }
         let explicit_name = match platform_entries.first() {
             None => None,
             Some(entry) if entry.contains('=') => {
-                miette::bail!(
-                    "`--auto-detect` detects this machine's subdir; pass a bare `<name>`, not `<name>=<subdir>`"
-                );
+                return Err(PlatformCommandError::AutoDetectSubdir);
             }
-            Some(name) => Some(
-                PixiPlatformName::try_from(name.as_str())
-                    .into_diagnostic()
-                    .map_err(|e| miette::miette!("invalid platform name '{name}': {e}"))?,
-            ),
+            Some(name) => Some(parse_platform_name(name)?),
         };
         return execute_add_auto_detected(
             workspace_ctx,
@@ -575,22 +682,19 @@ async fn execute_add(
     }
 
     if platform_entries.is_empty() {
-        miette::bail!("at least one platform argument is required");
+        return Err(PlatformCommandError::NoPlatform);
     }
 
     let virtual_packages_present = !args.virtual_packages.is_empty() || !custom_specs.is_empty();
 
     if virtual_packages_present && platform_entries.len() != 1 {
-        miette::bail!(
-            "virtual-package flags or `__name[=version]` positionals require exactly one platform argument; got {}",
-            platform_entries.len()
-        );
+        return Err(PlatformCommandError::VirtualPackagesPlatformCount(
+            platform_entries.len(),
+        ));
     }
 
     if virtual_packages_present && !platform_entries[0].contains('=') {
-        miette::bail!(
-            "virtual packages require a custom platform name; use `<name>=<subdir>` to define or replace a platform instead of a bare name or subdir"
-        );
+        return Err(PlatformCommandError::VirtualPackagesNeedName);
     }
 
     let mut virtual_packages = Some(args.virtual_packages);
@@ -610,9 +714,7 @@ async fn execute_add(
             }
             let (name, subdir) = parse_add_positional(raw)?;
             if virtual_packages_present && name.as_str() == subdir.as_str() {
-                miette::bail!(
-                    "virtual packages require a custom platform name; use `<name>=<subdir>` (e.g. `gpu-{subdir}={subdir}`) instead of the bare subdir"
-                );
+                return Err(PlatformCommandError::VirtualPackagesOnSubdir(subdir));
             }
             let specs = if virtual_packages_present {
                 virtual_packages
@@ -622,9 +724,9 @@ async fn execute_add(
             } else {
                 Vec::new()
             };
-            PixiPlatform::new_with_defaults(name, subdir, specs).into_diagnostic()
+            Ok(PixiPlatform::new_with_defaults(name, subdir, specs)?)
         })
-        .collect::<miette::Result<Vec<_>>>()?;
+        .collect::<Result<Vec<_>, PlatformCommandError>>()?;
 
     // Reject duplicate platform positionals so `add linux-64 linux-64` fails
     // loudly instead of silently collapsing, mirroring the virtual-package
@@ -633,7 +735,7 @@ async fn execute_add(
     for platform in &platforms {
         let name = platform.name();
         if !seen_platforms.insert(name) {
-            miette::bail!("platform '{name}' was specified more than once on the command line");
+            return Err(PlatformCommandError::DuplicatePlatform(name.clone()));
         }
     }
 
@@ -648,14 +750,6 @@ async fn execute_add(
     Ok(())
 }
 
-#[derive(Debug, thiserror::Error, miette::Diagnostic)]
-enum AutoDetectPlatformError {
-    #[error(transparent)]
-    Host(#[from] HostUndetected),
-    #[error(transparent)]
-    Platform(#[from] pixi_manifest::platform::PixiPlatformError),
-}
-
 /// Detect this machine, apply any virtual-package overrides on top, and hand the
 /// resulting platform to the workspace context for content-dedup, front
 /// placement, and reporting.
@@ -667,7 +761,7 @@ async fn execute_add_auto_detected(
     no_install: bool,
     feature: FeatureName,
     lock_file_usage: LockFileUsage,
-) -> miette::Result<()> {
+) -> Result<(), PlatformCommandError> {
     let workspace = workspace_ctx.workspace();
     let channels = match &feature {
         FeatureName::Default => GroupedEnvironment::from(workspace.default_environment())
@@ -676,7 +770,7 @@ async fn execute_add_auto_detected(
         FeatureName::Environment(name) => {
             let environment = workspace
                 .environment(name)
-                .ok_or_else(|| miette::miette!("environment '{name}' does not exist"))?;
+                .ok_or_else(|| EnvironmentFromNameError::Unknown(name.clone()))?;
             GroupedEnvironment::from(environment)
                 .channel_urls(&workspace.channel_config())
                 .map_err(HostProbeError::Channel)?
@@ -697,15 +791,11 @@ async fn execute_add_auto_detected(
         .detect_host_with_all_detectors_for_channels(&channels)
         .await?;
     let subdir = host.subdir();
-    let detected = host
-        .platform()
-        .map_err(AutoDetectPlatformError::Host)?
-        .clone();
+    let detected = host.platform()?.clone();
     let overrides = virtual_packages.into_specs(subdir, custom_specs)?;
     let merged = merge_virtual_packages(detected.customised_virtual_packages(), overrides);
     let explicit = explicit_name.is_some();
-    let candidate = PixiPlatform::from_detection(explicit_name, subdir, merged)
-        .map_err(AutoDetectPlatformError::Platform)?;
+    let candidate = PixiPlatform::from_detection(explicit_name, subdir, merged)?;
     workspace_ctx
         .add_auto_detected_platform(candidate, explicit, no_install, feature, lock_file_usage)
         .await?;
@@ -731,7 +821,7 @@ async fn execute_edit(
     workspace_ctx: &WorkspaceContext<CliInterface>,
     args: EditArgs,
     lock_file_usage: LockFileUsage,
-) -> miette::Result<()> {
+) -> Result<(), PlatformCommandError> {
     // For `edit`, we don't yet know the platform's subdir if --subdir wasn't
     // supplied, so resolve from the workspace first.
     let subdir = match args.subdir {
@@ -740,12 +830,7 @@ async fn execute_edit(
             let existing = workspace_ctx
                 .get_workspace_platform(&args.name)
                 .await
-                .ok_or_else(|| {
-                    miette::miette!(
-                        "workspace does not define a platform named '{}'",
-                        args.name.as_str()
-                    )
-                })?;
+                .ok_or_else(|| PlatformCommandError::UnknownPlatform(args.name.clone()))?;
             existing.subdir()
         }
     };
@@ -759,9 +844,9 @@ async fn execute_edit(
         .map(|key| {
             VirtualPackageName::try_from(key.as_str())
                 .map(VirtualPackageName::into_package_name)
-                .map_err(|error| miette::miette!("--remove-virtual-package: {error}"))
+                .map_err(PlatformCommandError::RemoveVirtualPackage)
         })
-        .collect::<miette::Result<_>>()?;
+        .collect::<Result<_, _>>()?;
 
     let edit = PlatformEdit {
         set_subdir: args.subdir,
@@ -775,10 +860,9 @@ async fn execute_edit(
         let flags = command
             .get_arguments()
             .filter_map(clap::Arg::get_long)
-            .format_with(", ", |flag, f| f(&format_args!("--{flag}")));
-        miette::bail!(
-            "nothing to do: pass at least one of --subdir, a virtual-package flag ({flags}), a `__name=version` positional, --remove-virtual-package, or --clear-virtual-packages"
-        );
+            .format_with(", ", |flag, f| f(&format_args!("--{flag}")))
+            .to_string();
+        return Err(PlatformCommandError::NothingToEdit { flags });
     }
 
     workspace_ctx
@@ -791,7 +875,7 @@ async fn execute_move(
     workspace_ctx: &WorkspaceContext<CliInterface>,
     args: MoveArgs,
     lock_file_usage: LockFileUsage,
-) -> miette::Result<()> {
+) -> Result<(), PlatformCommandError> {
     let target = match (args.to_top, args.to_bottom, args.before, args.after) {
         (true, _, _, _) => PlatformMove::ToTop,
         (_, true, _, _) => PlatformMove::ToBottom,
@@ -814,7 +898,7 @@ async fn execute_move(
 async fn execute_list(
     workspace_ctx: &WorkspaceContext<CliInterface>,
     args: ListArgs,
-) -> miette::Result<()> {
+) -> Result<(), PlatformCommandError> {
     let workspace = workspace_ctx.workspace();
     let workspace_platforms: Vec<PixiPlatform> = workspace
         .workspace_manifest()
@@ -831,7 +915,7 @@ async fn execute_list(
             .collect::<Vec<_>>()
             .join(" ");
         pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{names}"))
-            .into_diagnostic()?;
+            .map_err(PlatformCommandError::Write)?;
         return Ok(());
     }
 
@@ -863,7 +947,7 @@ async fn execute_list(
         let _ = writeln!(
             std::io::stdout(),
             "{}",
-            serde_json::to_string_pretty(&value).into_diagnostic()?
+            serde_json::to_string_pretty(&value).map_err(PlatformCommandError::Json)?
         );
         return Ok(());
     }
@@ -908,7 +992,7 @@ async fn execute_remove(
     workspace_ctx: &WorkspaceContext<CliInterface>,
     args: RemoveArgs,
     lock_file_usage: LockFileUsage,
-) -> miette::Result<()> {
+) -> Result<(), PlatformCommandError> {
     let workspace_platforms = workspace.workspace_manifest().workspace.platforms.clone();
     let platforms = args
         .platforms
@@ -918,14 +1002,9 @@ async fn execute_remove(
                 .iter()
                 .find(|p| p.name() == name)
                 .cloned()
-                .ok_or_else(|| {
-                    miette::miette!(
-                        "workspace does not define a platform named '{}'",
-                        name.as_str()
-                    )
-                })
+                .ok_or_else(|| PlatformCommandError::UnknownPlatform(name.clone()))
         })
-        .collect::<miette::Result<Vec<_>>>()?;
+        .collect::<Result<Vec<_>, _>>()?;
     workspace_ctx
         .remove_platforms(
             platforms,
@@ -1351,9 +1430,14 @@ mod tests {
         };
         let err = args.into_specs(Subdir::Win64, &[]).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("--glibc only applies to linux subdirs"),
-            "{err}"
+            matches!(
+                err,
+                PlatformCommandError::WrongSubdirFamily {
+                    flag: "--glibc",
+                    ..
+                }
+            ),
+            "{err:?}"
         );
     }
 
@@ -1365,9 +1449,14 @@ mod tests {
         };
         let err = args.into_specs(Subdir::Linux64, &[]).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("--macos only applies to osx subdirs"),
-            "{err}"
+            matches!(
+                err,
+                PlatformCommandError::WrongSubdirFamily {
+                    flag: "--macos",
+                    ..
+                }
+            ),
+            "{err:?}"
         );
     }
 
@@ -1421,7 +1510,13 @@ mod tests {
             amdgpu_arch: Some("9.0.10".into()),
             ..Default::default()
         };
-        assert!(invalid.into_specs(Subdir::Linux64, &[]).is_err());
+        assert!(matches!(
+            invalid.into_specs(Subdir::Linux64, &[]),
+            Err(PlatformCommandError::VirtualPackageFlag {
+                flag: "--amdgpu-arch",
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -1444,9 +1539,12 @@ mod tests {
         };
         let err = args.into_specs(Subdir::Linux64, &[]).unwrap_err();
         assert!(
-            err.to_string()
-                .contains("--cuda: '=h1' is not a valid version and build string"),
-            "{err}"
+            matches!(
+                &err,
+                PlatformCommandError::VirtualPackageFlag { flag: "--cuda", message }
+                    if message.contains("'=h1' is not a valid version and build string")
+            ),
+            "{err:?}"
         );
     }
 
@@ -1455,8 +1553,8 @@ mod tests {
         for spec in ["__foo=1=special=build", "__foo=1=a-b", "__foo=1="] {
             let error = parse_raw_virtual_package(spec).unwrap_err();
             assert!(
-                error.to_string().contains("build string"),
-                "{spec}: {error}"
+                matches!(&error, PlatformCommandError::VirtualPackage(message) if message.contains("build string")),
+                "{spec}: {error:?}"
             );
         }
     }
@@ -1481,7 +1579,10 @@ mod tests {
             "___x=1",
         ] {
             assert!(
-                parse_raw_virtual_package(spec).is_err(),
+                matches!(
+                    parse_raw_virtual_package(spec),
+                    Err(PlatformCommandError::VirtualPackageName { .. })
+                ),
                 "{spec} must be rejected"
             );
         }
@@ -1495,13 +1596,13 @@ mod tests {
         };
         let error = args.into_specs(Subdir::Linux64, &[]).unwrap_err();
         assert!(
-            error.to_string().contains("did you mean 'x86_64_v3'"),
-            "{error}"
+            matches!(&error, PlatformCommandError::VirtualPackage(message) if message.contains("did you mean 'x86_64_v3'")),
+            "{error:?}"
         );
         let error = parse_raw_virtual_package("__archspec=0=x86_64_v3=oops").unwrap_err();
         assert!(
-            error.to_string().contains("not a known archspec"),
-            "{error}"
+            matches!(&error, PlatformCommandError::VirtualPackage(message) if message.contains("not a known archspec")),
+            "{error:?}"
         );
     }
 
@@ -1514,6 +1615,9 @@ mod tests {
         let error = args
             .into_specs(Subdir::Linux64, &["__cuda=11.0".to_string()])
             .unwrap_err();
-        assert!(error.to_string().contains("more than once"), "{error}");
+        assert!(
+            matches!(&error, PlatformCommandError::DuplicateVirtualPackage(name) if name == "__cuda"),
+            "{error:?}"
+        );
     }
 }
