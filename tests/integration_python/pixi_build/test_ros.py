@@ -31,14 +31,14 @@ def _prepare_ros_workspace(build_data: Path, tmp_pixi_workspace: Path) -> Path:
 def _ros2_artifact(output_dir: Path) -> Path:
     """The `ros2-<name>` artifact of a published ROS 2 package.
 
-    The package's other artifact is RoboStack's `ros-<distro>-<name>`
-    compatibility alias, which contains no files.
+    The package's other artifact is the same package under RoboStack's
+    `ros-<distro>-<name>` compatibility name.
     """
     built_packages = list(output_dir.glob("*.conda"))
     ros2 = [p for p in built_packages if p.name.startswith("ros2-")]
     aliases = [p for p in built_packages if p.name.startswith("ros-humble-")]
     assert len(ros2) == 1 and len(aliases) == 1 and len(built_packages) == 2, (
-        f"expected a ros2- package and its ros-humble- alias, got {built_packages}"
+        f"expected a ros2- package and its ros-humble- copy, got {built_packages}"
     )
     return ros2[0]
 

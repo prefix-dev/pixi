@@ -62,11 +62,25 @@ impl RosVersion {
     }
 }
 
-/// A ROS distribution and the ROS version it belongs to.
+/// Which of RoboStack's names ROS 2 packages get. ROS 1 packages only have
+/// `ros-<distro>-<name>`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum PackageNames {
+    /// `ros2-<name>`, RoboStack's current names.
+    #[default]
+    New,
+    /// `ros-<distro>-<name>`, RoboStack's earlier names, which it still
+    /// publishes as compatibility packages.
+    Legacy,
+}
+
+/// A ROS distribution, the ROS version it belongs to, and the names its
+/// packages get.
 #[derive(Debug, Clone)]
 pub struct Distro {
     pub name: String,
     pub version: RosVersion,
+    pub names: PackageNames,
 }
 
 impl Distro {
@@ -77,35 +91,35 @@ impl Distro {
     pub fn new(name: impl Into<String>) -> Self {
         let name = name.into().trim().to_lowercase();
         let version = RosVersion::for_distro(&name);
-        Self { name, version }
+        Self {
+            name,
+            version,
+            names: PackageNames::default(),
+        }
+    }
+
+    /// This distribution with its ROS 2 packages named by `names`.
+    pub fn with_names(self, names: PackageNames) -> Self {
+        Self { names, ..self }
     }
 
     /// The prefix of the conda names of this distribution's ROS packages, as
     /// RoboStack names them: `ros2` for ROS 2 (the names don't say which
     /// distribution a package belongs to; the mutex does) and `ros-<distro>`
-    /// for ROS 1, whose channels (robostack-noetic) only have those names.
+    /// for ROS 1, whose channels (robostack-noetic) only have those names, or
+    /// for ROS 2 with [`PackageNames::Legacy`].
     pub fn package_prefix(&self) -> String {
-        match self.version {
-            RosVersion::Ros1 => format!("ros-{}", self.name),
-            RosVersion::Ros2 => "ros2".to_string(),
+        match (self.version, self.names) {
+            (RosVersion::Ros1, _) | (RosVersion::Ros2, PackageNames::Legacy) => {
+                format!("ros-{}", self.name)
+            }
+            (RosVersion::Ros2, PackageNames::New) => "ros2".to_string(),
         }
     }
 
     /// The conda name of the ROS package `ros_name`, e.g. `ros2-demo-nodes-cpp`.
     pub fn conda_name(&self, ros_name: &str) -> String {
         format!("{}-{}", self.package_prefix(), ros_name.replace('_', "-"))
-    }
-
-    /// The name of the compatibility alias RoboStack publishes next to the ROS 2
-    /// package `conda_name`: `ros2-<name>` has the alias `ros-<distro>-<name>`.
-    /// ROS 1 packages, and packages named otherwise, have none.
-    pub fn compat_alias(&self, conda_name: &str) -> Option<String> {
-        match self.version {
-            RosVersion::Ros1 => None,
-            RosVersion::Ros2 => conda_name
-                .strip_prefix("ros2-")
-                .map(|name| format!("ros-{}-{name}", self.name)),
-        }
     }
 
     /// The distro mutex pinned to this distribution: RoboStack builds the mutex
@@ -180,15 +194,10 @@ mod tests {
         );
         assert_eq!(
             Distro::new("humble")
-                .compat_alias("ros2-demo-nodes-cpp")
-                .as_deref(),
-            Some("ros-humble-demo-nodes-cpp")
+                .with_names(PackageNames::Legacy)
+                .conda_name("demo_nodes_cpp"),
+            "ros-humble-demo-nodes-cpp"
         );
-        assert_eq!(
-            Distro::new("noetic").compat_alias("ros-noetic-roscpp"),
-            None
-        );
-        assert_eq!(Distro::new("jazzy").compat_alias("my-package"), None);
         assert_eq!(
             Distro::new("jazzy").mutex_spec(),
             "ros2-distro-mutex * jazzy_*"

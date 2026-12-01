@@ -9,25 +9,26 @@ use pixi_build_backend::generated_recipe::{
     GenerateRecipe, GeneratedRecipe, IntoRecipe, PythonParams,
 };
 use pixi_build_backend::intermediate_backend::IntermediateBackendInstantiator;
-use pixi_build_backend::specs_conversion::pin_subpackage_exact;
 use pixi_build_backend::tools::BackendIdentifier;
 use pixi_build_ros::config::RosBackendConfig;
 use rattler_build_jinja::{JinjaTemplate, Variable};
 use rattler_build_recipe::stage0::{
     About, Build, Conditional, ConditionalList, Inherit, Item, JinjaExpression, MultiOutputRecipe,
-    NestedItemList, Output, PackageMetadata, PackageOutput, Recipe, RecipeMetadata, Requirements,
-    Script, SerializableMatchSpec, SingleOutputRecipe, Value,
+    NestedItemList, Output, PackageMetadata, PackageOutput, Recipe, RecipeMetadata, Script,
+    SerializableMatchSpec, SingleOutputRecipe, Value,
 };
 use rattler_build_types::NormalizedKey;
-use rattler_conda_types::{ChannelUrl, PackageName, Subdir};
+use rattler_conda_types::{ChannelUrl, Subdir};
 
 use pixi_build_backend::cli::build_tool_verbosity_flag;
 use pixi_build_ros::build_script::{
     BuildMode, BuildType, ScriptVars, escape_quoted, is_batch, render_build_script,
     script_interpreter,
 };
-use pixi_build_ros::config::{PackageMappingSource, extract_distro_from_channels_list};
-use pixi_build_ros::distro::Distro;
+use pixi_build_ros::config::{
+    PackageMappingSource, PackageNameMode, extract_distro_from_channels_list,
+};
+use pixi_build_ros::distro::{Distro, PackageNames};
 use pixi_build_ros::metadata::parse_and_render;
 use pixi_build_ros::package_map::{
     load_package_map_data, merge_conditional_lists, package_xml_to_conda_requirements,
@@ -387,36 +388,51 @@ impl GenerateRecipe for RosGenerator {
         workspace_directory: Option<PathBuf>,
         checkout_root: Option<PathBuf>,
     ) -> miette::Result<GeneratedRecipe<Recipe>> {
-        let distro = resolve_distro(config, &channels)?;
-        let generated = self
-            .generate_package_recipe(
-                model,
-                config,
-                manifest_path,
-                host_platform,
-                python_params,
-                variants,
-                channels,
-                cache_dir,
-                workspace_scratch_directory,
-                workspace_directory,
-                checkout_root,
-            )
-            .await?;
-
-        let name = generated
-            .recipe
-            .package
-            .name
-            .as_concrete()
-            .map(|name| name.to_string());
-        let Some((name, alias)) =
-            name.and_then(|name| distro.compat_alias(&name).map(|alias| (name, alias)))
-        else {
-            return Ok(generated.map_recipe(IntoRecipe::into_recipe));
+        let names = |names: PackageNameMode| RosBackendConfig {
+            package_name_mode: Some(names),
+            ..config.clone()
         };
-        let pin = pin_subpackage_exact(&name)?;
-        Ok(generated.map_recipe(|recipe| with_compat_alias(recipe, pin, &alias, &distro)))
+        let (new_config, legacy_config) =
+            (names(PackageNameMode::New), names(PackageNameMode::Legacy));
+        let configs: &[&RosBackendConfig] = match config.package_name_mode.unwrap_or_default() {
+            PackageNameMode::New => &[&new_config],
+            PackageNameMode::Legacy => &[&legacy_config],
+            PackageNameMode::Both => &[&new_config, &legacy_config],
+        };
+
+        let mut generated = Vec::new();
+        for config in configs {
+            generated.push(
+                self.generate_package_recipe(
+                    model,
+                    config,
+                    manifest_path.clone(),
+                    host_platform,
+                    python_params.clone(),
+                    variants,
+                    channels.clone(),
+                    cache_dir.clone(),
+                    workspace_scratch_directory.clone(),
+                    workspace_directory.clone(),
+                    checkout_root.clone(),
+                )
+                .await?,
+            );
+        }
+
+        let mut generated = generated.into_iter();
+        let Some(primary) = generated.next() else {
+            miette::bail!("no package names selected");
+        };
+        // ROS 1 packages, and packages whose name is set in the manifest, get
+        // the same name either way, so they are built once.
+        let legacy = generated
+            .next()
+            .filter(|legacy| legacy.recipe.package.name != primary.recipe.package.name);
+        Ok(match legacy {
+            Some(legacy) => primary.map_recipe(|recipe| with_legacy_name(recipe, legacy.recipe)),
+            None => primary.map_recipe(IntoRecipe::into_recipe),
+        })
     }
 
     fn extract_input_globs_from_build(
@@ -481,19 +497,22 @@ fn resolve_distro(config: &RosBackendConfig, channels: &[ChannelUrl]) -> miette:
                  found in the provided channels."
             )
         })?;
-    Ok(Distro::new(distro_name))
+    let names = match config.package_name_mode.unwrap_or_default() {
+        PackageNameMode::New | PackageNameMode::Both => PackageNames::New,
+        PackageNameMode::Legacy => PackageNames::Legacy,
+    };
+    Ok(Distro::new(distro_name).with_names(names))
 }
 
-/// Turns the recipe of a ROS 2 package into a multi-output recipe that also
-/// builds RoboStack's compatibility alias `alias` (`ros-<distro>-<name>`): an
-/// empty package that depends on exactly this build of the package (`pin`)
-/// and on the distro mutex, as RoboStack publishes it.
-fn with_compat_alias(
-    recipe: SingleOutputRecipe,
-    pin: Item<SerializableMatchSpec>,
-    alias: &str,
-    distro: &Distro,
-) -> Recipe {
+/// Combines the recipes of a ROS 2 package under its `ros2-<name>` and
+/// `ros-<distro>-<name>` names into one multi-output recipe.
+///
+/// Unlike RoboStack's compatibility package, the `ros-<distro>-<name>`
+/// output doesn't depend on `ros2-<name>`: each output is a complete package,
+/// so a dependency on either name resolves without referring to the other
+/// output of the source. Both contain the same files, so an environment
+/// should use only one name.
+fn with_legacy_name(recipe: SingleOutputRecipe, legacy: SingleOutputRecipe) -> Recipe {
     let output = |name, requirements, build| {
         Output::Package(Box::new(PackageOutput {
             package: PackageMetadata {
@@ -508,20 +527,6 @@ fn with_compat_alias(
             tests: ConditionalList::default(),
         }))
     };
-    let alias_output = output(
-        Value::new_concrete(PackageName::new_unchecked(alias).into(), None),
-        Requirements {
-            run: ConditionalList::new(vec![
-                pin,
-                Item::Value(Value::new_concrete(
-                    SerializableMatchSpec::from(distro.mutex_spec().as_str()),
-                    None,
-                )),
-            ]),
-            ..Requirements::default()
-        },
-        Build::default(),
-    );
 
     Recipe::MultiOutput(Box::new(MultiOutputRecipe {
         schema_version: recipe.schema_version,
@@ -537,7 +542,7 @@ fn with_compat_alias(
         tests: ConditionalList::default(),
         outputs: vec![
             output(recipe.package.name, recipe.requirements, recipe.build),
-            alias_output,
+            output(legacy.package.name, legacy.requirements, legacy.build),
         ],
     }))
 }
@@ -607,7 +612,7 @@ mod tests {
     use std::path::PathBuf;
 
     use pixi_build_types::ProjectModel;
-    use rattler_conda_types::Subdir;
+    use rattler_conda_types::{SourcePackageName, Subdir};
 
     use super::*;
 
@@ -846,10 +851,11 @@ mod tests {
         "#);
     }
 
-    /// ROS 2 packages also build RoboStack's `ros-<distro>-<name>` alias, an
-    /// empty package pinning the `ros2-<name>` build and the distro.
+    /// `package-name-mode` selects RoboStack's names: `both` builds a
+    /// `ros2-<name>` and a `ros-<distro>-<name>` package, each depending on
+    /// packages with the same naming, `new` and `legacy` build one of them.
     #[tokio::test]
-    async fn test_generate_recipe_builds_compat_alias() {
+    async fn test_generate_recipe_package_name_mode() {
         let temp_dir = tempfile::tempdir().unwrap();
         fs::copy(
             package_xmls_dir().join("demo_nodes_cpp.xml"),
@@ -857,15 +863,16 @@ mod tests {
         )
         .unwrap();
         let model = project_fixture!({ "targets": { "defaultTarget": {} } });
-        let generate = |distro: &str| {
+        let generate = |distro: &str, mode: Option<PackageNameMode>| {
             let config = RosBackendConfig {
                 distro: Some(distro.to_string()),
+                package_name_mode: mode,
                 ..Default::default()
             };
             let model = model.clone();
             let path = temp_dir.path().to_path_buf();
             async move {
-                RosGenerator::default()
+                let recipe = RosGenerator::default()
                     .generate_recipe(
                         &model,
                         &config,
@@ -881,35 +888,41 @@ mod tests {
                     )
                     .await
                     .unwrap()
-                    .recipe
+                    .recipe;
+                // Each output's name and the first ROS dependency it runs with.
+                let describe =
+                    |name: &SourcePackageName, run: &ConditionalList<SerializableMatchSpec>| {
+                        let first_run = serde_yaml::to_string(&run.iter().next()).unwrap();
+                        format!("{name} (run: {})", first_run.trim())
+                    };
+                match recipe {
+                    Recipe::SingleOutput(recipe) => vec![describe(
+                        recipe.package.name.as_concrete().unwrap(),
+                        &recipe.requirements.run,
+                    )],
+                    Recipe::MultiOutput(recipe) => recipe
+                        .outputs
+                        .iter()
+                        .map(|output| match output {
+                            Output::Package(output) => describe(
+                                output.package.name.as_concrete().unwrap(),
+                                &output.requirements.run,
+                            ),
+                            Output::Staging(_) => panic!("unexpected staging output"),
+                        })
+                        .collect(),
+                }
             }
         };
 
-        let Recipe::MultiOutput(recipe) = generate("humble").await else {
-            panic!("expected a multi-output recipe for a ROS 2 distro");
-        };
-        let outputs: Vec<_> = recipe
-            .outputs
-            .iter()
-            .map(|output| match output {
-                Output::Package(output) => (
-                    output.package.name.as_concrete().unwrap().to_string(),
-                    output.requirements.run.clone(),
-                ),
-                Output::Staging(_) => panic!("unexpected staging output"),
-            })
-            .collect();
-        assert_eq!(outputs[0].0, "ros2-demo-nodes-cpp");
-        assert_eq!(outputs[1].0, "ros-humble-demo-nodes-cpp");
-        insta::assert_yaml_snapshot!(outputs[1].1, @r#"
-        - "${{ pin_subpackage(\"ros2-demo-nodes-cpp\", exact=True) }}"
-        - ros2-distro-mutex * humble_*
+        insta::assert_yaml_snapshot!(generate("humble", None).await, @r#"
+        - "ros2-demo-nodes-cpp (run: ros2-example-interfaces)"
+        - "ros-humble-demo-nodes-cpp (run: ros-humble-example-interfaces)"
         "#);
-
-        assert!(
-            matches!(generate("noetic").await, Recipe::SingleOutput(_)),
-            "ROS 1 packages already have RoboStack's ros-<distro>- name"
-        );
+        insta::assert_yaml_snapshot!(generate("humble", Some(PackageNameMode::New)).await, @r#"- "ros2-demo-nodes-cpp (run: ros2-example-interfaces)""#);
+        insta::assert_yaml_snapshot!(generate("humble", Some(PackageNameMode::Legacy)).await, @r#"- "ros-humble-demo-nodes-cpp (run: ros-humble-example-interfaces)""#);
+        // ROS 1 packages only have `ros-<distro>-<name>`.
+        insta::assert_yaml_snapshot!(generate("noetic", Some(PackageNameMode::Both)).await, @r#"- "ros-noetic-demo-nodes-cpp (run: ros-noetic-example-interfaces)""#);
     }
 
     /// Helper to generate a recipe from a package.xml fixture.
