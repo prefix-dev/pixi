@@ -3851,7 +3851,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.62.2",
+ "windows-core 0.61.2",
 ]
 
 [[package]]
@@ -4204,15 +4204,31 @@ version = "0.2.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "175dc66334db3b9ab9985bf8b61cfed50dc16d20964bb47f9e479adcae984a7f"
 dependencies = [
- "jiff-core",
- "jiff-static",
- "jiff-tzdb-platform",
+ "jiff-core 0.1.8",
+ "jiff-static 0.2.46",
+ "jiff-tzdb-platform 0.1.3",
  "js-sys",
  "log",
  "portable-atomic",
  "portable-atomic-util",
  "serde_core",
  "wasm-bindgen",
+ "windows-link 0.2.1",
+]
+
+[[package]]
+name = "jiff"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "107f2e89536b6818514025f6787b0d94d819e54fe3b40365275fc753de485b3f"
+dependencies = [
+ "jiff-core 1.0.2",
+ "jiff-static 1.0.3",
+ "jiff-tzdb-platform 1.0.0",
+ "log",
+ "portable-atomic",
+ "portable-atomic-util",
+ "serde_core",
  "windows-link 0.2.1",
 ]
 
@@ -4226,15 +4242,36 @@ dependencies = [
 ]
 
 [[package]]
+name = "jiff-core"
+version = "1.0.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "d44c923edf2bf456a982253f1a9ee1f6e89e421dffd0065d9b9a581da0def58f"
+dependencies = [
+ "log",
+]
+
+[[package]]
 name = "jiff-static"
 version = "0.2.46"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c7b1af7547d47354bc438d797e3854601bde8f8d185780c5ba4ab27afa54f1ba"
 dependencies = [
- "jiff-core",
+ "jiff-core 0.1.8",
  "proc-macro2",
  "quote",
  "syn 2.0.117",
+]
+
+[[package]]
+name = "jiff-static"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4996f71e569e3a3e32b925c28ef8f0027dc30bb1d594b33eeda409eea185f5c8"
+dependencies = [
+ "jiff-core 1.0.2",
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -4244,12 +4281,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c900ef84826f1338a557697dc8fc601df9ca9af4ac137c7fb61d4c6f2dfd3076"
 
 [[package]]
+name = "jiff-tzdb"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "12e71a1b68a875a44a33bb7a1dd84392cb77145a3367a552a3cfe6a4f5cf3afc"
+
+[[package]]
 name = "jiff-tzdb-platform"
 version = "0.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "875a5a69ac2bab1a891711cf5eccbec1ce0341ea805560dcd90b7a2e925132e8"
 dependencies = [
- "jiff-tzdb",
+ "jiff-tzdb 0.1.6",
+]
+
+[[package]]
+name = "jiff-tzdb-platform"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "dc65b284afcfa8f6cf189c7274c805505314a7ab975c60e1f548bff56525420e"
+dependencies = [
+ "jiff-tzdb 1.0.0",
 ]
 
 [[package]]
@@ -4974,7 +5026,7 @@ version = "3.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "64b62a39daf92d02b89f7888ab57f08d15d22dab862e5c95353253f91e9344f0"
 dependencies = [
- "jiff",
+ "jiff 0.2.46",
  "minijinja",
 ]
 
@@ -5409,7 +5461,7 @@ dependencies = [
  "bytes",
  "futures",
  "http 1.5.0",
- "jiff",
+ "jiff 0.2.46",
  "log",
  "md-5",
  "percent-encoding",
@@ -6133,7 +6185,7 @@ dependencies = [
  "fs-err",
  "indexmap 2.14.2",
  "insta",
- "jiff",
+ "jiff 0.2.46",
  "miette 7.6.0",
  "pathdiff",
  "pixi_build_backend",
@@ -6293,7 +6345,7 @@ dependencies = [
  "indexmap 2.14.2",
  "insta",
  "itertools 0.15.0",
- "jiff",
+ "jiff 0.2.46",
  "jsonrpc-core",
  "jsonrpc-http-server",
  "jsonrpc-stdio-server",
@@ -6742,7 +6794,7 @@ dependencies = [
  "indicatif",
  "insta",
  "itertools 0.15.0",
- "jiff",
+ "jiff 0.2.46",
  "libc",
  "miette 7.6.0",
  "once_cell",
@@ -7050,7 +7102,7 @@ dependencies = [
  "indexmap 2.14.2",
  "insta",
  "itertools 0.15.0",
- "jiff",
+ "jiff 0.2.46",
  "miette 7.6.0",
  "minijinja",
  "once_cell",
@@ -7185,7 +7237,7 @@ dependencies = [
  "indexmap 2.14.2",
  "indicatif",
  "itertools 0.15.0",
- "jiff",
+ "jiff 0.2.46",
  "parking_lot 0.13.0",
  "pixi_build_discovery",
  "pixi_command_dispatcher",
@@ -7242,7 +7294,7 @@ dependencies = [
  "humantime",
  "insta",
  "itertools 0.15.0",
- "jiff",
+ "jiff 0.2.46",
  "pathdiff",
  "pixi_build_types",
  "pixi_consts",
@@ -7330,7 +7382,7 @@ dependencies = [
  "console",
  "fs-err",
  "itertools 0.15.0",
- "jiff",
+ "jiff 0.2.46",
  "miette 7.6.0",
  "pixi_consts",
  "rattler_conda_types",
@@ -8072,7 +8124,7 @@ dependencies = [
  "indexmap 2.14.2",
  "indicatif",
  "itertools 0.15.0",
- "jiff",
+ "jiff 0.2.46",
  "memchr",
  "memmap2 0.9.12",
  "oauth2-reqwest",
@@ -8143,7 +8195,7 @@ dependencies = [
  "indexmap 2.14.2",
  "indicatif",
  "itertools 0.15.0",
- "jiff",
+ "jiff 0.2.46",
  "line-ending",
  "memchr",
  "memmap2 0.9.12",
@@ -8314,7 +8366,7 @@ dependencies = [
  "futures",
  "hex",
  "indicatif",
- "jiff",
+ "jiff 0.2.46",
  "lzma-rust2",
  "md-5",
  "rattler_build_networking",
@@ -8438,7 +8490,7 @@ dependencies = [
  "hex",
  "indexmap 2.14.2",
  "itertools 0.15.0",
- "jiff",
+ "jiff 0.2.46",
  "lazy-regex",
  "memmap2 0.9.12",
  "nom 8.0.0",
@@ -8490,7 +8542,7 @@ dependencies = [
  "hex",
  "humantime",
  "indexmap 2.14.2",
- "jiff",
+ "jiff 0.2.46",
  "rattler_conda_types",
  "rattler_digest",
  "rattler_solve",
@@ -8574,7 +8626,7 @@ dependencies = [
  "hex",
  "indexmap 2.14.2",
  "indicatif",
- "jiff",
+ "jiff 0.2.46",
  "opendal",
  "rattler_conda_types",
  "rattler_config",
@@ -8608,7 +8660,7 @@ dependencies = [
  "hex",
  "indexmap 2.14.2",
  "itertools 0.15.0",
- "jiff",
+ "jiff 0.2.46",
  "pep440_rs",
  "pep508_rs",
  "rattler_conda_types",
@@ -8731,7 +8783,7 @@ dependencies = [
  "getrandom 0.4.2",
  "hex",
  "http 1.5.0",
- "jiff",
+ "jiff 0.2.46",
  "pep440_rs",
  "rattler_conda_types",
  "rattler_digest",
@@ -8819,7 +8871,7 @@ dependencies = [
  "humansize",
  "humantime",
  "itertools 0.15.0",
- "jiff",
+ "jiff 0.2.46",
  "js-sys",
  "json-patch",
  "libc",
@@ -8910,7 +8962,7 @@ dependencies = [
  "astral-reqwest-middleware",
  "futures",
  "hex",
- "jiff",
+ "jiff 0.2.46",
  "rattler_conda_types",
  "rattler_digest",
  "rattler_redaction",
@@ -8934,7 +8986,7 @@ dependencies = [
  "futures",
  "hex",
  "itertools 0.15.0",
- "jiff",
+ "jiff 0.2.46",
  "rattler_conda_types",
  "rattler_digest",
  "resolvo",
@@ -9322,7 +9374,7 @@ dependencies = [
  "hex",
  "hmac 0.13.0",
  "http 1.5.0",
- "jiff",
+ "jiff 0.2.46",
  "log",
  "percent-encoding",
  "sha1 0.11.0",
@@ -10210,9 +10262,9 @@ dependencies = [
 
 [[package]]
 name = "serde_with"
-version = "3.24.0"
+version = "3.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "df9adc193c780ef8f159aee8b61e2d5801aaa555e6eb0947fe45530ec506296f"
+checksum = "56cb1ca7c93ae63d6439b5250f6b6b040f7e121f32e5dd2f5d523dd4149b3204"
 dependencies = [
  "base64 0.23.1",
  "bs58",
@@ -10220,7 +10272,8 @@ dependencies = [
  "hex",
  "indexmap 1.9.3",
  "indexmap 2.14.2",
- "jiff",
+ "jiff 0.2.46",
+ "jiff 1.0.3",
  "schemars 0.9.0",
  "schemars 1.2.3",
  "serde_core",
@@ -10231,9 +10284,9 @@ dependencies = [
 
 [[package]]
 name = "serde_with_macros"
-version = "3.24.0"
+version = "3.25.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e17bbc68e28663bbbb90df47e058aa7eda4fb445b89fe70457bb94fbccf6e49"
+checksum = "cff15a7c864bbec77d9586ca6822bc7c369bdf19e9243134a62b0b51ce26b31f"
 dependencies = [
  "darling",
  "proc-macro2",
@@ -10417,7 +10470,7 @@ version = "0.15.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "442bc4f672eef040397e65d4ae34ca1b1dc8140b1a35b1246e0b219ce5f4e571"
 dependencies = [
- "jiff",
+ "jiff 0.2.46",
  "sigstore-types 0.15.1",
  "thiserror 2.0.21",
 ]
@@ -10428,7 +10481,7 @@ version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98819125d96663ca27bc1b4fa06673da03de760f6b4d24596efd175e66ac3857"
 dependencies = [
- "jiff",
+ "jiff 0.2.46",
  "sigstore-types 0.16.0",
  "thiserror 2.0.21",
 ]
@@ -10443,7 +10496,7 @@ dependencies = [
  "const-oid 0.9.6",
  "der 0.7.10",
  "futures-io",
- "jiff",
+ "jiff 0.2.46",
  "rustls-pki-types",
  "sigstore-types 0.15.1",
  "spki 0.7.3",
@@ -10460,7 +10513,7 @@ dependencies = [
  "const-oid 0.9.6",
  "der 0.7.10",
  "futures-io",
- "jiff",
+ "jiff 0.2.46",
  "rustls-pki-types",
  "sigstore-types 0.16.0",
  "spki 0.7.3",
@@ -10513,7 +10566,7 @@ checksum = "0ab524c65ae617b89a9252e53aec91104a9ddbb28de11f47800c241d7ae5397f"
 dependencies = [
  "ambient-id",
  "base64 0.23.1",
- "jiff",
+ "jiff 0.2.46",
  "rand 0.10.3",
  "reqwest",
  "serde",
@@ -10534,7 +10587,7 @@ checksum = "a46ca1954e5e92b8a35eeefb745f55a1eff2d82c6b80f946e733671b33508540"
 dependencies = [
  "base64 0.23.1",
  "hex",
- "jiff",
+ "jiff 0.2.46",
  "reqwest",
  "serde",
  "serde_json",
@@ -10551,7 +10604,7 @@ checksum = "9abc878eed02e46c130bf5c2a48633144eb0a95ec93d47124bf51b931cf20e1f"
 dependencies = [
  "base64 0.23.1",
  "hex",
- "jiff",
+ "jiff 0.2.46",
  "serde",
  "serde_json",
  "sigstore-merkle 0.16.0",
@@ -10585,7 +10638,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d9a49e390a5f52e0b05f1a17820be5ac747a3890bb9f54156d8a1147508420a7"
 dependencies = [
  "directories",
- "jiff",
+ "jiff 0.2.46",
  "serde",
  "serde_json",
  "sigstore-crypto 0.15.1",
@@ -10601,7 +10654,7 @@ version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6111e00e097bb764b6fe9e6205bce3d582c3594512450ee69837753f759c55e2"
 dependencies = [
- "jiff",
+ "jiff 0.2.46",
  "serde",
  "serde_json",
  "sigstore-crypto 0.16.0",
@@ -10620,7 +10673,7 @@ dependencies = [
  "const-oid 0.9.6",
  "der 0.7.10",
  "hex",
- "jiff",
+ "jiff 0.2.46",
  "rand 0.10.3",
  "reqwest",
  "rustls-pki-types",
@@ -10642,7 +10695,7 @@ dependencies = [
  "const-oid 0.9.6",
  "der 0.7.10",
  "hex",
- "jiff",
+ "jiff 0.2.46",
  "rustls-pki-types",
  "rustls-webpki",
  "sigstore-crypto 0.16.0",
@@ -10660,7 +10713,7 @@ checksum = "fb4ea7f5d83c3d2d06397d153de059ff5b6f594fb04c3d8dc1912d127cf105db"
 dependencies = [
  "glob",
  "hex",
- "jiff",
+ "jiff 0.2.46",
  "reqwest",
  "serde",
  "serde_json",
@@ -10680,7 +10733,7 @@ checksum = "0ef81a8257fcb3873e1e85f29d33d642f962c9faa7d69a05ac2c754dcd460301"
 dependencies = [
  "glob",
  "hex",
- "jiff",
+ "jiff 0.2.46",
  "reqwest",
  "serde",
  "serde_json",
@@ -10700,7 +10753,7 @@ checksum = "eec330f1cdb4c7ec6628ef43165c42978480d4213af70567e67e2891ec9072d8"
 dependencies = [
  "base64 0.23.1",
  "hex",
- "jiff",
+ "jiff 0.2.46",
  "pem 4.0.0",
  "serde",
  "serde_json",
@@ -10715,7 +10768,7 @@ checksum = "b4f0e9a87bcaf654b5d3b8540eaf78040cae72eb59157bb1765f56684fb0e3e9"
 dependencies = [
  "base64 0.23.1",
  "hex",
- "jiff",
+ "jiff 0.2.46",
  "pem 4.0.0",
  "serde",
  "serde_json",
@@ -10732,7 +10785,7 @@ dependencies = [
  "const-oid 0.9.6",
  "futures-io",
  "hex",
- "jiff",
+ "jiff 0.2.46",
  "rustls-pki-types",
  "rustls-webpki",
  "serde",
@@ -10761,7 +10814,7 @@ dependencies = [
  "const-oid 0.9.6",
  "futures-io",
  "hex",
- "jiff",
+ "jiff 0.2.46",
  "rustls-pki-types",
  "rustls-webpki",
  "serde",
@@ -12204,7 +12257,7 @@ dependencies = [
  "hex",
  "http 1.5.0",
  "itertools 0.14.0",
- "jiff",
+ "jiff 0.2.46",
  "owo-colors",
  "percent-encoding",
  "reqwest",
@@ -12266,7 +12319,7 @@ dependencies = [
  "either",
  "fs-err",
  "indexmap 2.14.2",
- "jiff",
+ "jiff 0.2.46",
  "reqwest",
  "rustc-hash",
  "same-file",
@@ -12439,7 +12492,7 @@ dependencies = [
  "fs-err",
  "http 1.5.0",
  "itertools 0.14.0",
- "jiff",
+ "jiff 0.2.46",
  "memchr",
  "owo-colors",
  "percent-encoding",
@@ -12899,7 +12952,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap 2.14.2",
  "itertools 0.14.0",
- "jiff",
+ "jiff 0.2.46",
  "petgraph",
  "regex",
  "rkyv",
@@ -13112,7 +13165,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap 2.14.2",
  "itertools 0.14.0",
- "jiff",
+ "jiff 0.2.46",
  "owo-colors",
  "papaya",
  "petgraph",
