@@ -451,6 +451,12 @@ pub fn package_xml_to_conda_requirements(
     if let Some(mutex) = &rules.mutex {
         requirements.build.spec(mutex);
     }
+    // When cross-compiling, cross-python pins the host Python to the build one, and
+    // nothing in the build environment would tie that to the distribution's
+    // Python: ros_environment does, so no `python` build variant is needed.
+    requirements
+        .build
+        .push(Req::cross(rules.conda_name("ros_environment")));
     Ok(ConditionalRequirements {
         build: conditional_list(&requirements.build),
         host: conditional_list(&requirements.host),

@@ -612,6 +612,8 @@ mod tests {
           - if: build_platform != target_platform
             then: numpy
           - ros2-distro-mutex * jazzy_*
+          - if: build_platform != target_platform
+            then: ros2-ros-environment
         host:
           - numpy
           - pip

@@ -54,6 +54,8 @@ requirements:
     - if: build_platform != target_platform
       then: numpy
     - ros-distro-mutex * noetic_*
+    - if: build_platform != target_platform
+      then: ros-noetic-ros-environment
   host:
     - numpy
     - pip
