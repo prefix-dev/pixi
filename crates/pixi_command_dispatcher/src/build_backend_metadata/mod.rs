@@ -332,6 +332,7 @@ impl BuildBackendMetadataInner {
         backend_spec_hash: BackendSpecHash,
         backend_binary_fingerprint: Option<BackendBinaryFingerprint>,
         requested_variants: &BTreeMap<String, Vec<VariantValue>>,
+        requested_variant_files: &[PathBuf],
     ) -> Result<CacheFreshness, BuildBackendMetadataError> {
         let Some(mut cache_entry) = cache_entry else {
             return Ok(CacheFreshness::Stale(None));
@@ -377,6 +378,20 @@ impl BuildBackendMetadataInner {
         // Check if the build variants match
         if &cache_entry.build_variants != requested_variants {
             tracing::info!("found cached outputs with different variants, invalidating cache.");
+            return Ok(CacheFreshness::Stale(Some(cache_entry)));
+        }
+
+        // Check if the same variant files are used: the files' contents are
+        // checked below, but a different set of files (e.g. another version of
+        // a variants package) changes the variants as well.
+        let mut cached_files: Vec<&PathBuf> = cache_entry.build_variant_files.iter().collect();
+        let mut requested_files: Vec<&PathBuf> = requested_variant_files.iter().collect();
+        cached_files.sort();
+        requested_files.sort();
+        if cached_files != requested_files {
+            tracing::info!(
+                "found cached outputs with different variant files, invalidating cache."
+            );
             return Ok(CacheFreshness::Stale(Some(cache_entry)));
         }
 
@@ -954,6 +969,7 @@ impl BuildBackendMetadataInner {
             backend_spec_hash,
             backend_binary_fingerprint,
             &self.variant_configuration,
+            &self.variant_files,
         )
         .await?
         {
