@@ -212,9 +212,7 @@ def test_variant_package_from_channel(
     manifest_path.write_text(tomli_w.dumps(manifest))
 
     verify_cli_command([pixi, "install", "--manifest-path", manifest_path])
-    verify_cli_command(
-        [pixi, "run", "package3"], cwd=tmp_pixi_workspace, stdout_contains="0.2.0"
-    )
+    verify_cli_command([pixi, "run", "package3"], cwd=tmp_pixi_workspace, stdout_contains="0.2.0")
     lock_file = tmp_pixi_workspace.joinpath("pixi.lock").read_text()
     assert "build-variants:" in lock_file
     assert "corp-variants-1.0.0" in lock_file
@@ -222,13 +220,9 @@ def test_variant_package_from_channel(
     # Allowing any version keeps the locked package...
     manifest["workspace"]["build-variants-files"] = [{"package": "corp-variants"}]
     manifest_path.write_text(tomli_w.dumps(manifest))
-    verify_cli_command(
-        [pixi, "run", "package3"], cwd=tmp_pixi_workspace, stdout_contains="0.2.0"
-    )
+    verify_cli_command([pixi, "run", "package3"], cwd=tmp_pixi_workspace, stdout_contains="0.2.0")
 
     # ... until it is updated.
     verify_cli_command([pixi, "update", "corp-variants", "--manifest-path", manifest_path])
     assert "corp-variants-2.0.0" in tmp_pixi_workspace.joinpath("pixi.lock").read_text()
-    verify_cli_command(
-        [pixi, "run", "package3"], cwd=tmp_pixi_workspace, stdout_contains="0.3.0"
-    )
+    verify_cli_command([pixi, "run", "package3"], cwd=tmp_pixi_workspace, stdout_contains="0.3.0")
