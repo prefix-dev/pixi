@@ -7,7 +7,7 @@
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use pixi_audit::{AuditReport, IgnoreMode, Match, PackageEcosystem, SeverityRating};
+use pixi_audit::{AuditReport, IgnoreMode, Match, PackageEcosystem, Policy, SeverityRating};
 use serde::Serialize;
 
 use super::{
@@ -142,6 +142,7 @@ struct Suppression {
 impl SarifLog {
     pub(in crate::audit) fn from_report(
         report: &AuditReport,
+        policy: &Policy,
         lock_file: &LockFileSource<'_>,
     ) -> Self {
         let matches = report.matches.iter().chain(&report.ignored);
@@ -153,7 +154,7 @@ impl SarifLog {
             .collect();
         let uri = artifact_uri(lock_file.path);
         let results = matches
-            .map(|m| result(m, &uri, lock_file.contents))
+            .map(|m| result(m, policy, &uri, lock_file.contents))
             .collect();
         Self {
             schema: "https://json.schemastore.org/sarif-2.1.0.json",
@@ -296,16 +297,6 @@ fn security_severity(vuln_match: &Match) -> String {
     }
 }
 
-/// The result level, following grype: critical and high are errors,
-/// medium a warning, the rest notes.
-fn level(rating: SeverityRating) -> &'static str {
-    match rating {
-        SeverityRating::Critical | SeverityRating::High => "error",
-        SeverityRating::Medium => "warning",
-        SeverityRating::Low | SeverityRating::Unknown => "note",
-    }
-}
-
 fn purl(vuln_match: &Match) -> String {
     let name = vuln_match.package.name.as_str();
     let version = &vuln_match.package.version;
@@ -318,7 +309,7 @@ fn purl(vuln_match: &Match) -> String {
     }
 }
 
-fn result(vuln_match: &Match, uri: &str, lock_file_contents: &str) -> SarifResult {
+fn result(vuln_match: &Match, policy: &Policy, uri: &str, lock_file_contents: &str) -> SarifResult {
     let suppressions = match vuln_match.ignore_mode {
         Some(IgnoreMode::Permanent) => vec![Suppression {
             kind: "external",
@@ -333,7 +324,13 @@ fn result(vuln_match: &Match, uri: &str, lock_file_contents: &str) -> SarifResul
     SarifResult {
         rule_id: rule_id(vuln_match),
         kind: "fail",
-        level: level(vuln_match.severity),
+        // Like the exit status: errors fail the policy. Ignored results
+        // carry a suppression instead.
+        level: if vuln_match.ignore_mode.is_none() && policy.fails_match(vuln_match) {
+            "error"
+        } else {
+            "warning"
+        },
         message: Message {
             text: format!(
                 "{}: {} vulnerability in {} package {} {}. {}{}",

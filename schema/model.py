@@ -378,9 +378,10 @@ class AuditUntilFixedTable(StrictBaseModel):
 class Audit(StrictBaseModel):
     """The policy of `pixi audit`."""
 
-    fail_on: Literal["low", "medium", "high", "critical"] | None = Field(
+    fail_on_percentile: Annotated[float, Field(ge=0, le=100)] | None = Field(
         None,
-        description="Fail only for vulnerability matches at or above this severity rating. Matches with unknown severity always fail.",
+        description="Fail for vulnerabilities at or above this EPSS percentile, from 0 to 100 (default 90). Known exploited vulnerabilities always fail; vulnerabilities without an EPSS percentile only warn.",
+        examples=[90, 99.5],
     )
     ignore: list[NonEmptyStr | AuditIgnoreTable] | None = Field(
         None,

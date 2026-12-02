@@ -6,7 +6,7 @@ name = "audit-example"
 platforms = ["linux-64"]
 
 [workspace.audit]
-fail-on = "high"
+fail-on-percentile = 95
 ignore = [
   "CVE-2023-0464",
   { id = "CVE-2026-1234", package = "openssl", ecosystem = "conda-forge", up-to-version = "3.1.0", reason = "Not reachable", expired-at = "2026-12-01" },

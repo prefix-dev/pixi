@@ -1,5 +1,5 @@
-//! Remediation planning: temporary constraints that move every
-//! policy-failing package out of the versions its advisories affect.
+//! Remediation planning: temporary constraints that move selected packages
+//! out of the versions their advisories affect.
 //!
 //! Each advisory record is interpreted on its own with the package
 //! ecosystem's version rules, so the boundary of one record never stands in
@@ -25,9 +25,49 @@ use uv_pep440::{Operator, Version as PypiVersion, VersionSpecifier, VersionSpeci
 use ranges::{Component, Interval, IntervalSet};
 
 use crate::{
-    policy::Policy,
+    policy::Percentile,
     report::{AdvisoryEvidence, AuditReport, Match, MatchConfidence, PackageName, RangeEvent},
 };
+
+/// Which vulnerability matches remediation targets. Only matches no ignore
+/// rule covers and with a fixed release newer than the locked version in
+/// their own ecosystem are ever selected. Selection is independent of the
+/// failure policy.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum Selection {
+    /// Every such match, scored or not.
+    #[default]
+    All,
+    /// Matches with a CVE at or above this EPSS percentile, or a known
+    /// exploited one. Unscored matches are not selected.
+    MinPercentile(Percentile),
+}
+
+impl Selection {
+    fn selects(self, vuln_match: &Match) -> bool {
+        match self {
+            Selection::All => true,
+            Selection::MinPercentile(cutoff) => {
+                vuln_match
+                    .kev
+                    .iter()
+                    .any(|entry| !vuln_match.ignores_cve(&entry.cve))
+                    || vuln_match.epss.iter().any(|score| {
+                        !vuln_match.ignores_cve(&score.cve) && cutoff.is_met_by(score.percentile)
+                    })
+            }
+        }
+    }
+
+    /// The matches of `report` to remediate.
+    pub fn targets(self, report: &AuditReport) -> Vec<&Match> {
+        report
+            .matches
+            .iter()
+            .filter(|m| m.has_fix_after_locked_version() && self.selects(m))
+            .collect()
+    }
+}
 
 /// A version requirement the workspace places on a package, as written in
 /// the manifest. Remediation constraints must leave room for it, because
@@ -67,7 +107,7 @@ impl std::fmt::Display for TemporaryConstraint {
     }
 }
 
-/// Why no constraint can resolve a policy-failing vulnerability match.
+/// Why no constraint can resolve a selected vulnerability match.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum PlanBlocker {
     #[error("{package} {version} has no fixed release for {advisory} in its own ecosystem")]
@@ -102,36 +142,27 @@ pub enum PlanBlocker {
     },
 }
 
-/// The temporary constraints for every package with a policy-failing match.
+/// The temporary constraints for the packages that can be planned, and why
+/// the others cannot. A package is planned only when every one of its
+/// targets can be, so no advisory is silently left out of its constraint.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RemediationPlan {
     pub constraints: Vec<TemporaryConstraint>,
+    pub blockers: Vec<PlanBlocker>,
 }
 
-impl RemediationPlan {
-    pub fn is_empty(&self) -> bool {
-        self.constraints.is_empty()
-    }
-}
-
-/// Derives temporary constraints for every match of `report` that fails
-/// `policy`. Either every such match gets a constraint or the blockers are
-/// returned: a partial plan cannot make the audit pass.
-pub fn plan(
-    report: &AuditReport,
-    policy: &Policy,
-    requirements: &[ManifestRequirement],
-) -> Result<RemediationPlan, Vec<PlanBlocker>> {
+/// Derives temporary constraints for `targets`, one per package, together
+/// with the blockers of the packages that cannot be constrained.
+pub fn plan(targets: &[&Match], requirements: &[ManifestRequirement]) -> RemediationPlan {
     let mut by_package: BTreeMap<&PackageName, Vec<&Match>> = BTreeMap::new();
-    for vuln_match in policy.failing(report) {
+    for vuln_match in targets {
         by_package
             .entry(&vuln_match.package.name)
             .or_default()
             .push(vuln_match);
     }
 
-    let mut constraints = Vec::new();
-    let mut blockers = Vec::new();
+    let mut plan = RemediationPlan::default();
     for (package, findings) in by_package {
         let requirement_specs: Vec<&str> = requirements
             .iter()
@@ -161,16 +192,11 @@ pub fn plan(
             }),
         };
         match result {
-            Ok(constraint) => constraints.push(constraint),
-            Err(package_blockers) => blockers.extend(package_blockers),
+            Ok(constraint) => plan.constraints.push(constraint),
+            Err(package_blockers) => plan.blockers.extend(package_blockers),
         }
     }
-
-    if blockers.is_empty() {
-        Ok(RemediationPlan { constraints })
-    } else {
-        Err(blockers)
-    }
+    plan
 }
 
 fn advisory_ids(findings: &[&Match]) -> Vec<String> {

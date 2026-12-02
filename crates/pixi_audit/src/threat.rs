@@ -108,8 +108,10 @@ pub enum ThreatSourceStatus {
         #[serde(skip_serializing_if = "Option::is_none")]
         date: Option<String>,
     },
-    /// The source could not be fetched. Vulnerability matches carry no data from it and
-    /// the audit itself is unaffected.
+    /// No match has a CVE, so the source was not consulted.
+    Skipped,
+    /// The source could not be fetched. Vulnerability matches carry no data
+    /// from it, which leaves an audit that needs it incomplete.
     Failed { error: String },
 }
 
@@ -120,8 +122,8 @@ pub struct ThreatDataStatus {
     pub kev: ThreatSourceStatus,
 }
 
-/// The threat-data clients an audit may consult. Either source can be left
-/// out, in which case vulnerability matches simply carry no data from it.
+/// The threat-data clients an audit may consult. A source left out
+/// contributes no data, like one that failed.
 #[derive(Default, Clone, Copy)]
 pub struct ThreatSources<'a> {
     pub epss: Option<&'a EpssClient>,

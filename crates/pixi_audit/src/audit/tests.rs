@@ -10,8 +10,8 @@ use url::Url;
 
 use super::*;
 use crate::{
-    CondaForgeBuild, IgnoreScope, MatchConfidence, MatchedIdentity, MatchedIdentityKind,
-    OtherEcosystemFix, SeverityRating, UpstreamRelease,
+    CondaForgeBuild, IgnoreScope, IgnoredCve, MatchConfidence, MatchedIdentity,
+    MatchedIdentityKind, OtherEcosystemFix, SeverityRating, UpstreamRelease,
 };
 use crate::{
     client::BasiliskClient,
@@ -465,7 +465,58 @@ fn unbounded_rules_match_even_when_the_locked_version_is_invalid() {
         bounded,
     ];
     let mut ignores = Ignores::new(&rules);
-    assert_eq!(ignores.reason_for(&vuln_match), Some(IgnoreMode::Permanent));
+    assert!(matches!(
+        ignores.decide(&vuln_match),
+        Decision::Ignored(IgnoreMode::Permanent)
+    ));
+}
+
+#[test]
+fn ignoring_one_cve_of_an_advisory_keeps_its_other_cves_active() {
+    let mut doc = vuln_doc();
+    doc["aliases"] = serde_json::json!(["CVE-2026-1234", "CVE-2026-5678"]);
+    let rules = [IgnoreRule::from_id(
+        "cve-2026-1234".to_string(),
+        IgnoreMode::Permanent,
+    )];
+    let report = assemble_fixture(doc.clone(), packages(), &rules).unwrap();
+    assert!(report.ignored.is_empty());
+    assert_eq!(
+        report.matches[0].ignored_cves,
+        [IgnoredCve {
+            id: "CVE-2026-1234".to_string(),
+            ignore_mode: IgnoreMode::Permanent,
+        }]
+    );
+    let rows: Vec<(String, usize, usize)> = report
+        .vulnerabilities()
+        .iter()
+        .map(|v| (v.id.as_str().to_string(), v.active.len(), v.ignored.len()))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            ("CVE-2026-1234".to_string(), 0, 1),
+            ("CVE-2026-5678".to_string(), 1, 0)
+        ]
+    );
+    assert!(report.unused_ignores.is_empty());
+
+    // Both CVEs, or the advisory id, ignore the whole match.
+    for rules in [
+        vec![
+            IgnoreRule::from_id("CVE-2026-1234".to_string(), IgnoreMode::Permanent),
+            IgnoreRule::from_id("CVE-2026-5678".to_string(), IgnoreMode::Permanent),
+        ],
+        vec![IgnoreRule::from_id(
+            "BSLK-1".to_string(),
+            IgnoreMode::Permanent,
+        )],
+    ] {
+        let report = assemble_fixture(doc.clone(), packages(), &rules).unwrap();
+        assert!(report.matches.is_empty());
+        assert_eq!(report.ignored[0].ignore_mode, Some(IgnoreMode::Permanent));
+    }
 }
 
 #[test]
@@ -630,9 +681,8 @@ fn ignored_match_are_sorted_like_vulnerabilities() {
     )];
     let spec = &rules;
     let mut report = assemble_report(&planned, &results, &documents, spec).unwrap();
-    report.sort(SortKey::default());
+    report.sort();
 
-    // Same severity everywhere, so the tie-break is the package name.
     let order: Vec<&str> = report
         .ignored
         .iter()
@@ -1244,7 +1294,9 @@ async fn unreachable_threat_sources_degrade_to_a_status() {
             ThreatSourceStatus::Failed { error } => {
                 assert!(error.contains("404"), "error: {error}")
             }
-            ThreatSourceStatus::Disabled | ThreatSourceStatus::Loaded { .. } => {
+            ThreatSourceStatus::Disabled
+            | ThreatSourceStatus::Skipped
+            | ThreatSourceStatus::Loaded { .. } => {
                 panic!("expected a failed status, got {status:?}")
             }
         }
@@ -1252,7 +1304,7 @@ async fn unreachable_threat_sources_degrade_to_a_status() {
 }
 
 #[tokio::test]
-async fn match_are_ordered_by_risk_then_severity() {
+async fn vulnerabilities_are_ordered_by_known_exploitation_then_percentile() {
     // Two advisories on openssl: BSLK-1 (critical, scored) and BSLK-NOFIX
     // (critical, no CVE score because its alias is unscored).
     let app = Router::new()
@@ -1293,28 +1345,45 @@ async fn match_are_ordered_by_risk_then_severity() {
         kev: Some(&kev_client),
     };
     let osv_client = clean_osv_client().await;
-    let mut report = super::audit(&test_client(base), &osv_client, packages(), &[], threat)
+    let report = super::audit(&test_client(base), &osv_client, packages(), &[], threat)
         .await
         .unwrap();
 
-    let ids = |report: &AuditReport| -> Vec<String> {
-        report
-            .matches
-            .iter()
-            .map(|vuln_match| vuln_match.id.clone())
-            .collect()
+    // Matches are ordered by package and id; vulnerabilities by priority,
+    // so the KEV-listed CVE leads and the unscored one follows.
+    let ids: Vec<&str> = report.matches.iter().map(|m| m.id.as_str()).collect();
+    assert_eq!(ids, ["BSLK-1", "BSLK-NOFIX"]);
+    let vulnerabilities: Vec<String> = report
+        .vulnerabilities()
+        .iter()
+        .map(|v| v.id.as_str().to_string())
+        .collect();
+    assert_eq!(vulnerabilities, ["CVE-2026-1234", "CVE-2026-7777"]);
+}
+
+#[tokio::test]
+async fn threat_feeds_are_not_consulted_without_cves() {
+    let mut doc = vuln_doc();
+    doc["aliases"] = serde_json::json!([]);
+    let base = spawn_mock_serving(doc).await;
+    // Nothing listens here, so any request would fail the source.
+    let (epss_client, kev_client) = threat_clients(&Url::parse("http://127.0.0.1:9/").unwrap());
+    let threat = ThreatSources {
+        epss: Some(&epss_client),
+        kev: Some(&kev_client),
     };
-    // Default: risk first, so the scored advisory leads.
-    assert_eq!(ids(&report), ["BSLK-1", "BSLK-NOFIX"]);
-    // Vulnerability id order is alphabetical.
-    report.sort(SortKey::Vulnerability);
-    assert_eq!(ids(&report), ["BSLK-1", "BSLK-NOFIX"]);
-    // Same severity everywhere, so severity order falls through to risk.
-    report.sort(SortKey::Severity);
-    assert_eq!(ids(&report), ["BSLK-1", "BSLK-NOFIX"]);
-    // KEV-listed first; the unlisted one follows regardless of risk.
-    report.sort(SortKey::Kev);
-    assert_eq!(ids(&report), ["BSLK-1", "BSLK-NOFIX"]);
+    let osv_client = clean_osv_client().await;
+    let report = super::audit(&test_client(base), &osv_client, packages(), &[], threat)
+        .await
+        .unwrap();
+    assert_eq!(report.matches.len(), 1);
+    assert_eq!(
+        report.threat_data,
+        ThreatDataStatus {
+            epss: ThreatSourceStatus::Skipped,
+            kev: ThreatSourceStatus::Skipped,
+        }
+    );
 }
 
 #[test]

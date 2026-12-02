@@ -4,13 +4,13 @@
 
 use std::fmt::Write as _;
 
-use pixi_audit::{AuditReport, Match};
+use pixi_audit::{AuditReport, Match, Policy};
 
-use super::{confidence_note, fix_summary, risk_label};
+use super::{confidence_note, fix_summary, percentile_label, text::sanitize};
 
-/// The annotation level, chosen by whether the audit fails the run.
+/// The annotation level, chosen by whether the match fails the policy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(in crate::audit) enum Level {
+enum Level {
     Error,
     Warning,
 }
@@ -30,36 +30,46 @@ pub(in crate::audit) fn on_github_actions() -> bool {
 }
 
 /// One workflow command per vulnerability, each on its own line.
-pub(in crate::audit) fn github_annotations(
-    report: &AuditReport,
-    level_for: impl Fn(&Match) -> Level,
-) -> String {
+pub(in crate::audit) fn github_annotations(report: &AuditReport, policy: &Policy) -> String {
     let mut out = String::new();
     for vuln_match in &report.matches {
         writeln!(
             out,
             "::{} title={}::{}",
-            level_for(vuln_match).command(),
-            escape_property(&format!(
+            if policy.fails_match(vuln_match) {
+                Level::Error
+            } else {
+                Level::Warning
+            }
+            .command(),
+            sanitize(&escape_property(&format!(
                 "{} in {} {}",
                 vuln_match.id, vuln_match.package.name, vuln_match.package.version
-            )),
-            escape_data(&message(vuln_match))
+            ))),
+            sanitize(&escape_data(&message(vuln_match, policy)))
         )
         .expect("writing to a string");
     }
     out
 }
 
-fn message(vuln_match: &Match) -> String {
+fn message(vuln_match: &Match, policy: &Policy) -> String {
     let fix = fix_summary(vuln_match);
     let confidence_note = confidence_note(vuln_match)
         .map(|note| format!(", {note}"))
         .unwrap_or_default();
-    let mut text = format!("{} severity", vuln_match.severity);
-    if let Some(risk) = risk_label(vuln_match.risk) {
-        text.push_str(&format!(", risk {risk}"));
-    }
+    let mut text = match vuln_match
+        .epss
+        .iter()
+        .map(|score| score.percentile)
+        .max_by(f64::total_cmp)
+    {
+        Some(percentile) => format!(
+            "EPSS percentile {}",
+            percentile_label(percentile, policy.fail_on_percentile)
+        ),
+        None => "EPSS percentile unknown".to_string(),
+    };
     if !vuln_match.kev.is_empty() {
         text.push_str(", known exploited");
     }
@@ -124,19 +134,27 @@ mod tests {
             kev: vec![],
             risk: RiskScore::NONE,
             ignore_mode: None,
+            ignored_cves: vec![],
         }
     }
 
     #[test]
     fn one_command_per_match_with_escaped_title() {
-        let report = AuditReport {
+        let mut report = AuditReport {
             matches: vec![finding()],
             ..AuditReport::default()
         };
+        let policy = Policy::default();
         insta::assert_snapshot!(
-            github_annotations(&report, |_| Level::Error),
-            @"::error title=CVE-2026-1 in openssl 3.1.0::high severity, fixed in 3.1.1, match details unavailable (conda-forge; default): 100%25 broken%0Areally https://osv.dev/CVE-2026-1"
+            github_annotations(&report, &policy),
+            @"::warning title=CVE-2026-1 in openssl 3.1.0::EPSS percentile unknown, fixed in 3.1.1, match details unavailable (conda-forge; default): 100%25 broken%0Areally https://osv.dev/CVE-2026-1"
         );
-        assert!(github_annotations(&report, |_| Level::Warning).starts_with("::warning "));
+        report.matches[0].epss = vec![pixi_audit::EpssScore {
+            cve: "CVE-2026-1".to_string(),
+            epss: 0.5,
+            percentile: 0.95,
+            date: "2026-12-01".to_string(),
+        }];
+        assert!(github_annotations(&report, &policy).starts_with("::error "));
     }
 }

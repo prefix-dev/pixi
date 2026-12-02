@@ -336,15 +336,15 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
-        "fail-on": {
-          "title": "Fail-On",
-          "description": "Fail only for vulnerability matches at or above this severity rating. Matches with unknown severity always fail.",
-          "type": "string",
-          "enum": [
-            "low",
-            "medium",
-            "high",
-            "critical"
+        "fail-on-percentile": {
+          "title": "Fail-On-Percentile",
+          "description": "Fail for vulnerabilities at or above this EPSS percentile, from 0 to 100 (default 90). Known exploited vulnerabilities always fail; vulnerabilities without an EPSS percentile only warn.",
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100,
+          "examples": [
+            90,
+            99.5
           ]
         },
         "ignore": {

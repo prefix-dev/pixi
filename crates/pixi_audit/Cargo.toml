@@ -28,5 +28,6 @@ uv-pep440 = { workspace = true }
 
 [dev-dependencies]
 axum = { workspace = true, features = ["http1", "tokio", "json"] }
+insta = { workspace = true }
 pixi_audit_test_support = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }

@@ -164,11 +164,9 @@ fn database(query: QueryHandler, documents: Vec<OsvVulnerability>) -> Router {
     batch_route(query).merge(documents_route(documents))
 }
 
+/// Every CVE scores above the default failure threshold.
 fn threat_feeds() -> Router {
-    pixi_audit_test_support::epss_router(vec![serde_json::json!({
-        "cve": "CVE-2026-0001", "epss": "0.5", "percentile": "0.9", "date": "2026-11-26"
-    })])
-    .merge(pixi_audit_test_support::kev_router(
+    pixi_audit_test_support::uniform_epss_router(0.95).merge(pixi_audit_test_support::kev_router(
         serde_json::json!({"vulnerabilities": []}),
     ))
 }
@@ -255,6 +253,9 @@ fn advisory_document(
         .as_object_mut()
         .unwrap()
         .extend(affected.as_object().unwrap().clone());
+    // Each advisory names its own CVE, so the threat feeds score it.
+    let cve = format!("CVE-{id}");
+    let aliases: Vec<&str> = aliases.iter().copied().chain([cve.as_str()]).collect();
     serde_json::from_value(serde_json::json!({
         "id": id,
         "aliases": aliases,
@@ -494,7 +495,7 @@ async fn audit_fails(pixi: &PixiControl, services: &Url, args: &[&str]) -> Strin
 }
 
 // ---------------------------------------------------------------------------
-// `--fix`
+// `pixi audit fix`
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
@@ -515,7 +516,7 @@ async fn fix_writes_nothing_when_the_constrained_solve_fails() {
     )
     .await;
 
-    let chain = audit_fails(&workspace.pixi, &url, &["--fix"]).await;
+    let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
     assert!(
         chain.contains("solving with the temporary constraints failed"),
         "{chain}"
@@ -574,7 +575,7 @@ lts = { features = ["lts"], no-default-feature = true }
     )
     .await;
 
-    audit(&workspace.pixi, &url, &["--fix"])
+    audit(&workspace.pixi, &url, &["fix"])
         .await
         .expect("each branch has a fix");
     assert_eq!(snapshot(&workspace.pixi).0, manifest);
@@ -626,7 +627,7 @@ minimal = { features = ["z"], no-default-feature = true }
     )
     .await;
 
-    audit(&workspace.pixi, &url, &["--fix"])
+    audit(&workspace.pixi, &url, &["fix"])
         .await
         .expect("both packages have a fix");
     let (manifest_after, lock_after) = snapshot(&workspace.pixi);
@@ -676,7 +677,7 @@ async fn fix_is_rejected_when_the_candidate_loses_audit_coverage() {
     )
     .await;
 
-    let chain = audit_fails(&workspace.pixi, &url, &["--fix"]).await;
+    let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
     assert!(
         chain.contains("the candidate lock file audits less than the current one"),
         "{chain}"
@@ -708,7 +709,7 @@ async fn fix_rejects_the_candidate_when_its_audit_fails() {
         })
     };
     let url = services(flaky, vec![fixed_in("BSLK-SSL", "openssl", Some("3.1.1"))]).await;
-    let chain = audit_fails(&workspace.pixi, &url, &["--fix"]).await;
+    let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
     assert!(
         chain.contains("auditing the candidate lock file failed"),
         "{chain}"
@@ -724,7 +725,7 @@ async fn fix_rejects_the_candidate_when_its_audit_fails() {
         vec![fixed_in("BSLK-SSL", "openssl", Some("3.1.1"))],
     )
     .await;
-    let chain = audit_fails(&workspace.pixi, &url, &["--fix"]).await;
+    let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
     assert!(
         chain.contains("auditing the candidate lock file failed"),
         "{chain}"
@@ -761,9 +762,9 @@ async fn fix_detects_a_manifest_changed_while_it_runs() {
     )
     .await;
 
-    let chain = audit_fails(&workspace.pixi, &url, &["--fix"]).await;
+    let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
     assert!(
-        chain.contains("changed while `--fix` was running"),
+        chain.contains("changed while `pixi audit fix` was running"),
         "{chain}"
     );
     assert_eq!(snapshot(&workspace.pixi).1, lock, "the lock file changed");
@@ -847,7 +848,7 @@ async fn failing_vulnerability_lookups_fail_the_audit_and_the_fix() {
 
     for (case, router, expected) in cases {
         let url = spawn(router.merge(threat_feeds())).await;
-        for args in [&[][..], &["--fix"][..], &["--json"][..]] {
+        for args in [&[][..], &["fix"][..], &["--json"][..]] {
             let chain = audit_fails(&workspace.pixi, &url, args).await;
             assert!(chain.contains(expected), "{case} ({args:?}): {chain}");
             assert_untouched(&workspace.pixi, &before);
@@ -889,10 +890,7 @@ async fn the_token_is_sent_only_to_the_basilisk_origin() {
     )
     .await
     .expect_err("the advisory fails the audit");
-    assert_eq!(
-        err.to_string(),
-        "1 vulnerability match fails the audit policy"
-    );
+    assert_eq!(err.to_string(), "1 vulnerability fails the audit policy");
     assert!(!format!("{err:?}").contains(TOKEN));
 
     let basilisk_requests = basilisk_log.lock().unwrap().clone();
@@ -992,7 +990,7 @@ async fn basilisk_redirects_are_not_followed() {
         )
         .await
     };
-    for args in [&[][..], &["--fix"][..]] {
+    for args in [&[][..], &["fix"][..]] {
         let err = audit_as(
             &workspace.pixi,
             &Endpoints {
@@ -1039,10 +1037,7 @@ async fn rules_recorded_by_ignore_are_honoured_by_the_audit() {
     let err = audit(&workspace.pixi, &url, &[])
         .await
         .expect_err("both advisories fail");
-    assert_eq!(
-        err.to_string(),
-        "2 vulnerability matches fail the audit policy"
-    );
+    assert_eq!(err.to_string(), "2 vulnerabilities fail the audit policy");
 
     // An until-fixed rule for an advisory with a fix does not apply.
     audit_ignore(&workspace.pixi, &["bslk-ssl", "--until-fixed"])
@@ -1054,10 +1049,7 @@ async fn rules_recorded_by_ignore_are_honoured_by_the_audit() {
     let err = audit(&workspace.pixi, &url, &[])
         .await
         .expect_err("the fixed advisory still fails");
-    assert_eq!(
-        err.to_string(),
-        "1 vulnerability match fails the audit policy"
-    );
+    assert_eq!(err.to_string(), "1 vulnerability fails the audit policy");
 
     // A version-scoped rule that does not cover the locked version.
     audit_ignore(
@@ -1083,9 +1075,9 @@ async fn rules_recorded_by_ignore_are_honoured_by_the_audit() {
     .await
     .unwrap();
     let before = snapshot(&workspace.pixi);
-    audit(&workspace.pixi, &url, &["--fix"])
+    audit(&workspace.pixi, &url, &["fix"])
         .await
-        .expect("every match is ignored, so `--fix` has nothing to do");
+        .expect("every match is ignored, so `pixi audit fix` has nothing to do");
     assert_untouched(&workspace.pixi, &before);
 }
 
@@ -1109,7 +1101,7 @@ async fn fix_upgrades_the_dependent_that_holds_a_vulnerable_transitive_dependenc
         vec![fixed_in("BSLK-SSL", "openssl", Some("3.1.1"))],
     )
     .await;
-    audit(&workspace.pixi, &url, &["--fix"])
+    audit(&workspace.pixi, &url, &["fix"])
         .await
         .expect("the solver may move the dependent");
     assert_eq!(snapshot(&workspace.pixi).0, manifest);

@@ -3,7 +3,7 @@
 
 mod matches;
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::str::FromStr;
 
 use futures::{StreamExt, TryStreamExt};
@@ -18,8 +18,8 @@ use crate::{
     },
     client::{AuditError, BasiliskClient, OsvDevClient},
     report::{
-        AuditPackage, AuditReport, IgnoreMode, IgnoreRule, Match, MatchConfidence,
-        PackageEcosystem, PackageId, SortKey, severity_summary,
+        AdvisoryEvidence, AuditPackage, AuditReport, IgnoreMode, IgnoreRule, IgnoredCve, Match,
+        MatchConfidence, PackageEcosystem, PackageId, severity_summary,
     },
     threat::{RiskScore, ThreatDataStatus, ThreatSourceStatus, ThreatSources},
     types::{BatchResult, OsvQuery, OsvVulnerability, QueryPackage},
@@ -214,8 +214,9 @@ async fn fetch_documents(
 /// from `threat` to every vulnerability match.
 ///
 /// A failed vulnerability lookup aborts the audit without a partial report.
-/// Threat-feed failures only disable that source's ranking data and are recorded
-/// in [`ThreatDataStatus`].
+/// Threat-feed failures are recorded in [`ThreatDataStatus`]; the policy
+/// decides whether the missing data leaves the audit incomplete. The threat
+/// feeds are only consulted when a match has a CVE.
 pub async fn audit(
     client: &BasiliskClient,
     osv_client: &OsvDevClient,
@@ -235,14 +236,7 @@ pub async fn audit(
             None => not_audited.push(package.clone()),
         }
     }
-    // The KEV catalog does not depend on the vulnerability matches, so it downloads
-    // while the vulnerability databases are queried.
-    let (results, (kev_status, kev_catalog)) = futures::future::join(
-        query_databases(&databases, &planned),
-        load_kev_catalog(threat.kev),
-    )
-    .await;
-    let results = results?;
+    let results = query_databases(&databases, &planned).await?;
 
     let references: BTreeSet<(Database, String)> = planned
         .iter()
@@ -258,12 +252,8 @@ pub async fn audit(
     let mut report = assemble_report(&planned, &results, &documents, ignore)?;
     report.not_audited = not_audited;
 
-    let epss_status = attach_threat_data(&mut report, threat.epss, &kev_catalog).await;
-    report.threat_data = ThreatDataStatus {
-        epss: epss_status,
-        kev: kev_status,
-    };
-    report.sort(SortKey::default());
+    report.threat_data = attach_threat_data(&mut report, threat).await;
+    report.sort();
 
     report.summary.not_audited = report.not_audited.len();
     Ok(report)
@@ -304,11 +294,10 @@ fn assemble_report(
                 severity,
                 cvss_base_score,
                 fixed_versions: fixes.same_ecosystem,
-                advisories: vec![evidence(
-                    doc,
-                    &package.name,
-                    package.ecosystem.osv_ecosystem(),
-                )],
+                advisories: vec![AdvisoryEvidence {
+                    url: query.database.url(doc),
+                    ..evidence(doc, &package.name, package.ecosystem.osv_ecosystem())
+                }],
                 other_ecosystem_fixes: fixes.other_ecosystem,
                 upstream_releases: fixes.upstream_releases,
                 match_confidence: basilisk_match
@@ -321,6 +310,7 @@ fn assemble_report(
                 kev: Vec::new(),
                 risk: RiskScore::NONE,
                 ignore_mode: None,
+                ignored_cves: Vec::new(),
             };
             matches.push(vuln_match);
         }
@@ -353,14 +343,40 @@ async fn load_kev_catalog(client: Option<&KevClient>) -> (ThreatSourceStatus, Ke
     }
 }
 
-/// Looks up EPSS scores for every CVE across the report's vulnerability matches, attaches
-/// them together with the KEV entries from `kev`, and computes each
-/// vulnerability match's risk. Returns the EPSS source's status.
+async fn load_epss_scores(
+    client: Option<&EpssClient>,
+    cves: &[String],
+) -> (ThreatSourceStatus, HashMap<String, EpssScore>) {
+    let Some(client) = client else {
+        return (ThreatSourceStatus::Disabled, HashMap::new());
+    };
+    match client.scores(cves).await {
+        Ok(scores) => {
+            let date = scores.first().map(|score| score.date.clone());
+            // A percentile outside 0-1 is no score at all.
+            let by_cve = scores
+                .into_iter()
+                .filter(|score| (0.0..=1.0).contains(&score.percentile))
+                .map(|score| (score.cve.to_ascii_uppercase(), score))
+                .collect();
+            (ThreatSourceStatus::Loaded { date }, by_cve)
+        }
+        Err(err) => (
+            ThreatSourceStatus::Failed {
+                error: error_chain(&err),
+            },
+            HashMap::new(),
+        ),
+    }
+}
+
+/// Looks up EPSS scores and KEV entries for every CVE across the report's
+/// vulnerability matches, attaches them, and computes each match's risk.
+/// Neither source is consulted when no match has a CVE.
 async fn attach_threat_data(
     report: &mut AuditReport,
-    epss_client: Option<&EpssClient>,
-    kev: &KevCatalog,
-) -> ThreatSourceStatus {
+    threat: ThreatSources<'_>,
+) -> ThreatDataStatus {
     let cves: Vec<String> = report
         .matches
         .iter()
@@ -369,26 +385,17 @@ async fn attach_threat_data(
         .collect::<BTreeSet<String>>()
         .into_iter()
         .collect();
-    let (epss_status, epss_scores): (ThreatSourceStatus, HashMap<String, EpssScore>) =
-        match epss_client {
-            None => (ThreatSourceStatus::Disabled, HashMap::new()),
-            Some(client) => match client.scores(&cves).await {
-                Ok(scores) => {
-                    let date = scores.first().map(|score| score.date.clone());
-                    let by_cve = scores
-                        .into_iter()
-                        .map(|score| (score.cve.to_ascii_uppercase(), score))
-                        .collect();
-                    (ThreatSourceStatus::Loaded { date }, by_cve)
-                }
-                Err(err) => (
-                    ThreatSourceStatus::Failed {
-                        error: error_chain(&err),
-                    },
-                    HashMap::new(),
-                ),
-            },
+    if cves.is_empty() {
+        return ThreatDataStatus {
+            epss: ThreatSourceStatus::Skipped,
+            kev: ThreatSourceStatus::Skipped,
         };
+    }
+    let ((epss_status, epss_scores), (kev_status, kev)) = futures::future::join(
+        load_epss_scores(threat.epss, &cves),
+        load_kev_catalog(threat.kev),
+    )
+    .await;
 
     for vuln_match in report.matches.iter_mut().chain(report.ignored.iter_mut()) {
         let cves = vuln_match.cve_ids();
@@ -407,7 +414,10 @@ async fn attach_threat_data(
             &vuln_match.kev,
         );
     }
-    epss_status
+    ThreatDataStatus {
+        epss: epss_status,
+        kev: kev_status,
+    }
 }
 
 /// The error and every cause below it, joined for a one-line status.
@@ -439,34 +449,56 @@ impl<'a> Ignores<'a> {
         }
     }
 
-    /// Why `vuln_match` is ignored, if it is. Unconditional rules win over
-    /// until-fixed ones, which lapse once a fixed release newer than the
-    /// locked version is reported in the package's own ecosystem.
-    fn reason_for(&mut self, vuln_match: &Match) -> Option<IgnoreMode> {
-        let mut permanent = false;
-        let mut until_fixed = false;
+    /// Which parts of `vuln_match` are ignored. A rule naming one of
+    /// several CVEs of the match covers only that CVE; any other rule covers
+    /// the whole match. Unconditional rules win over until-fixed ones, which
+    /// lapse once a fixed release newer than the locked version is reported
+    /// in the package's own ecosystem.
+    fn decide(&mut self, vuln_match: &Match) -> Decision {
         // Parse once per vulnerability match, and only when a rule has version bounds.
         let locked = if self.needs_locked_version {
             vuln_match.package.parsed_version().ok()
         } else {
             None
         };
+        let cves = vuln_match.cve_ids();
+        let mut whole = Modes::default();
+        let mut per_cve: BTreeMap<String, Modes> = BTreeMap::new();
         for (index, rule) in self.rules.iter().enumerate() {
-            if rule.applies_to(vuln_match, locked.as_ref()) {
-                self.matched[index] = true;
-                match rule.mode() {
-                    IgnoreMode::UntilFixed => until_fixed = true,
-                    IgnoreMode::Permanent => permanent = true,
-                }
+            if !rule.applies_to(vuln_match, locked.as_ref()) {
+                continue;
             }
+            self.matched[index] = true;
+            let modes = match rule.id().map(str::to_ascii_uppercase) {
+                Some(id) if cves.len() > 1 && cves.contains(&id) => per_cve.entry(id).or_default(),
+                _ => &mut whole,
+            };
+            modes.add(rule.mode());
         }
         let fixed_in_ecosystem = vuln_match.has_fix_after_locked_version();
-        if permanent {
-            Some(IgnoreMode::Permanent)
-        } else if until_fixed && !fixed_in_ecosystem {
-            Some(IgnoreMode::UntilFixed)
+        if let Some(mode) = whole.effective(fixed_in_ecosystem) {
+            return Decision::Ignored(mode);
+        }
+        let ignored_cves: Vec<IgnoredCve> = per_cve
+            .into_iter()
+            .filter_map(|(id, modes)| {
+                Some(IgnoredCve {
+                    ignore_mode: modes.effective(fixed_in_ecosystem)?,
+                    id,
+                })
+            })
+            .collect();
+        if !cves.is_empty() && ignored_cves.len() == cves.len() {
+            let permanent = ignored_cves
+                .iter()
+                .all(|cve| cve.ignore_mode == IgnoreMode::Permanent);
+            Decision::Ignored(if permanent {
+                IgnoreMode::Permanent
+            } else {
+                IgnoreMode::UntilFixed
+            })
         } else {
-            None
+            Decision::Active(ignored_cves)
         }
     }
 
@@ -487,13 +519,49 @@ impl<'a> Ignores<'a> {
     }
 }
 
+/// The ignore rules matching one rule target.
+#[derive(Default)]
+struct Modes {
+    permanent: bool,
+    until_fixed: bool,
+}
+
+impl Modes {
+    fn add(&mut self, mode: IgnoreMode) {
+        match mode {
+            IgnoreMode::Permanent => self.permanent = true,
+            IgnoreMode::UntilFixed => self.until_fixed = true,
+        }
+    }
+
+    fn effective(&self, fixed_in_ecosystem: bool) -> Option<IgnoreMode> {
+        if self.permanent {
+            Some(IgnoreMode::Permanent)
+        } else if self.until_fixed && !fixed_in_ecosystem {
+            Some(IgnoreMode::UntilFixed)
+        } else {
+            None
+        }
+    }
+}
+
+enum Decision {
+    /// Every vulnerability of the match is ignored.
+    Ignored(IgnoreMode),
+    /// The match stays active, apart from these CVEs.
+    Active(Vec<IgnoredCve>),
+}
+
 fn record_match(report: &mut AuditReport, mut vuln_match: Match, ignores: &mut Ignores) {
-    match ignores.reason_for(&vuln_match) {
-        Some(reason) => {
-            vuln_match.ignore_mode = Some(reason);
+    match ignores.decide(&vuln_match) {
+        Decision::Ignored(mode) => {
+            vuln_match.ignore_mode = Some(mode);
             report.ignored.push(vuln_match);
         }
-        None => report.matches.push(vuln_match),
+        Decision::Active(ignored_cves) => {
+            vuln_match.ignored_cves = ignored_cves;
+            report.matches.push(vuln_match);
+        }
     }
 }
 
