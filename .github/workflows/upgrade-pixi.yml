@@ -17,6 +17,8 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      # Exchanged for a write token via octo-sts.
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -37,18 +39,16 @@ jobs:
         working-directory: ${{ runner.temp }}
         shell: bash
         run: pixi exec pixi-diff-to-markdown < pixi-diff.json > pixi-diff.md
-      - name: Create GitHub App token
-        id: app-token
-        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+      - name: Get token for pull request
+        id: octo-sts
+        uses: octo-sts/action@f603d3be9d8dd9871a265776e625a27b00effe05 # v1.1.1
         with:
-          client-id: ${{ vars.PIXI_UPGRADE_APP_CLIENT_ID }}
-          private-key: ${{ secrets.PIXI_UPGRADE_APP_PRIVATE_KEY }}
-          permission-contents: write
-          permission-pull-requests: write
+          scope: prefix-dev/pixi
+          identity: upgrade-pixi
       - name: Create pull request
         uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8
         with:
-          token: ${{ steps.app-token.outputs.token }}
+          token: ${{ steps.octo-sts.outputs.token }}
           commit-message: "chore(ci): Upgrade Pixi dependencies"
           title: "chore(ci): Upgrade Pixi dependencies"
           body-path: ${{ runner.temp }}/pixi-diff.md
