@@ -282,19 +282,20 @@ It reads the existing `pixi.lock` and never solves or installs; without a lock f
 pixi audit
 pixi audit --environment prod --platform linux-64
 pixi audit --format sarif > pixi-audit.sarif
+pixi audit explain
 ```
 
-The report goes to stdout as a table, grouped by package (`--format by-package`), as JSON, or as SARIF for GitHub code scanning. Diagnostics and progress go to stderr; on GitHub Actions, findings are also printed there as workflow annotations.
-`pixi audit` exits with 1 when a vulnerability match fails the policy or when the audit cannot complete.
+The table lists one row per vulnerability: a CVE, or an advisory ID when there is no CVE, with the affected packages, the [EPSS](https://www.first.org/epss/) percentile, and whether fixed releases exist. Known exploited vulnerabilities according to the [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) catalog come first, then the highest percentiles. It shows ten vulnerabilities with two packages each; `--all` shows everything. JSON and SARIF reports are complete and keep every match per package, with severity and the other advisory details. Diagnostics and progress go to stderr; on GitHub Actions, findings are also printed there as workflow annotations.
 
-Matches are ordered by a risk score that combines severity with the [EPSS](https://www.first.org/epss/) exploitation probability and the [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) catalog. Risk only orders the report; it does not decide the exit code. If the EPSS or KEV feed is unavailable, the audit continues with a warning.
+The EPSS percentile ranks a CVE's predicted probability of exploitation among all scored CVEs. It is neither the impact of the vulnerability nor the probability that your project is exploited, and a low percentile does not mean safe.
 
 ### Coverage
 
 Only packages whose public identity is known are audited: conda packages from conda-forge on `conda.anaconda.org` or `prefix.dev`, and PyPI wheels from `files.pythonhosted.org`.
 Other channels, private mirrors and indexes, and Git or path dependencies are listed as not audited. They do not fail the audit, but they are not known to be safe either.
 
-Every vulnerability lookup must succeed, including fetching each referenced advisory; otherwise the audit fails instead of reporting a partial result. Withdrawn advisories are skipped. Offline, the vulnerability databases cannot be queried, so an audit of packages that need a lookup fails without contacting the network.
+Every vulnerability lookup must succeed, including fetching each referenced advisory; otherwise the audit fails instead of reporting a partial result. Withdrawn advisories are skipped.
+When a vulnerability has a CVE, the EPSS and KEV feeds are required too: if either cannot be loaded, the report shows what is available, but the audit is incomplete and fails. Offline, the vulnerability databases cannot be queried, so an audit of packages that need a lookup fails without contacting the network.
 A passing audit means the policy passes against the available advisory data, not that the packages are free of unknown vulnerabilities.
 
 ### Policy
@@ -303,7 +304,7 @@ The policy lives in `[workspace.audit]` of `pixi.toml`, or `[tool.pixi.workspace
 
 ```toml
 [workspace.audit]
-fail-on = "high"
+fail-on-percentile = 95
 ignore = [
   "CVE-2023-0464",
   { id = "CVE-2026-1234", package = "openssl", reason = "not reachable", expired-at = "2026-12-01" },
@@ -312,25 +313,26 @@ ignore = [
 ignore-until-fixed = ["CVE-2026-7777"]
 ```
 
-- `fail-on` fails the audit only for matches at or above `low`, `medium`, `high`, or `critical`. Matches with unknown severity always fail.
+- `fail-on-percentile` fails the audit for vulnerabilities at or above this EPSS percentile, from 0 to 100 (default 90). The default favors broader review; it is not a proven safety boundary. Known exploited vulnerabilities fail whatever the threshold, and vulnerabilities without a percentile only warn.
 - `ignore` entries name an advisory id or alias, optionally limited by `package`, `ecosystem` (`conda-forge` or `PyPI`), `version`, or `up-to-version`, or name a `package` alone to ignore all of its advisories.
+- A CVE id ignores only that CVE, even when an advisory names several; an advisory id ignores every CVE it names.
 - `ignore-until-fixed` entries must name an advisory. They stop applying as soon as a fixed release newer than the locked version is reported in the package's own ecosystem; a release only upstream, in another ecosystem, or on an older release branch does not end them.
 - `expired-at` is the last day, in UTC, on which a rule applies. Expired rules and rules that match nothing produce warnings.
 
-Record rules with [`pixi audit ignore`](reference/cli/pixi/audit/ignore.md). On the command line, `--ignore` and `--ignore-until-fixed` add to the manifest's rules, `--fail-on` replaces its threshold, and `--warn-only-ecosystem` reports an ecosystem without failing on it.
+Record rules with [`pixi audit ignore`](reference/cli/pixi/audit/ignore.md). On the command line, `--ignore` and `--ignore-until-fixed` add to the manifest's rules, `--fail-on-percentile` replaces its threshold, and `--warn-only-ecosystem` reports an ecosystem without failing on it.
 
 ### Fixing vulnerabilities
 
-`pixi audit --fix` derives temporary constraints that exclude the affected versions of every package with a policy-failing match, solves once with them like [`pixi lock --with-constraint`](reference/cli/pixi/lock.md), and audits the complete result.
-The lock file is replaced only when every match of the result passes the policy and no package lost audit coverage, for example by moving to an unsupported source.
+`pixi audit fix` derives temporary constraints that exclude the affected versions of vulnerable packages, solves once with them like [`pixi lock --with-constraint`](reference/cli/pixi/lock.md), and audits the complete result.
+It attempts every available fix, also below the failure threshold and for vulnerabilities without a percentile; `--min-percentile` limits it to vulnerabilities at or above a percentile and known exploited ones.
 
-- The manifest is never edited, and nothing is installed. Locked packages remain preferences, so environments that already satisfy the constraints only change when their solve group requires it.
-- Constraints start at a fixed release newer than the locked version, reported in the package's own ecosystem, and keep every other version an advisory affects excluded. The manifest's own requirements, channels, and `exclude-newer` still apply.
-- If any failing match has no usable fix, the solve fails, or the result does not pass, nothing is written and the report describes the unchanged lock file.
-- A passing audit is left alone.
+- The lock file is replaced only when the result is audited completely, resolves at least one vulnerability, introduces no vulnerability in any package or environment, and keeps every package audited. Vulnerabilities without a usable fix do not prevent the others from being fixed, but the command still fails when the policy fails afterwards.
+- The manifest is never edited, and nothing is installed; run `pixi install` afterwards. Locked packages remain preferences, so environments that already satisfy the constraints only change when their solve group requires it.
+- Constraints start at a fixed release newer than the locked version, reported in the package's own ecosystem, and keep every other version an advisory affects excluded. The manifest's own requirements, channels, and `exclude-newer` still apply; when they rule out every fix, the package is reported and left alone.
+- With `--json`, it prints the lock file diff in the format of `pixi update --json`, with the vulnerabilities and whether each was resolved, so it can [open pull requests from CI](integration/ci/updates_github_actions.md#fixing-vulnerabilities). `--succeed-on-update` exits with 0 whenever the lock file was updated.
 - The constraints are not saved. A later unconstrained solve can select an affected release again, so add lasting `[constraints]` or `[pypi-constraints]` where needed.
 
-The pre-commit check detects changes to the manifest or lock file made while `--fix` runs, but it cannot stop another process from writing between that check and the replacement.
+The pre-commit check detects changes to the manifest or lock file made while `pixi audit fix` runs, but it cannot stop another process from writing between that check and the replacement.
 
 ### Authentication and endpoints
 
@@ -344,7 +346,7 @@ Credentials are only sent to the exact Basilisk origin over HTTPS (or plain HTTP
 | `PIXI_AUDIT_EPSS_BASE_URL` | `https://api.first.org` |
 | `PIXI_AUDIT_KEV_URL` | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` |
 
-EPSS and KEV responses are cached in the [`audit` cache](reference/pixi_configuration.md#cache-kinds).
+EPSS and KEV responses are cached in the [`audit` cache](reference/pixi_configuration.md#cache-kinds) following their HTTP caching rules, and are only requested when a vulnerability has a CVE. The vulnerability databases are queried on every run.
 
 ### Migrating from the `pixi-audit` extension
 
@@ -354,7 +356,9 @@ EPSS and KEV responses are cached in the [`audit` cache](reference/pixi_configur
 - `ignore-unfixed` and `--ignore-unfixed` are gone. List each accepted advisory in `ignore-until-fixed` instead; package-only until-fixed rules are not supported.
 - Until-fixed rules now only end when a fixed release newer than the locked version is reported in the package's own ecosystem.
 - `pixi audit` audits the workspace lock file; it no longer accepts a lock file path. Select the workspace with `--manifest-path`.
-- `--fix` no longer edits the manifest or runs `pixi update`, and it no longer accepts `--environment` or `--platform`.
+- `fail-on` and `--fail-on` are replaced by `fail-on-percentile` and `--fail-on-percentile`, which take an EPSS percentile instead of a severity rating.
+- `--fix` and `--explain` are now the `pixi audit fix` and `pixi audit explain` subcommands, and `--sort-by`, `--columns`, and `--format by-package` are gone.
+- `pixi audit fix` no longer edits the manifest or runs `pixi update`, and it always covers every environment and platform.
 - Errors exit with 1 instead of 2, and the JSON and SARIF output changed shape.
 
 ## Current Gaps And Practical Recommendation

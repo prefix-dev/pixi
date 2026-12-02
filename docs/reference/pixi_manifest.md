@@ -613,7 +613,7 @@ The policy of [`pixi audit`](cli/pixi/audit/index.md).
 
 ```toml
 [workspace.audit]
-fail-on = "high"
+fail-on-percentile = 95
 ignore = [
   "CVE-2023-0464",
   { id = "CVE-2026-1234", package = "openssl", ecosystem = "conda-forge", up-to-version = "3.1.0", reason = "not reachable", expired-at = "2026-12-01" },
@@ -622,7 +622,7 @@ ignore = [
 ignore-until-fixed = ["CVE-2026-7777"]
 ```
 
-- `fail-on`: fail only for matches at or above `low`, `medium`, `high`, or `critical`. Matches with unknown severity always fail.
+- `fail-on-percentile`: fail for vulnerabilities at or above this [EPSS](https://www.first.org/epss/) percentile, from 0 to 100 (default 90). Known exploited vulnerabilities always fail, and vulnerabilities without a percentile only warn.
 - `ignore`: advisory ids or aliases, or tables with an `id` and/or `package`, optionally limited by `ecosystem` (`conda-forge` or `PyPI`), `version`, or `up-to-version`.
 - `ignore-until-fixed`: like `ignore`, but each entry must name an `id`, and it stops applying once a fixed release newer than the locked version is reported in the package's own ecosystem.
 - `reason` documents a rule, and `expired-at` (`YYYY-MM-DD`) is the last day, in UTC, on which it applies.
