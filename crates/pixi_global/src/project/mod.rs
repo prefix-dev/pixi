@@ -2065,7 +2065,7 @@ impl Project {
                 "Installing menuitems for record: {}",
                 record.name().as_normalized()
             );
-            rattler_menuinst::install_menuitems_for_record(
+            let installed = rattler_menuinst::install_menuitems_for_record(
                 prefix.root(),
                 &record,
                 environment
@@ -2078,6 +2078,18 @@ impl Project {
                 package: record.name().clone(),
                 source,
             })?;
+
+            for warning in &installed.warnings {
+                tracing::warn!("{warning}");
+            }
+
+            // Nothing was installed, e.g. because the menu items don't apply to
+            // this platform, or because a freedesktop app ID is already exported
+            // from another environment (reported in the warnings). The shortcut
+            // is retried on the next sync.
+            if installed.trackers.is_empty() {
+                continue;
+            }
 
             state_changes.insert_change(
                 env_name,

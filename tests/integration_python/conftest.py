@@ -262,6 +262,11 @@ def shortcuts_channel_1(channels: Path) -> str:
 
 
 @pytest.fixture
+def freedesktop_channel(channels: Path) -> str:
+    return channels.joinpath("freedesktop_channel").as_uri()
+
+
+@pytest.fixture
 def post_link_script_channel(channels: Path) -> str:
     return channels.joinpath("post_link_script_channel").as_uri()
 

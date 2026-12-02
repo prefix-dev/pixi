@@ -1,4 +1,5 @@
 import hashlib
+import platform
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from pathlib import Path
@@ -29,6 +30,8 @@ def setup_data(tmp_path: Path) -> SetupData:
         # XDG_DATA_HOME is unset, so override it explicitly to keep the shortcut inside
         # the per-test data_home.
         "XDG_DATA_HOME": str(data_home / ".local" / "share"),
+        # The freedesktop platform writes to `$XDG_CONFIG_HOME/environment.d`
+        "XDG_CONFIG_HOME": str(data_home / ".config"),
         "MENUINST_FAKE_DIRECTORIES": str(data_home),  # Used for Windows
     }
     return SetupData(pixi_home=pixi_home, data_home=data_home, env=env)
@@ -112,7 +115,7 @@ class WindowsConfig(PlatformConfig):
 
 
 def get_platform_config(platform: str) -> PlatformConfig:
-    if platform == "linux-64":
+    if platform.startswith("linux-"):
         return LinuxConfig()
     elif platform in {"osx-arm64", "osx64"}:
         return MacOSConfig()
@@ -469,3 +472,166 @@ def test_update_installs_new_shortcuts(
     # Verify shortcut content has changed after update
     updated_hash = get_shortcut_content_hash(setup_data.data_home, "pixi-editor")
     assert updated_hash != initial_hash, "Shortcut content should be updated after update command"
+
+
+FREEDESKTOP_APP_ID = "dev.prefix.PixiApp"
+
+
+def freedesktop_manifest(channel: str, env_names: list[str]) -> str:
+    return "".join(
+        f"""
+[envs.{env_name}]
+channels = ["{channel}"]
+dependencies = {{ pixi-freedesktop-app = "*" }}
+shortcuts = ["pixi-freedesktop-app"]
+"""
+        for env_name in env_names
+    )
+
+
+def freedesktop_export_dir(data_home: Path) -> Path:
+    """The directory that freedesktop menu items are exported into in user mode."""
+    return data_home / ".local" / "share" / "menuinst" / "exports" / "share"
+
+
+def freedesktop_marker(path: Path) -> str | None:
+    """Return the prefix named by the `X-Menuinst-Prefix` marker of an exported file."""
+    if not path.is_file():
+        return None
+    for line in path.read_text().splitlines():
+        line = line.removeprefix("# ")
+        if line.startswith("X-Menuinst-Prefix="):
+            return line.removeprefix("X-Menuinst-Prefix=")
+    return None
+
+
+@pytest.mark.skipif(platform.system() != "Linux", reason="freedesktop is only used on Linux")
+def test_freedesktop_export_and_removal(
+    pixi: Path,
+    setup_data: SetupData,
+    freedesktop_channel: str,
+) -> None:
+    """The desktop file shipped by the package is exported together with the
+    files that belong to its app ID, and removed again with the shortcut."""
+    manifests = setup_data.pixi_home.joinpath("manifests")
+    manifests.mkdir(parents=True)
+    manifest = manifests.joinpath("pixi-global.toml")
+    manifest.write_text(freedesktop_manifest(freedesktop_channel, ["app"]))
+
+    # The export directory is new in `XDG_DATA_DIRS`
+    verify_cli_command(
+        [pixi, "global", "sync"],
+        env=setup_data.env,
+        stderr_contains="appear after the next login",
+    )
+
+    prefix = setup_data.pixi_home / "envs" / "app"
+    share = freedesktop_export_dir(setup_data.data_home)
+    applications = share / "applications"
+
+    # The export directory is added to `XDG_DATA_DIRS`
+    environment_d = setup_data.data_home / ".config" / "environment.d" / "60-menuinst.conf"
+    assert (
+        'XDG_DATA_DIRS="${XDG_DATA_HOME:-$HOME/.local/share}/menuinst/exports/share:'
+        in environment_d.read_text()
+    )
+
+    # Only the shipped desktop file is exported, the `linux` platform is ignored
+    desktop_file = applications / f"{FREEDESKTOP_APP_ID}.desktop"
+    assert sorted(p.name for p in applications.glob("*.desktop")) == [desktop_file.name]
+    assert not list((setup_data.data_home / ".local" / "share" / "applications").glob("*.desktop"))
+    assert not desktop_file.is_symlink()
+    desktop = desktop_file.read_text()
+    # `activate` is false and there is no precommand, so `Exec=` is kept
+    assert "Exec=pixi-freedesktop-app %U" in desktop
+    assert "Exec=pixi-freedesktop-app --new-window" in desktop
+    assert "TryExec" not in desktop
+    assert "Name[de]=Pixi-Anwendung" in desktop
+    assert freedesktop_marker(desktop_file) == str(prefix)
+
+    # The D-Bus service is rewritten after prefix replacement
+    service = share / "dbus-1" / "services" / f"{FREEDESKTOP_APP_ID}.service"
+    assert not service.is_symlink()
+    assert f"{prefix}/bin/pixi-freedesktop-app --gapplication-service" in service.read_text()
+    assert "SystemdService" not in service.read_text()
+    assert freedesktop_marker(service) == str(prefix)
+
+    # Linked files point into the prefix
+    icons = share / "icons" / "hicolor" / "scalable" / "apps"
+    icon = icons / f"{FREEDESKTOP_APP_ID}.svg"
+    metainfo = share / "metainfo" / f"{FREEDESKTOP_APP_ID}.metainfo.xml"
+    for path in [icon, metainfo]:
+        assert path.is_symlink()
+        assert path.resolve().is_relative_to(prefix.resolve())
+
+    # Files of dependencies are not exported, even if they match the app ID
+    assert not (icons / f"{FREEDESKTOP_APP_ID}-dependency.svg").exists()
+    assert (
+        prefix
+        / "share"
+        / "icons"
+        / "hicolor"
+        / "scalable"
+        / "apps"
+        / f"{FREEDESKTOP_APP_ID}-dependency.svg"
+    ).is_file()
+
+    # Removing the shortcut removes all exported files
+    parsed_toml = tomli.loads(manifest.read_text())
+    del parsed_toml["envs"]["app"]["shortcuts"]
+    manifest.write_text(tomli_w.dumps(parsed_toml))
+    verify_cli_command([pixi, "global", "sync"], env=setup_data.env)
+    for path in [desktop_file, service, icon, metainfo]:
+        assert not path.exists() and not path.is_symlink(), f"{path} was not removed"
+
+
+@pytest.mark.skipif(platform.system() != "Linux", reason="freedesktop is only used on Linux")
+def test_freedesktop_one_environment_per_app_id(
+    pixi: Path,
+    setup_data: SetupData,
+    freedesktop_channel: str,
+    tmp_path: Path,
+) -> None:
+    """An app ID is exported from only one environment at a time."""
+    applications = freedesktop_export_dir(setup_data.data_home) / "applications"
+    desktop_file = applications / f"{FREEDESKTOP_APP_ID}.desktop"
+
+    # Another environment (e.g. a conda environment) already exports the app ID
+    other_prefix = tmp_path / "other-env"
+    other_source = other_prefix / "share" / "applications" / desktop_file.name
+    other_source.parent.mkdir(parents=True)
+    other_source.write_text("[Desktop Entry]\n")
+    applications.mkdir(parents=True)
+    desktop_file.write_text(f"[Desktop Entry]\nX-Menuinst-Prefix={other_prefix}\n")
+
+    manifests = setup_data.pixi_home.joinpath("manifests")
+    manifests.mkdir(parents=True)
+    manifest = manifests.joinpath("pixi-global.toml")
+    manifest.write_text(freedesktop_manifest(freedesktop_channel, ["first"]))
+    verify_cli_command(
+        [pixi, "global", "sync"],
+        env=setup_data.env,
+        stderr_contains="is already exported from",
+    )
+    assert freedesktop_marker(desktop_file) == str(other_prefix)
+
+    # Once the other environment is gone, its export is stale and replaced.
+    # The shortcut is retried, because nothing was installed before.
+    other_source.unlink()
+    verify_cli_command([pixi, "global", "sync"], env=setup_data.env)
+    envs = setup_data.pixi_home / "envs"
+    assert freedesktop_marker(desktop_file) == str(envs / "first")
+
+    # Switching to another pixi environment: remove the shortcut from the
+    # environment that exports it, then add it to the other one
+    parsed_toml = tomli.loads(freedesktop_manifest(freedesktop_channel, ["first", "second"]))
+    del parsed_toml["envs"]["first"]["shortcuts"]
+    del parsed_toml["envs"]["second"]["shortcuts"]
+    manifest.write_text(tomli_w.dumps(parsed_toml))
+    verify_cli_command([pixi, "global", "sync"], env=setup_data.env)
+    assert not desktop_file.exists()
+
+    parsed_toml["envs"]["second"]["shortcuts"] = ["pixi-freedesktop-app"]
+    manifest.write_text(tomli_w.dumps(parsed_toml))
+    verify_cli_command([pixi, "global", "sync"], env=setup_data.env)
+    assert freedesktop_marker(desktop_file) == str(envs / "second")

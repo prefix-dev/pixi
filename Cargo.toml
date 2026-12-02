@@ -322,3 +322,14 @@ version-ranges = { git = "https://github.com/astral-sh/pubgrub", rev = "d8efd776
 # `http-cache-reqwest`) and consumers that depend on the renamed
 # `astral-reqwest-middleware` (rattler, rattler-build, uv).
 reqwest-middleware = { path = "patches/reqwest_middleware_shim" }
+
+# TEMPORARY: rattler fork with the `freedesktop` menuinst platform
+file_url = { git = "https://github.com/haecker-felix/rattler", branch = "freedesktop-platform" }
+rattler_conda_types = { git = "https://github.com/haecker-felix/rattler", branch = "freedesktop-platform" }
+rattler_conda_version = { git = "https://github.com/haecker-felix/rattler", branch = "freedesktop-platform" }
+rattler_digest = { git = "https://github.com/haecker-felix/rattler", branch = "freedesktop-platform" }
+rattler_macros = { git = "https://github.com/haecker-felix/rattler", branch = "freedesktop-platform" }
+rattler_menuinst = { git = "https://github.com/haecker-felix/rattler", branch = "freedesktop-platform" }
+rattler_pty = { git = "https://github.com/haecker-felix/rattler", branch = "freedesktop-platform" }
+rattler_redaction = { git = "https://github.com/haecker-felix/rattler", branch = "freedesktop-platform" }
+rattler_shell = { git = "https://github.com/haecker-felix/rattler", branch = "freedesktop-platform" }

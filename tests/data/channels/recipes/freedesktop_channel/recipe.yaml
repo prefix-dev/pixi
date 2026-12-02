@@ -1,0 +1,67 @@
+recipe:
+  version: "1.0.0"
+
+outputs:
+  - package:
+      name: pixi-freedesktop-app
+    requirements:
+      build:
+        - python
+      run:
+        - pixi-freedesktop-icons
+    build:
+      noarch: generic
+      script:
+        interpreter: python
+        content: |
+          import os
+          import shutil
+          from pathlib import Path
+
+          prefix = Path(os.environ["PREFIX"])
+          files = Path(os.environ["RECIPE_DIR"]) / "files"
+          share = prefix / "share"
+
+          def install(src: Path, dst: Path) -> None:
+              dst.parent.mkdir(parents=True, exist_ok=True)
+              shutil.copy(src, dst)
+
+          app = prefix / "bin" / "pixi-freedesktop-app"
+          app.parent.mkdir(parents=True, exist_ok=True)
+          app.write_text("#!/bin/sh\necho pixi-freedesktop-app \"$@\"\n")
+          app.chmod(0o755)
+
+          install(files / "dev.prefix.PixiApp.desktop", share / "applications" / "dev.prefix.PixiApp.desktop")
+          install(files / "icons" / "dev.prefix.PixiApp.svg", share / "icons" / "hicolor" / "scalable" / "apps" / "dev.prefix.PixiApp.svg")
+          install(files / "dev.prefix.PixiApp.metainfo.xml", share / "metainfo" / "dev.prefix.PixiApp.metainfo.xml")
+          install(files / "menu.json", prefix / "Menu" / "pixi-freedesktop-app.json")
+
+          # Contains the prefix, so it is only correct after prefix replacement
+          service = share / "dbus-1" / "services" / "dev.prefix.PixiApp.service"
+          service.parent.mkdir(parents=True, exist_ok=True)
+          service.write_text(
+              "[D-BUS Service]\n"
+              "Name=dev.prefix.PixiApp\n"
+              f"Exec={app} --gapplication-service\n"
+              "SystemdService=dev.prefix.PixiApp.service\n"
+          )
+
+  # A dependency that ships an icon matching the app ID. It must not be
+  # exported, because only files of the package with the menu item are.
+  - package:
+      name: pixi-freedesktop-icons
+    requirements:
+      build:
+        - python
+    build:
+      noarch: generic
+      script:
+        interpreter: python
+        content: |
+          import os
+          import shutil
+          from pathlib import Path
+
+          icon = Path(os.environ["PREFIX"]) / "share" / "icons" / "hicolor" / "scalable" / "apps" / "dev.prefix.PixiApp-dependency.svg"
+          icon.parent.mkdir(parents=True, exist_ok=True)
+          shutil.copy(Path(os.environ["RECIPE_DIR"]) / "files" / "icons" / "dev.prefix.PixiApp.svg", icon)
