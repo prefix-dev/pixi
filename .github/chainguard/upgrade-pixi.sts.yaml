@@ -1,0 +1,9 @@
+# Lets upgrade-pixi.yml, running on main, push the upgrade branch and open its pull request.
+issuer: https://token.actions.githubusercontent.com
+# prefix-dev's OIDC subjects include the owner and repository IDs.
+subject: repo:prefix-dev@111356225/pixi@633817517:ref:refs/heads/main
+claim_pattern:
+  job_workflow_ref: prefix-dev/pixi/\.github/workflows/upgrade-pixi\.yml@refs/heads/main
+permissions:
+  contents: write
+  pull_requests: write
