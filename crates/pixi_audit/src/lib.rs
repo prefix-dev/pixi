@@ -15,6 +15,7 @@ pub mod report;
 #[cfg(test)]
 mod test_support;
 pub mod threat;
+pub mod vulnerability;
 
 pub use audit::audit;
 pub use client::{
@@ -27,18 +28,21 @@ pub use lock::{
     collect_packages,
 };
 pub use osv_protocol as types;
-pub use policy::{Policy, Verdict};
-pub use remediation::{ManifestRequirement, PlanBlocker, RemediationPlan, TemporaryConstraint};
+pub use policy::{Evaluation, InvalidPercentile, Percentile, Policy, ThreatSource};
+pub use remediation::{
+    ManifestRequirement, PlanBlocker, RemediationPlan, Selection, TemporaryConstraint,
+};
 pub use report::{
     AdvisoryEvidence, AffectedRange, AuditPackage, AuditReport, AuditSummary, CondaForgeBuild,
-    FixAvailability, IgnoreMode, IgnoreRule, IgnoreScope, InvalidIgnoreRule, InvalidIgnoreScope,
-    InvalidPackageName, Match, MatchConfidence, MatchedIdentity, MatchedIdentityKind,
-    OtherEcosystemFix, PackageEcosystem, PackageId, PackageName, PackageVersion,
-    ParsePackageVersionError, ParseSeverityRatingError, RangeEvent, RangeSource, SeverityRating,
-    SortKey, UpstreamRelease,
+    FixAvailability, IgnoreMode, IgnoreRule, IgnoreScope, IgnoredCve, InvalidIgnoreRule,
+    InvalidIgnoreScope, InvalidPackageName, Match, MatchConfidence, MatchedIdentity,
+    MatchedIdentityKind, OtherEcosystemFix, PackageEcosystem, PackageId, PackageName,
+    PackageVersion, ParsePackageVersionError, ParseSeverityRatingError, RangeEvent, RangeSource,
+    SeverityRating, UpstreamRelease,
 };
 pub use threat::{RiskScore, ThreatDataStatus, ThreatSourceStatus, ThreatSources};
 pub use threat_feeds::{
     DEFAULT_EPSS_BASE_URL, DEFAULT_KEV_URL, EPSS_BASE_URL_ENV_VAR, EpssClient, EpssScore,
     KEV_URL_ENV_VAR, KevCatalog, KevClient, KevEntry, RansomwareCampaignUse, ThreatFeedError,
 };
+pub use vulnerability::{FixCoverage, Vulnerability, VulnerabilityId};

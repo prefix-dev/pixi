@@ -34,8 +34,7 @@ mod warning;
 mod workspace;
 pub use activation::Activation;
 pub use audit::{
-    AuditEcosystem, AuditIgnoreList, AuditIgnoreRule, AuditPolicy, AuditSeverity,
-    InvalidAuditIgnoreRule,
+    AuditEcosystem, AuditIgnoreList, AuditIgnoreRule, AuditPolicy, InvalidAuditIgnoreRule,
 };
 pub use build_system::BuildBackend;
 pub use build_system::PackageBuild;

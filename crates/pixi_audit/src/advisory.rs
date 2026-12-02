@@ -338,6 +338,7 @@ pub(crate) fn evidence(
         id: doc.id.clone(),
         ranges: Vec::new(),
         versions: Vec::new(),
+        url: None,
     };
     let rule = CrossEcosystemRule::for_match(basilisk_match(doc, package, ecosystem).as_ref());
     for (affected, other_ecosystem) in matching_affected(doc, package, ecosystem, rule) {
