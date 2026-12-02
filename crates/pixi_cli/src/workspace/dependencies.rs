@@ -3,9 +3,12 @@ use std::path::PathBuf;
 use clap::Parser;
 use indexmap::IndexMap;
 use itertools::Itertools;
-use miette::IntoDiagnostic;
+use pixi_api::workspace::save;
 use pixi_manifest::HasWorkspaceManifest;
-use pixi_spec::{GitReference, GitSpec, PathSourceSpec, PixiSpec, Subdirectory};
+use pixi_spec::{
+    GitReference, GitSpec, PathSourceSpec, PixiSpec, SpecError, Subdirectory, SubdirectoryError,
+    TomlSpec,
+};
 use rattler_conda_types::PackageName;
 use url::Url;
 
@@ -13,7 +16,25 @@ use crate::{
     add::{ensure_pixi_build_preview_enabled, manifest_path_string, resolve_dependency_path},
     cli_config::{GitRev, WorkspaceConfig, warn_deprecated_subdir},
     has_specs::HasSpecs,
+    shared::stdout,
 };
+
+/// An error from a `pixi workspace dependencies` subcommand.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub enum DependenciesError {
+    #[error("source dependencies require exactly one package name")]
+    SourceDependencyCount,
+
+    #[error(transparent)]
+    Subdirectory(#[from] SubdirectoryError),
+
+    #[error("failed to render workspace dependency '{name}'")]
+    Render {
+        name: String,
+        #[source]
+        source: SpecError,
+    },
+}
 
 /// Commands to manage the `[workspace.dependencies]` table.
 #[derive(Parser, Debug)]
@@ -120,9 +141,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         Command::Add(add_args) => {
             add_args.warn_deprecated_subdir();
             if add_args.has_source_dependency() && add_args.specs.len() != 1 {
-                return Err(miette::miette!(
-                    "source dependencies require exactly one package name"
-                ));
+                return Err(DependenciesError::SourceDependencyCount.into());
             }
 
             if add_args.has_source_dependency() {
@@ -141,7 +160,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                 .subdirectory()
                 .map(Subdirectory::try_from)
                 .transpose()
-                .into_diagnostic()?
+                .map_err(DependenciesError::from)?
                 .unwrap_or_default();
             let git_reference: GitReference = add_args.rev.clone().unwrap_or_default().into();
 
@@ -170,7 +189,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                         .add_workspace_dependency(&name, &pixi_spec)?;
                 }
             }
-            workspace.save().await.into_diagnostic()?;
+            save(workspace).await?;
 
             for spec in &add_args.specs {
                 eprintln!(
@@ -192,7 +211,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             } else {
                 format_workspace_dependencies(dependencies)?
             };
-            crate::shared::stdout::println(output)?;
+            stdout::println(output)?;
             Ok(())
         }
         Command::Remove(remove_args) => {
@@ -203,7 +222,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                     manifest.document.remove_workspace_dependency(package)?;
                 }
             }
-            workspace.save().await.into_diagnostic()?;
+            save(workspace).await?;
 
             for package in &remove_args.packages {
                 eprintln!(
@@ -219,8 +238,8 @@ pub async fn execute(args: Args) -> miette::Result<()> {
 }
 
 fn format_workspace_dependencies(
-    dependencies: &IndexMap<PackageName, pixi_spec::TomlSpec>,
-) -> miette::Result<String> {
+    dependencies: &IndexMap<PackageName, TomlSpec>,
+) -> Result<String, DependenciesError> {
     if dependencies.is_empty() {
         return Ok("Workspace dependencies: none".to_string());
     }
@@ -231,12 +250,12 @@ fn format_workspace_dependencies(
             let rendered = render_toml_spec(name, spec)?;
             Ok(format!("- {} = {}", name.as_normalized(), rendered))
         })
-        .collect::<miette::Result<Vec<_>>>()?;
+        .collect::<Result<Vec<_>, DependenciesError>>()?;
 
     Ok(format!("Workspace dependencies:\n{}", lines.join("\n")))
 }
 
-fn render_toml_spec(name: &PackageName, spec: &pixi_spec::TomlSpec) -> miette::Result<String> {
+fn render_toml_spec(name: &PackageName, spec: &TomlSpec) -> Result<String, DependenciesError> {
     let mut without_version = spec.clone();
     let version = without_version.version.take();
     if let Some(version) = version
@@ -245,12 +264,13 @@ fn render_toml_spec(name: &PackageName, spec: &pixi_spec::TomlSpec) -> miette::R
         return Ok(format!("\"{version}\""));
     }
 
-    let spec = spec.clone().into_spec().map_err(|e| {
-        miette::miette!(
-            "failed to render workspace dependency `{}`: {e}",
-            name.as_normalized()
-        )
-    })?;
+    let spec = spec
+        .clone()
+        .into_spec()
+        .map_err(|source| DependenciesError::Render {
+            name: name.as_normalized().to_string(),
+            source,
+        })?;
     Ok(spec.to_toml_value().to_string())
 }
 

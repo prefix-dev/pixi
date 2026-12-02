@@ -1,6 +1,6 @@
 use clap::Parser;
 
-use crate::{cli_config::WorkspaceConfig, cli_interface::cli_workspace_context};
+use crate::{cli_config::WorkspaceConfig, cli_interface::cli_workspace_context, shared::stdout};
 
 /// Commands to manage workspace name.
 #[derive(Parser, Debug)]
@@ -44,7 +44,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let workspace_ctx = cli_workspace_context(workspace);
 
     match args.command {
-        Command::Get => crate::shared::stdout::println(workspace_ctx.name().await)?,
+        Command::Get => stdout::println(workspace_ctx.name().await)?,
         Command::Set(args) => workspace_ctx.set_name(&args.name).await?,
     }
 

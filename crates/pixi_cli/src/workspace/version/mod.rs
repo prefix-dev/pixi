@@ -3,9 +3,37 @@ pub mod get;
 pub mod set;
 
 use clap::Parser;
-use rattler_conda_types::VersionBumpType;
+use pixi_api::workspace::SaveManifestError;
+use pixi_manifest::{InvalidVersionError, LoadManifestsError};
+use rattler_conda_types::{VersionBumpError, VersionBumpType};
 
-use crate::cli_config::WorkspaceConfig;
+use crate::{cli_config::WorkspaceConfig, shared::stdout::StdoutError};
+
+/// An error from a `pixi workspace version` subcommand.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub enum VersionError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Load(#[from] LoadManifestsError),
+
+    #[error("no version found in the manifest")]
+    NoVersion,
+
+    #[error("failed to bump the version")]
+    Bump(#[source] VersionBumpError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    InvalidVersion(#[from] InvalidVersionError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Save(#[from] SaveManifestError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Stdout(#[from] StdoutError),
+}
 
 /// Commands to manage workspace version.
 #[derive(Parser, Debug)]
@@ -42,13 +70,12 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         .locate()
         .await?;
 
-    match args.command {
-        Command::Get(args) => get::execute(workspace, args).await?,
-        Command::Set(args) => set::execute(workspace, args).await?,
-        Command::Major => bump::execute(workspace, VersionBumpType::Major).await?,
-        Command::Minor => bump::execute(workspace, VersionBumpType::Minor).await?,
-        Command::Patch => bump::execute(workspace, VersionBumpType::Patch).await?,
-    }
-
-    Ok(())
+    let result = match args.command {
+        Command::Get(args) => get::execute(workspace, args).await,
+        Command::Set(args) => set::execute(workspace, args).await,
+        Command::Major => bump::execute(workspace, VersionBumpType::Major).await,
+        Command::Minor => bump::execute(workspace, VersionBumpType::Minor).await,
+        Command::Patch => bump::execute(workspace, VersionBumpType::Patch).await,
+    };
+    result.map_err(miette::Report::new)
 }

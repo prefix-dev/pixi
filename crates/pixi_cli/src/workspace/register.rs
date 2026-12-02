@@ -1,9 +1,18 @@
 use std::path::PathBuf;
 
-use crate::cli_config::WorkspaceConfig;
+use crate::{cli_config::WorkspaceConfig, shared::stdout};
 use clap::Parser;
-use miette::IntoDiagnostic;
 use pixi_core::workspace::WorkspaceRegistry;
+
+/// Serializing the registered workspaces for `pixi workspace register list` failed.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub enum RegisterListError {
+    #[error("failed to serialize the registered workspaces as JSON")]
+    Json(#[source] serde_json::Error),
+
+    #[error("failed to serialize the registered workspaces as TOML")]
+    Toml(#[source] toml_edit::ser::Error),
+}
 
 /// Commands to manage the registry of workspaces. Default command will add a new workspace
 #[derive(Parser, Debug, Clone)]
@@ -67,11 +76,11 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             let workspace_registry = WorkspaceRegistry::load()?;
             let workspaces = workspace_registry.named_workspaces_map();
             let out = if args.json {
-                serde_json::to_string_pretty(&workspaces).into_diagnostic()?
+                serde_json::to_string_pretty(&workspaces).map_err(RegisterListError::Json)?
             } else {
-                toml_edit::ser::to_string_pretty(&workspaces).into_diagnostic()?
+                toml_edit::ser::to_string_pretty(&workspaces).map_err(RegisterListError::Toml)?
             };
-            crate::shared::stdout::println(out)?;
+            stdout::println(out)?;
         }
         Some(Command::Remove(remove_args)) => {
             let mut workspace_registry = WorkspaceRegistry::load()?;
