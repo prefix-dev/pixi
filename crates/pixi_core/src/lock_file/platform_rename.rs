@@ -195,6 +195,12 @@ fn rebuild_with_renames(
         })
         .collect();
     builder = builder.with_platforms(platforms)?;
+    crate::workspace::variant_packages::copy_variant_packages(lock_file, &mut builder, |name| {
+        renames
+            .get(name)
+            .cloned()
+            .unwrap_or_else(|| name.to_owned())
+    });
     let mut writer = LockFileWriter::new(&mut builder);
 
     for (env_name, env) in lock_file.environments() {

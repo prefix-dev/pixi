@@ -641,6 +641,24 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     // the build variants and the build/host virtual packages.
     let target_pixi_platform = workspace.pixi_platform_for_subdir(args.target_platform);
     let build_pixi_platform = workspace.pixi_platform_for_subdir(args.build_platform);
+
+    // Build variants from packages: the locked ones, resolved if the lock file
+    // doesn't satisfy the manifest (without writing it).
+    if !workspace.build_variant_packages().is_empty() {
+        let lock_file = workspace
+            .load_lock_file()
+            .await?
+            .into_lock_file_or_empty_with_warning();
+        workspace
+            .update_variant_packages(
+                &lock_file,
+                command_dispatcher.gateway(),
+                command_dispatcher.package_cache(),
+                pixi_core::workspace::variant_packages::VariantPackagesMode::Update,
+            )
+            .await?;
+    }
+
     let VariantConfig {
         mut variant_configuration,
         mut variant_files,

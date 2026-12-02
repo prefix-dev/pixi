@@ -320,6 +320,18 @@ class PypiExcludeNewerTable(StrictBaseModel):
     )
 
 
+class BuildVariantsPackage(StrictBaseModel):
+    package: NonEmptyStr = Field(
+        description="A conda package with a `variants.yaml` or `conda_build_config.yaml` at its root, resolved from the default environment's channels and locked in the lock file",
+        examples=["conda-forge-pinning"],
+    )
+    version: NonEmptyStr | None = Field(
+        None,
+        description="The versions of the package that may be used",
+        examples=[">=2026.11"],
+    )
+
+
 class Workspace(StrictBaseModel):
     """The project's metadata information."""
 
@@ -414,9 +426,9 @@ class Workspace(StrictBaseModel):
     preview: list[KnownPreviewFeature | str] | bool | None = Field(
         None, description="Defines the enabling of preview features of the project"
     )
-    build_variants_files: list[PathNoBackslash] | None = Field(
+    build_variants_files: list[PathNoBackslash | BuildVariantsPackage] | None = Field(
         None,
-        description="Ordered list of variant definition files.",
+        description="Ordered list of variant definition files, or packages providing one.",
     )
     build_variants: dict[NonEmptyStr, list[str]] | None = Field(
         None, description="The build variants of the project"

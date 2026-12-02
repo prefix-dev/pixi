@@ -367,6 +367,13 @@ pub enum VariantsError {
         #[source]
         source: std::io::Error,
     },
+
+    #[error("the build variants package `{package}` is not resolved for {platform}")]
+    #[diagnostic(
+        code(workspace::variants::unresolved_package),
+        help("the lock file records the build variants packages; update it with `pixi lock`")
+    )]
+    UnresolvedPackage { package: String, platform: String },
 }
 
 /// An error that occurs when a task is requested which could not be found.

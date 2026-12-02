@@ -155,10 +155,25 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     // is returned.
     let loaded_lock_file = &workspace.load_lock_file_for_update().await?;
 
+    // The build variants packages are resolved again when updating everything
+    // or when they are named.
+    let variant_package_names: Vec<String> = workspace
+        .build_variant_packages()
+        .iter()
+        .map(|package| package.name.as_normalized().to_owned())
+        .collect();
+    let resolve_variant_packages = specs.packages.as_ref().is_none_or(|packages| {
+        packages
+            .iter()
+            .any(|package| variant_package_names.contains(package))
+    });
+
     // If the user specified a package name, check to see if it is even locked.
     if let Some(packages) = &specs.packages {
         for package in packages {
-            ensure_package_exists(loaded_lock_file, package, &specs)?
+            if !variant_package_names.contains(package) {
+                ensure_package_exists(loaded_lock_file, package, &specs)?
+            }
         }
     }
 
@@ -181,6 +196,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             .with_lock_file(relaxed_lock_file.clone())
             .with_no_install(args.no_install)
             .with_update_targets(specs.packages.clone())
+            .with_resolved_variant_packages(resolve_variant_packages)
             .finish()
             .await?
             .update()

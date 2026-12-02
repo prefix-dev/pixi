@@ -3341,6 +3341,62 @@ foo = "1.0"
     }
 
     #[test]
+    fn test_build_variant_packages() {
+        let contents = r#"
+        [workspace]
+        name = "foo"
+        channels = []
+        platforms = []
+        build-variants-files = [
+            "variants/a.yaml",
+            { package = "conda-forge-pinning", version = ">=2026.11" },
+            { package = "robostack-variants" },
+        ]
+
+        "#;
+
+        let manifest = parse_pixi_toml(contents).manifest;
+
+        assert_eq!(
+            manifest.workspace.build_variant_files,
+            vec![
+                BuildVariantSource::File(PathBuf::from("variants/a.yaml")),
+                BuildVariantSource::Package(crate::BuildVariantPackage {
+                    name: "conda-forge-pinning".parse().unwrap(),
+                    version: Some(
+                        rattler_conda_types::VersionSpec::from_str(
+                            ">=2026.11",
+                            rattler_conda_types::ParseStrictness::Strict
+                        )
+                        .unwrap()
+                    ),
+                }),
+                BuildVariantSource::Package(crate::BuildVariantPackage {
+                    name: "robostack-variants".parse().unwrap(),
+                    version: None,
+                }),
+            ]
+        );
+    }
+
+    #[test]
+    fn test_build_variant_package_unknown_key() {
+        let contents = r#"
+        [workspace]
+        name = "foo"
+        channels = []
+        platforms = []
+        build-variants-files = [{ package = "conda-forge-pinning", channel = "conda-forge" }]
+        "#;
+
+        let error = expect_parse_failure(contents);
+        assert!(
+            error.contains("channel"),
+            "unexpected error message {error}"
+        );
+    }
+
+    #[test]
     fn test_target_build_variant_files_disallowed() {
         let contents = r#"
         [workspace]

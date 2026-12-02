@@ -86,6 +86,11 @@ pub fn filter_lock_file<
     let mut builder = LockFileBuilder::new()
         .with_platforms(platforms)
         .expect("lock file platforms should be unique");
+    crate::workspace::variant_packages::copy_variant_packages(
+        lock_file,
+        &mut builder,
+        str::to_owned,
+    );
     let mut writer = pixi_record::LockFileWriter::new(&mut builder);
 
     for (environment_name, environment) in lock_file.environments() {

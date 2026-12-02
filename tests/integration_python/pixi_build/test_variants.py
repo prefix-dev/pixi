@@ -185,3 +185,50 @@ def test_variant_files_change_triggers_rebuild(
         cwd=tmp_pixi_workspace,
         stdout_contains="0.2.0",
     )
+
+
+@pytest.mark.slow
+def test_variant_package_from_channel(
+    pixi: Path,
+    tmp_pixi_workspace: Path,
+    build_data: Path,
+    channels: Path,
+    multiple_versions_channel_1: str,
+) -> None:
+    """Variants from a package are locked, and only change with an update."""
+    test_workspace = build_data.joinpath("build-variant-files-rattler-build")
+    copytree_with_local_backend(test_workspace, tmp_pixi_workspace, dirs_exist_ok=True)
+
+    manifest_path = tmp_pixi_workspace.joinpath("pixi.toml")
+    manifest = tomli.loads(manifest_path.read_text())
+    manifest["workspace"]["channels"] += [
+        multiple_versions_channel_1,
+        channels.joinpath("variants_package_channel").as_uri(),
+    ]
+    # The test channel's packages may be newer than the cutoff.
+    del manifest["workspace"]["exclude-newer"]
+    # corp-variants 1.0.0 pins package3 0.2.0, 2.0.0 pins 0.3.0
+    manifest["workspace"]["build-variants-files"] = [{"package": "corp-variants", "version": "<2"}]
+    manifest_path.write_text(tomli_w.dumps(manifest))
+
+    verify_cli_command([pixi, "install", "--manifest-path", manifest_path])
+    verify_cli_command(
+        [pixi, "run", "package3"], cwd=tmp_pixi_workspace, stdout_contains="0.2.0"
+    )
+    lock_file = tmp_pixi_workspace.joinpath("pixi.lock").read_text()
+    assert "build-variants:" in lock_file
+    assert "corp-variants-1.0.0" in lock_file
+
+    # Allowing any version keeps the locked package...
+    manifest["workspace"]["build-variants-files"] = [{"package": "corp-variants"}]
+    manifest_path.write_text(tomli_w.dumps(manifest))
+    verify_cli_command(
+        [pixi, "run", "package3"], cwd=tmp_pixi_workspace, stdout_contains="0.2.0"
+    )
+
+    # ... until it is updated.
+    verify_cli_command([pixi, "update", "corp-variants", "--manifest-path", manifest_path])
+    assert "corp-variants-2.0.0" in tmp_pixi_workspace.joinpath("pixi.lock").read_text()
+    verify_cli_command(
+        [pixi, "run", "package3"], cwd=tmp_pixi_workspace, stdout_contains="0.3.0"
+    )

@@ -123,6 +123,19 @@ impl<'p> DisregardLockedContent<'p> {
 }
 
 impl<'p> OutdatedEnvironments<'p> {
+    /// Marks every platform of every environment as out of date, so all of
+    /// them are solved again (the locked records still serve as hints).
+    pub(crate) fn mark_all_outdated(&mut self, workspace: &'p Workspace) {
+        for env in workspace.environments() {
+            let platforms = env.platforms();
+            self.conda
+                .entry(env.clone())
+                .or_default()
+                .extend(platforms.iter().cloned());
+            self.pypi.entry(env.clone()).or_default().extend(platforms);
+        }
+    }
+
     /// Constructs a new instance of this struct by examining the project and
     /// lock file and finding any mismatches.
     pub(crate) async fn from_workspace_and_lock_file(

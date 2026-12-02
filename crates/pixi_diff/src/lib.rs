@@ -31,6 +31,33 @@ impl PackagesDiff {
 /// Contains the changes between two lock files.
 pub struct LockFileDiff {
     pub environment: IndexMap<String, IndexMap<PlatformName, PackagesDiff>>,
+
+    /// The build variants packages that changed, per platform: before and
+    /// after, as `name version build`.
+    pub build_variants: IndexMap<String, (Vec<String>, Vec<String>)>,
+}
+
+/// The build variants packages of a platform, as `name version build`.
+fn build_variant_packages(lock_file: &LockFile, platform: &str) -> Vec<String> {
+    lock_file
+        .platform(platform)
+        .map(|platform| {
+            lock_file
+                .build_variant_packages(platform)
+                .map(|package| match package {
+                    CondaPackageData::Binary(binary) => format!(
+                        "{} {} {}",
+                        binary.package_record.name.as_normalized(),
+                        binary.package_record.version.as_str(),
+                        binary.package_record.build
+                    ),
+                    CondaPackageData::Source(source) => {
+                        format!("{} @ {}", package.name().as_normalized(), source.location)
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 impl LockFileDiff {
@@ -38,7 +65,21 @@ impl LockFileDiff {
     pub fn from_lock_files(previous: &LockFile, current: &LockFile) -> Self {
         let mut result = Self {
             environment: IndexMap::new(),
+            build_variants: IndexMap::new(),
         };
+
+        let platforms: std::collections::BTreeSet<String> = previous
+            .platforms()
+            .chain(current.platforms())
+            .map(|platform| platform.name().to_string())
+            .collect();
+        for platform in platforms {
+            let before = build_variant_packages(previous, &platform);
+            let after = build_variant_packages(current, &platform);
+            if before != after {
+                result.build_variants.insert(platform, (before, after));
+            }
+        }
 
         for (environment_name, environment) in current.environments() {
             let previous = previous.environment(environment_name);
@@ -174,12 +215,56 @@ impl LockFileDiff {
 
     /// Returns true if the diff is empty.
     pub fn is_empty(&self) -> bool {
-        self.environment.is_empty()
+        self.environment.is_empty() && self.build_variants.is_empty()
     }
 
     // Format the lock file diff.
     pub fn print(&self) -> std::io::Result<()> {
         let mut writer = TabWriter::new(stderr());
+        if !self.build_variants.is_empty() {
+            writeln!(
+                writer,
+                "{}\t\t\t",
+                console::style("Build variants").underlined()
+            )?;
+            // The same change on every platform is shown once.
+            let mut diffs = self.build_variants.values();
+            let common = diffs
+                .next()
+                .filter(|first| diffs.all(|diff| diff == *first))
+                .map(|first| vec![(None, first)]);
+            let by_platform = common.unwrap_or_else(|| {
+                self.build_variants
+                    .iter()
+                    .map(|(platform, diff)| (Some(platform), diff))
+                    .collect()
+            });
+            for (platform, (before, after)) in by_platform {
+                let changes = itertools::chain!(
+                    before
+                        .iter()
+                        .filter(|package| !after.contains(package))
+                        .map(|package| format!("{} {package}", console::style("-").red())),
+                    after
+                        .iter()
+                        .filter(|package| !before.contains(package))
+                        .map(|package| format!("{} {package}", console::style("+").green())),
+                );
+                for change in changes {
+                    match platform {
+                        Some(platform) => writeln!(
+                            writer,
+                            "  {}: {change}\t\t\t",
+                            consts::PLATFORM_STYLE.apply_to(platform)
+                        )?,
+                        None => writeln!(writer, "  {change}\t\t\t")?,
+                    }
+                }
+            }
+            if !self.environment.is_empty() {
+                writeln!(writer, "\t\t\t")?;
+            }
+        }
         for (idx, (environment_name, environment)) in self
             .environment
             .iter()
@@ -429,6 +514,16 @@ pub enum JsonPackageType {
 pub struct LockFileJsonDiff {
     pub version: usize,
     pub environment: IndexMap<String, IndexMap<String, Vec<JsonPackageDiff>>>,
+    /// The build variants packages that changed, per platform.
+    #[serde(skip_serializing_if = "IndexMap::is_empty")]
+    pub build_variants: IndexMap<String, JsonBuildVariantsDiff>,
+}
+
+/// The build variants packages of a platform before and after an update.
+#[derive(Serialize, Clone)]
+pub struct JsonBuildVariantsDiff {
+    pub before: Vec<String>,
+    pub after: Vec<String>,
 }
 
 impl LockFileJsonDiff {
@@ -541,9 +636,16 @@ impl LockFileJsonDiff {
             environment.insert(environment_name, environment_diff_json);
         }
 
+        let build_variants = value
+            .build_variants
+            .into_iter()
+            .map(|(platform, (before, after))| (platform, JsonBuildVariantsDiff { before, after }))
+            .collect();
+
         Self {
             version: 1,
             environment,
+            build_variants,
         }
     }
 }

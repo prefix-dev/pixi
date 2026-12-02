@@ -71,6 +71,9 @@ use super::{
     resolve_lock_platform_for, satisfiability::PlatformUnsat,
     satisfiability::legacy::LegacySourceEnvError, utils::IoConcurrencyLimit,
 };
+use crate::workspace::variant_packages::{
+    VariantPackageRecords, VariantPackagesError, VariantPackagesMode, lock_variant_packages,
+};
 use crate::{
     Workspace,
     activation::CurrentEnvVarBehavior,
@@ -354,6 +357,25 @@ impl Workspace {
             glob_hash_cache,
         );
 
+        // The build variants packages: the locked ones while they satisfy the
+        // manifest, resolved otherwise. Their variants files are needed to
+        // check, solve and build source packages.
+        let variant_mode = if !options.lock_file_usage.should_check_if_out_of_date() {
+            VariantPackagesMode::Frozen
+        } else if !options.lock_file_usage.allow_updates() {
+            VariantPackagesMode::Locked
+        } else {
+            VariantPackagesMode::Update
+        };
+        let variant_packages = self
+            .update_variant_packages(
+                &derived.lock_file,
+                command_dispatcher.gateway(),
+                command_dispatcher.package_cache(),
+                variant_mode,
+            )
+            .await?;
+
         // should we check the lock file in the first place?
         if !options.lock_file_usage.should_check_if_out_of_date() {
             tracing::info!("skipping check if lock file is up-to-date");
@@ -369,6 +391,11 @@ impl Workspace {
             &resolver,
         )
         .await;
+        // Changed build variants may change how every source package builds.
+        if variant_packages.changed {
+            tracing::info!("the build variants packages changed, re-solving all environments");
+            outdated.mark_all_outdated(self);
+        }
         if outdated.is_empty() && !(needs_format_upgrade && options.upgrade_lock_file_format) {
             if needs_format_upgrade {
                 tracing::warn!(
@@ -425,19 +452,7 @@ impl Workspace {
                 derived.lock_file.version(),
                 rattler_lock::FileFormatVersion::LATEST,
             );
-            for env in self.environments() {
-                let platforms = env.platforms();
-                outdated
-                    .conda
-                    .entry(env.clone())
-                    .or_default()
-                    .extend(platforms.iter().cloned());
-                outdated
-                    .pypi
-                    .entry(env.clone())
-                    .or_default()
-                    .extend(platforms);
-            }
+            outdated.mark_all_outdated(self);
         }
 
         // If the lock file is out of date, but we're not allowed to update it, we
@@ -469,6 +484,7 @@ impl Workspace {
             .with_lock_file(lock_file)
             .with_glob_hash_cache(glob_hash_cache)
             .with_resolver(resolver)
+            .with_variant_packages(variant_packages.records)
             .finish()
             .await?
             .update()
@@ -604,6 +620,10 @@ pub enum UpdateLockFileError {
     #[error(transparent)]
     #[diagnostic(transparent)]
     HostProbe(#[from] crate::host::HostProbeError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    VariantPackages(#[from] VariantPackagesError),
 
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -1913,6 +1933,9 @@ pub struct UpdateContext<'p> {
     dispatcher_progress_bar: ProgressBar,
     /// Optional list of packages explicitly targeted for update.
     update_targets: Option<std::collections::HashSet<String>>,
+
+    /// The build variants packages to record in the lock file.
+    variant_packages: VariantPackageRecords,
 }
 
 impl<'p> UpdateContext<'p> {
@@ -2125,9 +2148,34 @@ pub struct UpdateContextBuilder<'p> {
     /// Pre-built resolver for the input lock file, shared with the caller.
     /// When `None`, the builder builds its own resolver in `finish`.
     resolver: Option<Arc<LockFileResolver>>,
+
+    /// The build variants packages, when the caller already determined them.
+    /// When `None`, `finish` determines them from the lock file.
+    variant_packages: Option<VariantPackageRecords>,
+
+    /// Whether `finish` resolves the build variants packages again rather
+    /// than keeping the locked ones (`pixi update`).
+    resolve_variant_packages: bool,
 }
 
 impl<'p> UpdateContextBuilder<'p> {
+    /// Sets the build variants packages to record in the lock file.
+    pub(crate) fn with_variant_packages(self, variant_packages: VariantPackageRecords) -> Self {
+        Self {
+            variant_packages: Some(variant_packages),
+            ..self
+        }
+    }
+
+    /// Resolves the build variants packages again instead of keeping the
+    /// locked ones.
+    pub fn with_resolved_variant_packages(self, resolve: bool) -> Self {
+        Self {
+            resolve_variant_packages: resolve,
+            ..self
+        }
+    }
+
     pub(crate) fn with_glob_hash_cache(self, glob_hash_cache: GlobHashCache) -> Self {
         Self {
             glob_hash_cache: Some(glob_hash_cache),
@@ -2230,6 +2278,29 @@ impl<'p> UpdateContextBuilder<'p> {
         }
         let resolver = input.resolver()?;
 
+        // The build variants packages: the caller's, or the locked ones while
+        // they satisfy the manifest (resolved otherwise). A change re-solves
+        // every environment, as source packages may build differently.
+        let (variant_packages, variant_packages_changed) = match self.variant_packages {
+            Some(variant_packages) => (variant_packages, false),
+            None => {
+                let mode = if self.resolve_variant_packages {
+                    VariantPackagesMode::Resolve
+                } else {
+                    VariantPackagesMode::Update
+                };
+                let update = project
+                    .update_variant_packages(
+                        &input.lock_file,
+                        self.command_dispatcher.gateway(),
+                        &package_cache,
+                        mode,
+                    )
+                    .await?;
+                (update.records, update.changed)
+            }
+        };
+
         let mut outdated = match self.outdated_environments {
             Some(outdated) => outdated,
             None => {
@@ -2242,6 +2313,9 @@ impl<'p> UpdateContextBuilder<'p> {
                 .await
             }
         };
+        if variant_packages_changed {
+            outdated.mark_all_outdated(project);
+        }
         let lock_file = input.lock_file;
 
         // Key locked conda records by the env's declared platform names so
@@ -2472,6 +2546,7 @@ impl<'p> UpdateContextBuilder<'p> {
 
             no_install: self.no_install,
             update_targets: self.update_targets,
+            variant_packages,
         })
     }
 }
@@ -2494,6 +2569,8 @@ impl<'p> UpdateContext<'p> {
             command_dispatcher,
             update_targets: None,
             resolver: None,
+            variant_packages: None,
+            resolve_variant_packages: false,
         }
     }
 
@@ -3004,6 +3081,7 @@ impl<'p> UpdateContext<'p> {
         let mut builder = LockFile::builder()
             .with_platforms(all_platforms)
             .expect("all platforms should be unique");
+        lock_variant_packages(&mut builder, &self.variant_packages);
         let mut writer = pixi_record::LockFileWriter::new(&mut builder);
 
         // Iterate over all environments and add their records to the lock file.

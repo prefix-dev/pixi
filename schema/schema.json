@@ -658,6 +658,34 @@
         }
       }
     },
+    "BuildVariantsPackage": {
+      "title": "BuildVariantsPackage",
+      "type": "object",
+      "required": [
+        "package"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "package": {
+          "title": "Package",
+          "description": "A conda package with a `variants.yaml` or `conda_build_config.yaml` at its root, resolved from the default environment's channels and locked in the lock file",
+          "type": "string",
+          "minLength": 1,
+          "examples": [
+            "conda-forge-pinning"
+          ]
+        },
+        "version": {
+          "title": "Version",
+          "description": "The versions of the package that may be used",
+          "type": "string",
+          "minLength": 1,
+          "examples": [
+            ">=2026.11"
+          ]
+        }
+      }
+    },
     "ChannelInlineTable": {
       "title": "ChannelInlineTable",
       "description": "A precise description of a `conda` channel, with an optional priority.",
@@ -4021,11 +4049,18 @@
         },
         "build-variants-files": {
           "title": "Build-Variants-Files",
-          "description": "Ordered list of variant definition files.",
+          "description": "Ordered list of variant definition files, or packages providing one.",
           "type": "array",
           "items": {
-            "type": "string",
-            "pattern": "^[^\\\\]+$"
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[^\\\\]+$"
+              },
+              {
+                "$ref": "#/$defs/BuildVariantsPackage"
+              }
+            ]
           }
         },
         "channel-priority": {

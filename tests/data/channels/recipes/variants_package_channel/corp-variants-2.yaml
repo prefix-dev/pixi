@@ -1,0 +1,15 @@
+# A package providing build variants (`build-variants-files` with a `package`)
+package:
+  name: corp-variants
+  version: "2.0.0"
+
+build:
+  noarch: generic
+  script:
+    - if: win
+      then:
+        - 'echo package3:> %PREFIX%\variants.yaml'
+        - 'echo   - "0.3.0">> %PREFIX%\variants.yaml'
+      else:
+        - 'echo "package3:" > $PREFIX/variants.yaml'
+        - 'echo "  - \"0.3.0\"" >> $PREFIX/variants.yaml'

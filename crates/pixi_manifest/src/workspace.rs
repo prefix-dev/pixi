@@ -314,6 +314,40 @@ impl PlatformMatchDiagnosis {
 pub enum BuildVariantSource {
     /// Load variants from a file relative to the workspace root.
     File(PathBuf),
+    /// Load variants from a conda package: the `conda_build_config.yaml` or
+    /// `variants.yaml` at its root. The package is resolved from the
+    /// workspace's channels and locked in the lock file.
+    Package(BuildVariantPackage),
+}
+
+/// A conda package that provides build variants, see
+/// [`BuildVariantSource::Package`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BuildVariantPackage {
+    /// The name of the package.
+    pub name: PackageName,
+    /// The versions of the package that may be used (any if `None`).
+    pub version: Option<VersionSpec>,
+}
+
+impl BuildVariantPackage {
+    /// Whether a package record satisfies this requirement.
+    pub fn matches(&self, record: &rattler_conda_types::PackageRecord) -> bool {
+        record.name == self.name
+            && self
+                .version
+                .as_ref()
+                .is_none_or(|version| version.matches(&record.version))
+    }
+}
+
+impl std::fmt::Display for BuildVariantPackage {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.version {
+            Some(version) => write!(f, "{} {version}", self.name.as_source()),
+            None => write!(f, "{}", self.name.as_source()),
+        }
+    }
 }
 
 #[derive(

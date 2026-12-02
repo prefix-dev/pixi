@@ -9,6 +9,7 @@ pub mod registry;
 mod repodata;
 mod solve_group;
 pub mod stdlib_variants;
+pub mod variant_packages;
 pub mod virtual_packages;
 mod workspace_mut;
 mod workspace_script;
@@ -243,6 +244,11 @@ pub struct Workspace {
 
     /// Detections retained across manifest and lock edits for unchanged scopes.
     environment_host_scopes: Arc<Mutex<HostScopeCache>>,
+
+    /// The variants files of the `build-variants-files` packages, per
+    /// platform name, once they are resolved and fetched (see
+    /// [`Self::set_variant_package_files`]).
+    variant_package_files: Arc<std::sync::RwLock<HashMap<String, Vec<PathBuf>>>>,
 }
 
 #[derive(Debug, Clone)]
@@ -541,6 +547,7 @@ impl Workspace {
             detector_consent: None,
             environment_hosts: Arc::default(),
             environment_host_scopes: Arc::new(Mutex::new(Vec::new())),
+            variant_package_files: Arc::default(),
         }
     }
 
@@ -1420,7 +1427,16 @@ impl Workspace {
                 .or_insert_with(|| vec![value]);
         }
 
-        // Collect absolute variant file paths without reading their content.
+        // Collect absolute variant file paths without reading their content:
+        // a package's is its variants file in the package cache.
+        let package_files = self
+            .variant_package_files
+            .read()
+            .expect("variant package files lock is not poisoned")
+            .get(platform.name().as_str())
+            .cloned()
+            .unwrap_or_default();
+        let mut package_files = package_files.into_iter();
         let variant_files = self
             .workspace
             .value
@@ -1428,14 +1444,31 @@ impl Workspace {
             .build_variant_files
             .iter()
             .map(|source| match source {
-                BuildVariantSource::File(path) => self.root.join(path),
+                BuildVariantSource::File(path) => Ok(self.root.join(path)),
+                BuildVariantSource::Package(package) => {
+                    package_files
+                        .next()
+                        .ok_or_else(|| VariantsError::UnresolvedPackage {
+                            package: package.to_string(),
+                            platform: platform.name().to_string(),
+                        })
+                }
             })
-            .collect();
+            .collect::<Result<_, _>>()?;
 
         Ok(VariantConfig {
             variant_configuration,
             variant_files,
         })
+    }
+
+    /// Records the variants files of the `build-variants-files` packages, per
+    /// platform name, which [`Self::variants`] uses from then on.
+    pub fn set_variant_package_files(&self, files: HashMap<String, Vec<PathBuf>>) {
+        *self
+            .variant_package_files
+            .write()
+            .expect("variant package files lock is not poisoned") = files;
     }
 
     /// Returns the reqwest client used for http networking

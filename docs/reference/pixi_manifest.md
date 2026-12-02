@@ -607,6 +607,27 @@ file that defines build variants.
 If the file is called `conda_build_config.yaml`, it will attempt to parse it with a subset of [`conda-build`'s variant syntax](https://docs.conda.io/projects/conda-build/en/stable/resources/variants.html#using-variants-with-the-conda-build-api).
 Otherwise, it will use `rattler-build`'s syntax as outlined in the [rattler-build documentation](https://rattler.build/latest/variants/#variant-configuration).
 
+An entry can also name a conda package that provides the variants, so that a
+pinning shared across an ecosystem (such as `conda-forge-pinning`) can be used
+without copying it into the workspace:
+
+```toml
+[workspace]
+build-variants-files = [
+    { package = "conda-forge-pinning", version = ">=2026.11" },
+    "./variants/overrides.yaml",
+]
+```
+
+The package must have a `variants.yaml` or a `conda_build_config.yaml` at its
+root, which is used in the entry's place. It is resolved per platform from the
+channels of the default environment (respecting `exclude-newer`), taking the
+highest version that matches `version` (any version if it is omitted) from the
+first channel that has one. The resolved package is recorded in the lock file's
+`build-variants` section, so builds keep using it until the entry changes or the
+package is updated with `pixi update` (`pixi update <package>` updates just that
+one). A change of the variants package re-solves every environment.
+
 ### `dependencies` (optional)
 
 A pool of conda dependency specs that dependency tables can inherit from per entry by writing `{ workspace = true }`.

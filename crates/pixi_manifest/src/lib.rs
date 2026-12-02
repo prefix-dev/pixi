@@ -85,8 +85,8 @@ pub use task::{Task, TaskName};
 use thiserror::Error;
 pub use warning::{Warning, WarningWithSource, WithWarnings};
 pub use workspace::{
-    BuildVariantSource, ChannelPriority, CondaPypiMap, CondaPypiMapEntry, CondaPypiMapSpec,
-    CondaPypiMappingMode, PlatformMatchDiagnosis, SolveStrategy, Workspace,
+    BuildVariantPackage, BuildVariantSource, ChannelPriority, CondaPypiMap, CondaPypiMapEntry,
+    CondaPypiMapSpec, CondaPypiMappingMode, PlatformMatchDiagnosis, SolveStrategy, Workspace,
 };
 
 pub use crate::{

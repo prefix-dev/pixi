@@ -23,7 +23,9 @@ use crate::{
     },
     utils::PixiSpanned,
     warning::Deprecation,
-    workspace::{BuildVariantSource, ChannelPriority, CondaPypiMap, SolveStrategy},
+    workspace::{
+        BuildVariantPackage, BuildVariantSource, ChannelPriority, CondaPypiMap, SolveStrategy,
+    },
 };
 
 /// Parses `[workspace.dependencies]` into an ordered `(name, TomlSpec)` map.
@@ -120,7 +122,7 @@ pub struct TomlWorkspace {
     pub preview: TomlPreview,
     pub target: IndexMap<PixiSpanned<TargetSelector>, TomlWorkspaceTarget>,
     pub build_variants: Option<HashMap<String, Vec<String>>>,
-    pub build_variant_files: Option<Vec<Spanned<TomlFromStr<PathBuf>>>>,
+    pub build_variant_files: Option<Vec<Spanned<TomlBuildVariantSource>>>,
     pub requires_pixi: Option<VersionSpec>,
     pub exclude_newer: ExcludeNewerConfig,
     pub pypi_exclude_newer: PypiExcludeNewerConfig,
@@ -292,15 +294,55 @@ fn toml_spec_is_source(spec: &TomlSpec) -> bool {
         .is_some_and(|loc| loc.path.is_some() || loc.git.is_some())
 }
 
+/// An entry of `build-variants-files`: a path, or a table naming a package.
+#[derive(Debug, Clone)]
+pub enum TomlBuildVariantSource {
+    /// A variants file, relative to the workspace root
+    File(PathBuf),
+    /// `{ package = "name", version = "spec" }`
+    Package(BuildVariantPackage),
+}
+
+impl<'de> toml_span::Deserialize<'de> for TomlBuildVariantSource {
+    fn deserialize(value: &mut Value<'de>) -> Result<Self, DeserError> {
+        match value.take() {
+            ValueInner::String(path) => Ok(Self::File(PathBuf::from(path.as_ref()))),
+            inner @ ValueInner::Table(_) => {
+                let mut th = TableHelper::new(&mut Value::with_span(inner, value.span))?;
+                let name = th.required::<TomlFromStr<PackageName>>("package")?;
+                let version = th
+                    .optional::<TomlVersionSpecStr>("version")
+                    .map(TomlVersionSpecStr::into_inner);
+                th.finalize(None)?;
+                Ok(Self::Package(BuildVariantPackage {
+                    name: name.into_inner(),
+                    version,
+                }))
+            }
+            other => Err(toml_span::de_helpers::expected(
+                "a path or a table with a `package`",
+                other,
+                value.span,
+            )
+            .into()),
+        }
+    }
+}
+
 fn convert_build_variant_files(
-    entries: Option<Vec<Spanned<TomlFromStr<PathBuf>>>>,
+    entries: Option<Vec<Spanned<TomlBuildVariantSource>>>,
     root_directory: &Path,
 ) -> Result<Vec<BuildVariantSource>, TomlError> {
     if let Some(entries) = entries {
         entries
             .into_iter()
             .map(|Spanned { value, span }| {
-                let path = value.into_inner();
+                let path = match value {
+                    TomlBuildVariantSource::File(path) => path,
+                    TomlBuildVariantSource::Package(package) => {
+                        return Ok(BuildVariantSource::Package(package));
+                    }
+                };
                 let span_range = if span.is_empty() {
                     None
                 } else {
@@ -402,7 +444,7 @@ impl<'de> toml_span::Deserialize<'de> for TomlWorkspace {
             .optional::<TomlIndexMap<_, _>>("target")
             .map(TomlIndexMap::into_inner);
         let build_variant_files =
-            th.optional::<Vec<Spanned<TomlFromStr<PathBuf>>>>("build-variants-files");
+            th.optional::<Vec<Spanned<TomlBuildVariantSource>>>("build-variants-files");
         let build_variants = th
             .optional::<TomlHashMap<_, _>>("build-variants")
             .map(TomlHashMap::into_inner);
