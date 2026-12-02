@@ -24,7 +24,7 @@ use uv_configuration::BuildOptions;
 use uv_configuration::TrustedHost;
 use uv_distribution_types::{
     ConfigSettingEntry, ConfigSettings, ExcludeNewerOverride, GitDirectorySourceDist, Index,
-    IndexLocations, IndexUrl,
+    IndexLocations, IndexUrl, ProxyIndexConfigError,
 };
 use uv_normalize::{InvalidNameError, PackageName};
 use uv_pep508::{VerbatimUrl, VerbatimUrlError};
@@ -89,6 +89,8 @@ pub enum ConvertFlatIndexLocationError {
     VerbatimUrlError(#[source] VerbatimUrlError, PathBuf),
     #[error("base path is not absolute: {path}", path = .0.display())]
     NotAbsolute(PathBuf),
+    #[error(transparent)]
+    ProxyIndexConfig(#[from] ProxyIndexConfigError),
 }
 
 /// Convert PyPI options to build options
@@ -177,7 +179,12 @@ pub fn pypi_options_to_index_locations(
     let indexes: Vec<_> = index.chain(extra_indexes).collect();
     let no_index = indexes.is_empty() && !flat_indexes.is_empty();
 
-    Ok(IndexLocations::new(indexes, flat_indexes, no_index))
+    Ok(IndexLocations::new(
+        indexes,
+        Vec::new(),
+        flat_indexes,
+        no_index,
+    )?)
 }
 
 /// Convert locked indexes to IndexLocations
@@ -241,7 +248,12 @@ pub fn locked_indexes_to_index_locations(
     let indexes: Vec<_> = index.chain(extra_indexes).collect();
     let flat_index: Vec<_> = flat_indexes;
     let no_index = indexes.is_empty() && !flat_index.is_empty();
-    Ok(IndexLocations::new(indexes, flat_index, no_index))
+    Ok(IndexLocations::new(
+        indexes,
+        Vec::new(),
+        flat_index,
+        no_index,
+    )?)
 }
 
 #[derive(Clone)]
@@ -897,7 +909,7 @@ mod tests {
             Index::from_index_url(index_url),
             Index::from_extra_index_url(extra_index_url),
         ];
-        let index_locations = IndexLocations::new(indexes, vec![], false);
+        let index_locations = IndexLocations::new(indexes, vec![], vec![], false).unwrap();
 
         // Test with tls_no_verify enabled
         let base_hosts = vec![];
@@ -922,7 +934,7 @@ mod tests {
             SafeUrl::parse("https://pypi.org/simple/").unwrap(),
         ));
         let indexes = vec![Index::from_index_url(index_url)];
-        let index_locations = IndexLocations::new(indexes, vec![], false);
+        let index_locations = IndexLocations::new(indexes, vec![], vec![], false).unwrap();
 
         // Test with tls_no_verify disabled
         let base_hosts = vec![];
@@ -943,7 +955,7 @@ mod tests {
             SafeUrl::parse("https://pypi.org/simple/").unwrap(),
         ));
         let indexes = vec![Index::from_index_url(index_url)];
-        let index_locations = IndexLocations::new(indexes, vec![], false);
+        let index_locations = IndexLocations::new(indexes, vec![], vec![], false).unwrap();
 
         // Start with existing trusted host
         let existing_host = to_uv_trusted_host("existing.example.com").unwrap();
@@ -969,7 +981,7 @@ mod tests {
         let flat_index = Index::from_find_links(IndexUrl::from(uv_pep508::VerbatimUrl::from_url(
             SafeUrl::parse("https://packages.example.org/simple/").unwrap(),
         )));
-        let index_locations = IndexLocations::new(vec![], vec![flat_index], true);
+        let index_locations = IndexLocations::new(vec![], vec![], vec![flat_index], true).unwrap();
 
         let result = configure_insecure_hosts_for_tls_bypass(vec![], true, &index_locations);
 
