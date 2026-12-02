@@ -1,16 +1,36 @@
 use indexmap::IndexSet;
-use miette::IntoDiagnostic;
+use miette::Diagnostic;
 use pixi_config::Config;
 use pixi_core::Workspace;
-use pixi_utils::reqwest::build_lazy_reqwest_clients;
+use pixi_utils::reqwest::{ReqwestClientError, build_lazy_reqwest_clients};
 use rattler_conda_types::{
     Channel, MatchSpec, PackageName, PackageNameMatcher, RepoDataRecord, Subdir,
 };
-use rattler_repodata_gateway::ChannelNoticeResult;
+use rattler_repodata_gateway::{ChannelNoticeResult, GatewayError};
+use thiserror::Error;
 
-/// The outcome of a [`search`]: the fetched records plus, when the fuzzy
-/// fallback ran, how many package names matched in total so callers can
-/// report the matches hidden by `fuzzy_limit`.
+/// An error that can occur while searching for packages.
+#[derive(Debug, Error, Diagnostic)]
+pub enum SearchError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Client(#[from] ReqwestClientError),
+
+    #[error("failed to query the channels")]
+    Query(#[source] GatewayError),
+
+    #[error("failed to fetch the package names of the channels")]
+    PackageNames(#[source] GatewayError),
+
+    #[error("no packages found matching '{0}'")]
+    #[diagnostic(help("Try glob patterns like 'python*' or '*numpy*'"))]
+    NoPackagesFound(Box<MatchSpec>),
+}
+
+/// The outcome of a [`WorkspaceContext::search`](crate::WorkspaceContext::search):
+/// the fetched records plus, when the fuzzy fallback ran, how many package
+/// names matched in total so callers can report the matches hidden by
+/// `fuzzy_limit`.
 pub struct SearchResult {
     pub packages: Vec<RepoDataRecord>,
     /// CEP-6 notices published by the queried channels.
@@ -34,7 +54,7 @@ pub async fn search(
     channels: IndexSet<Channel>,
     platforms: Vec<Subdir>,
     fuzzy_limit: Option<usize>,
-) -> miette::Result<SearchResult> {
+) -> Result<SearchResult, SearchError> {
     let client = if let Some(workspace) = workspace {
         workspace.authenticated_client()?.clone()
     } else {
@@ -53,13 +73,13 @@ pub async fn search(
                 .recursive(false)
                 .channel_notices(true)
                 .await
-                .into_diagnostic()?;
+                .map_err(SearchError::Query)?;
 
             let mut packages: Vec<RepoDataRecord> = Vec::new();
             for repo in output.repodata {
                 packages.extend(repo.iter().cloned());
             }
-            Ok::<_, miette::Report>((packages, output.notices))
+            Ok::<_, SearchError>((packages, output.notices))
         }
     };
 
@@ -74,7 +94,7 @@ pub async fn search(
             .names(channels.clone(), platforms.clone())
             .execute()
             .await
-            .into_diagnostic()?;
+            .map_err(SearchError::PackageNames)?;
 
         let needle = name.as_normalized();
         let mut matches: Vec<&PackageName> = all_names
@@ -82,7 +102,7 @@ pub async fn search(
             .filter(|n| n.as_normalized().contains(needle))
             .collect();
         if matches.is_empty() {
-            return Err(no_packages_found(&matchspec));
+            return Err(SearchError::NoPackagesFound(Box::new(matchspec)));
         }
         let fuzzy_matches = matches.len();
         matches.sort_by_key(|n| {
@@ -117,7 +137,7 @@ pub async fn search(
     }
 
     if packages.is_empty() {
-        return Err(no_packages_found(&matchspec));
+        return Err(SearchError::NoPackagesFound(Box::new(matchspec)));
     }
 
     packages.sort();
@@ -127,14 +147,6 @@ pub async fn search(
         notices,
         fuzzy_matches: None,
     })
-}
-
-fn no_packages_found(matchspec: &MatchSpec) -> miette::Report {
-    miette::miette!(
-        help = "Try glob patterns like 'python*' or '*numpy*'",
-        "No packages found matching '{}'",
-        matchspec
-    )
 }
 
 /// Returns the package name if the match spec is nothing more than a bare,

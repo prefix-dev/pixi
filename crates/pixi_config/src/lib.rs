@@ -986,6 +986,10 @@ impl DetachedEnvironments {
     // enabled via a boolean), so workspace-level `[cache.detached-environments]`
     // overrides are honored. Callers should use
     // [`Config::detached_environments_dir`] rather than calling this directly.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "typed together with the config refactor, see #6707"
+    )]
     fn path(&self, cache: &CacheConfig) -> miette::Result<Option<PathBuf>> {
         let resolved_self = self.resolve_path()?;
         match resolved_self {
@@ -2438,6 +2442,10 @@ impl Config {
     /// Resolve the detached-environments directory for this config, honoring
     /// this config's `[cache]` settings when the directory has to be derived.
     /// Returns `None` when detached-environments is disabled.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "typed together with the config refactor, see #6707"
+    )]
     pub fn detached_environments_dir(&self) -> miette::Result<Option<PathBuf>> {
         self.detached_environments().path(&self.cache)
     }

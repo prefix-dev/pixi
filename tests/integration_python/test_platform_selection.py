@@ -432,6 +432,17 @@ which = "echo which"
     else:
         assert "pixi workspace platform add linux-64" in output
 
+    exported = verify_cli_command(
+        [pixi, "workspace", "export", "conda-environment"],
+        ExitCode.FAILURE,
+        env={"CONDA_OVERRIDE_CUDA": ""},
+        cwd=tmp_pixi_workspace,
+    )
+    if declared_for_host:
+        assert "pixi workspace platform add" not in exported.stderr
+    else:
+        assert "pixi workspace platform add linux-64" in exported.stderr
+
 
 def test_diagnostics_skip_declared_match_rejected_by_lock(
     pixi: Path, tmp_pixi_workspace: Path

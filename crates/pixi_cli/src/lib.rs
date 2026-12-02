@@ -7,6 +7,8 @@
 //! - The [`Command`] enum defines the top-level commands available.
 //! - The [`execute_command`] function matches on [`Command`] and calls the corresponding logic.
 #![deny(clippy::dbg_macro, clippy::unwrap_used)]
+// This crate is an edge of the error handling, where errors become `miette::Report`s.
+#![allow(clippy::disallowed_types, clippy::disallowed_macros)]
 
 use clap::builder::styling::{AnsiColor, Color, Style};
 use clap::{CommandFactory, Parser, ValueEnum};

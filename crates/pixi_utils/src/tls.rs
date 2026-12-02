@@ -194,7 +194,9 @@ impl Certificates {
         }
 
         if certs.0.is_empty() {
-            tracing::warn!(
+            // this may be intentionally empty now but populated in the future, so only warn with `-v`
+            // https://github.com/astral-sh/uv/pull/19018
+            tracing::info!(
                 "ignoring `SSL_CERT_DIR`: no certificates found in {}",
                 existing.iter().map(|p| p.display().to_string()).join(", ")
             );

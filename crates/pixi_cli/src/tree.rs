@@ -6,13 +6,11 @@ use ahash::HashSet;
 use clap::Parser;
 use console::Color;
 use fancy_display::FancyDisplay;
-use miette::WrapErr;
 use pep508_rs::{ExtraName, MarkerEnvironment, Requirement};
-use pixi_api::workspace::platforms::resolve_platforms;
 use pixi_core::lock_file::{UpdateLockFileOptions, resolve_lock_platform_for};
 use pixi_core::workspace::Environment;
 use pixi_core::workspace::platform_selection::{PrefixPolicy, resolve_operational_platform};
-use pixi_manifest::{FeaturesExt, HasWorkspaceManifest as _, PixiPlatform, PixiPlatformName};
+use pixi_manifest::{FeaturesExt, PixiPlatform, PixiPlatformName};
 use pixi_uv_conversions::to_marker_environment;
 use pypi_modifiers::pypi_marker_env::determine_marker_environment;
 use rattler_conda_types::PackageName;
@@ -83,9 +81,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         .locate()
         .await?;
 
-    let environment = workspace
-        .environment_from_name_or_env_var(args.environment)
-        .wrap_err("Environment not found")?;
+    let environment = workspace.environment_from_name_or_env_var(args.environment)?;
 
     let lock_file_usage = script_lock_file_usage(
         args.lock_file_update_config.lock_file_usage()?,
@@ -105,32 +101,24 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                 ..Default::default()
             },
         )
-        .await
-        .wrap_err("Failed to update lock file")?
+        .await?
         .0
         .into_lock_file();
     drop(clear_progress);
 
-    let workspace_platforms = &(&workspace).workspace_manifest().workspace.platforms;
-    let explicit_platform = args
-        .platform
-        .map(|name| resolve_platforms(workspace_platforms, std::slice::from_ref(&name)))
-        .transpose()?
-        .and_then(|platforms| platforms.into_iter().next());
-    if explicit_platform.is_none() && environment.installed_resolved_platform().is_none() {
+    // An explicit platform must be one of the environment's platforms.
+    if args.platform.is_none() && environment.installed_resolved_platform().is_none() {
         workspace
             .refresh_locked_environment_host(&environment, &lock_file)
             .await?;
     }
-    let selection;
-    let platform = match explicit_platform.as_ref() {
-        Some(platform) => platform,
-        None => {
-            selection =
-                resolve_operational_platform(&environment, &lock_file, None, PrefixPolicy::Reuse)?;
-            selection.platform()
-        }
-    };
+    let selection = resolve_operational_platform(
+        &environment,
+        &lock_file,
+        args.platform.as_ref(),
+        PrefixPolicy::Reuse,
+    )?;
+    let platform = selection.platform();
     let locked_deps = lock_file
         .environment(environment.name().as_str())
         .and_then(|env| {
@@ -156,6 +144,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         args.invert,
         args.json,
     )
+    .map_err(miette::Report::new)
 }
 
 /// Per-package activated PyPI extras, propagated transitively from the
@@ -447,6 +436,7 @@ mod tests {
     use super::*;
     use crate::shared::tree::{Tree, build_dependency_tree, print_tree, print_tree_json};
     use pixi_core::Workspace;
+    use pixi_manifest::HasWorkspaceManifest as _;
     use rattler_conda_types::Subdir;
     use rattler_lock::LockFile;
 

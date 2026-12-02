@@ -146,7 +146,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                 miette::bail!(
                     "could not find an environment named {}",
                     env.fancy_display()
-                )
+                );
             }
         }
     }

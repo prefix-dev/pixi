@@ -350,7 +350,7 @@ def test_search_wildcard(pixi: Path, dummy_channel_1: str) -> None:
     verify_cli_command(
         [pixi, "search", "this-will-not-be-found", "-c", dummy_channel_1],
         ExitCode.FAILURE,
-        stderr_contains="No packages found matching",
+        stderr_contains="no packages found matching",
     )
 
     verify_cli_command(
@@ -1005,6 +1005,18 @@ def test_list_exits_unsuccessful_on_unknown_pkg(
     verify_cli_command(
         [pixi, "list", "asdfasdf"],
         ExitCode.FAILURE,
+    )
+
+
+def test_list_reports_why_the_regex_is_invalid(
+    pixi: Path, tmp_pixi_workspace: Path, dummy_channel_1: str
+) -> None:
+    verify_cli_command([pixi, "init", "--channel", dummy_channel_1, tmp_pixi_workspace])
+
+    verify_cli_command(
+        [pixi, "list", "--manifest-path", tmp_pixi_workspace, "["],
+        ExitCode.FAILURE,
+        stderr_contains=["invalid regex", "unclosed character class"],
     )
 
 
@@ -2163,6 +2175,11 @@ dependencies:
             ["workspace", "channel", "add"],
             ["https://prefix.dev/bioconda"],
             "pixi workspace channel add",
+        ),
+        (
+            ["workspace", "channel", "prepend"],
+            ["https://prefix.dev/bioconda"],
+            "pixi workspace channel prepend",
         ),
     ]
     commands_to_test += [
