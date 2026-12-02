@@ -1014,22 +1014,6 @@ impl WorkspaceManifestMut<'_> {
         &mut self,
         platforms: &IndexSet<PixiPlatform>,
     ) -> Result<IndexMap<PixiPlatform, PlatformAddOutcome>, PlatformEditError> {
-        // Validate before changing anything, including collisions within the
-        // incoming batch. A replacement cannot duplicate another name's definition.
-        for (index, incoming) in platforms.iter().enumerate() {
-            if let Some(existing) = self
-                .workspace
-                .workspace
-                .platforms
-                .iter()
-                .chain(platforms.iter().take(index))
-                .find(|existing| {
-                    existing.name() != incoming.name() && existing.has_same_definition(incoming)
-                })
-            {
-                return Err(duplicate_definition_error(existing, incoming));
-            }
-        }
         for incoming in platforms {
             if let Some(existing) = self.workspace.workspace.platforms.get(incoming)
                 && (existing.is_subdir_platform() || incoming.is_subdir_platform())
@@ -1264,6 +1248,18 @@ impl WorkspaceManifestMut<'_> {
         // recomputing the synthesised name), and the set is keyed by name, so
         // replace the entry at its existing index to keep the set order.
         let new_name = updated.name().clone();
+
+        let name_was_modified = &new_name != name;
+        if name_was_modified
+            && self
+                .workspace
+                .workspace
+                .platforms
+                .iter()
+                .any(|p| p.name() == &new_name)
+        {
+            return Err(PlatformEditError::DuplicateName(new_name));
+        }
         self.workspace.workspace.platforms.shift_remove_index(index);
         self.workspace
             .workspace
@@ -2134,19 +2130,6 @@ fn normalized_channel_name(name: &str) -> String {
         .unwrap_or_else(|_| name.to_string())
 }
 
-/// Error for adding a platform whose (subdir, customised virtual packages)
-/// definition is already declared under a different name.
-fn duplicate_definition_error(
-    existing: &PixiPlatform,
-    incoming: &PixiPlatform,
-) -> PlatformEditError {
-    PlatformEditError::DuplicateDefinition {
-        incoming: incoming.name().clone(),
-        existing: existing.name().clone(),
-        definition: format_platform_definition(existing),
-    }
-}
-
 /// Format a platform's subdir and customized virtual packages for diagnostics.
 pub fn format_platform_definition(platform: &PixiPlatform) -> String {
     let customised = platform.customised_virtual_packages();
@@ -2364,18 +2347,6 @@ pub enum PlatformEditError {
     #[error("workspace does not define a platform named '{0}'")]
     NotFound(PixiPlatformName),
 
-    #[error(
-        "cannot add platform '{incoming}': its definition ({definition}) is already declared as '{existing}'"
-    )]
-    #[diagnostic(help(
-        "reuse the existing platform '{existing}', or give this one a distinct subdir or virtual packages"
-    ))]
-    DuplicateDefinition {
-        incoming: PixiPlatformName,
-        existing: PixiPlatformName,
-        definition: String,
-    },
-
     #[error("cannot move platform '{0}' relative to itself")]
     MoveRelativeToItself(PixiPlatformName),
 
@@ -2388,6 +2359,9 @@ pub enum PlatformEditError {
         feature_name: FeatureName,
         missing: Vec<PixiPlatformName>,
     },
+
+    #[error("a platform named '{0}' already exists")]
+    DuplicateName(PixiPlatformName),
 
     #[error(transparent)]
     InvalidEdit(#[from] PixiPlatformError),
@@ -4032,17 +4006,12 @@ platforms = ["linux-64", "osx-64"]
     }
 
     #[test]
-    fn test_add_rejects_duplicate_definition_under_different_name() {
+    fn test_add_allows_duplicate_definition_under_different_name() {
         fn cuda_platform(name: &str) -> PixiPlatform {
-            let cuda = rattler_conda_types::GenericVirtualPackage {
-                name: PackageName::try_from("__cuda").unwrap(),
-                version: Version::from_str("12").unwrap(),
-                build_string: BuildString::new_unchecked("0"),
-            };
             PixiPlatform::new_with_defaults(
                 PixiPlatformName::try_from(name).unwrap(),
                 Subdir::Linux64,
-                vec![cuda],
+                vec![gvp("__cuda", "12")],
             )
             .unwrap()
         }
@@ -4051,37 +4020,169 @@ platforms = ["linux-64", "osx-64"]
 
         let mut workspace =
             parse_pixi_toml("[workspace]\nname = \"x\"\nchannels = []\nplatforms = [\"win-64\"]\n");
-        workspace
+        let outcomes = workspace
             .editable()
             .add_platforms(std::iter::once(&first), &FeatureName::Default)
             .unwrap();
 
-        // Same subdir + virtual packages under a different name is rejected.
-        let err = workspace
+        assert_matches::assert_matches!(&outcomes[&first], PlatformAddOutcome::Added);
+
+        // Same subdir + virtual packages under a different name is allowed.
+        let outcomes = workspace
             .editable()
             .add_platforms(std::iter::once(&second), &FeatureName::Default)
-            .unwrap_err();
-        assert_matches::assert_matches!(
-            &err,
-            PlatformEditError::DuplicateDefinition { incoming, existing, .. }
-                if incoming.as_str() == "gpu-b" && existing.as_str() == "gpu-a"
-        );
-        let help = miette::Diagnostic::help(&err).unwrap().to_string();
-        assert!(
-            help.contains("reuse the existing platform 'gpu-a'"),
-            "{help}"
-        );
-        let message = err.to_string();
-        assert!(
-            message.contains("with virtual packages __cuda=12)"),
-            "{message}"
-        );
+            .unwrap();
+
+        assert_matches::assert_matches!(&outcomes[&second], PlatformAddOutcome::Added);
 
         // Re-adding the identical platform (same name + definition) is a no-op.
-        workspace
+        let outcomes = workspace
             .editable()
             .add_platforms(std::iter::once(&first), &FeatureName::Default)
             .unwrap();
+
+        assert_matches::assert_matches!(&outcomes[&first], PlatformAddOutcome::Unchanged);
+
+        let editable = workspace.editable();
+        assert_eq!(platform_order(&editable), ["win-64", "gpu-a", "gpu-b"]);
+        assert!(editable.workspace.workspace.platforms[1].has_same_definition(&first));
+        assert!(editable.workspace.workspace.platforms[2].has_same_definition(&second));
+        assert!(
+            editable.workspace.workspace.platforms[1]
+                .has_same_definition(&editable.workspace.workspace.platforms[2])
+        );
+        assert_snapshot!(editable.document.to_string(), @r#"
+[workspace]
+name = "x"
+channels = []
+platforms = ["win-64", { name = "gpu-a", subdir = "linux-64", cuda = "12" }, { name = "gpu-b", subdir = "linux-64", cuda = "12" }]
+"#);
+    }
+
+    #[test]
+    fn test_edit_existing_into_duplicate_definition() {
+        let file_contents = r#"
+[workspace]
+name = "foo"
+channels = []
+platforms = [
+    { name = "gpu-a", subdir = "linux-64", cuda = "12.0" },
+    { name = "gpu-b", subdir = "linux-64", cuda = "13.0" },
+]
+"#;
+
+        let mut workspace = parse_pixi_toml(file_contents);
+        let mut editable = workspace.editable();
+        editable
+            .edit_workspace_platform(
+                &PixiPlatformName::try_from("gpu-b").unwrap(),
+                PlatformEdit {
+                    insert_or_update_virtual_packages: vec![gvp("__cuda", "12.0")],
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        assert_eq!(platform_order(&editable), ["gpu-a", "gpu-b"]);
+        assert!(
+            editable.workspace.workspace.platforms[0]
+                .has_same_definition(&editable.workspace.workspace.platforms[1])
+        );
+        assert_snapshot!(editable.document.to_string(), @r#"
+[workspace]
+name = "foo"
+channels = []
+platforms = [
+    { name = "gpu-a", subdir = "linux-64", cuda = "12.0" },
+    { name = "gpu-b", subdir = "linux-64", cuda = "12.0" },
+]
+"#);
+    }
+
+    #[test]
+    fn test_edit_auto_named_into_another_auto_named_rejected() {
+        let file_contents = r#"
+[workspace]
+name = "foo"
+channels = []
+platforms = [
+    { subdir = "linux-64", cuda = "12.0" },
+    { subdir = "linux-64", cuda = "13.0" },
+]
+"#;
+
+        let mut workspace = parse_pixi_toml(file_contents);
+        let mut editable = workspace.editable();
+        let err = editable
+            .edit_workspace_platform(
+                &PixiPlatformName::try_from("linux-64-cuda-13-0").unwrap(),
+                PlatformEdit {
+                    insert_or_update_virtual_packages: vec![gvp("__cuda", "12.0")],
+                    ..Default::default()
+                },
+            )
+            .unwrap_err();
+        assert_matches::assert_matches!(&err, PlatformEditError::DuplicateName(name) if name.as_str() == "linux-64-cuda-12-0");
+
+        assert_eq!(
+            platform_order(&editable),
+            ["linux-64-cuda-12-0", "linux-64-cuda-13-0"]
+        );
+        assert_eq!(editable.document.to_string(), file_contents);
+    }
+
+    #[test]
+    fn test_identical_auto_named_duplicates_rejected() {
+        let toml = r#"
+[workspace]
+name = "foo"
+channels = []
+platforms = [
+    { subdir = "linux-64", cuda = "12.0" },
+    { subdir = "linux-64", cuda = "12.0" },
+]
+"#;
+        let manifest = WorkspaceManifest::from_toml_str_with_base_dir(toml, Path::new(""));
+        let err = manifest.unwrap_err();
+        insta::assert_snapshot!(format_parse_error(toml, err.error), @r#"
+         × duplicate key: `linux-64-cuda-12-0`
+          ╭─[pixi.toml:7:5]
+        5 │ platforms = [
+        6 │     { subdir = "linux-64", cuda = "12.0" },
+          ·     ───────────────────┬──────────────────
+          ·                        ╰── first defined here
+        7 │     { subdir = "linux-64", cuda = "12.0" },
+          ·     ───────────────────┬──────────────────
+          ·                        ╰── duplicate defined here
+        8 │ ]
+          ╰────
+        "#);
+    }
+
+    #[test]
+    fn test_identical_named_duplicates_accepted() {
+        let toml = r#"
+[workspace]
+name = "foo"
+channels = []
+platforms = [
+    { name = "gpu-a", subdir = "linux-64", cuda = "12.0" },
+    { name = "gpu-b", subdir = "linux-64", cuda = "12.0" },
+]
+"#;
+        let mut workspace = parse_pixi_toml(toml);
+
+        assert_eq!(platform_order(&workspace.editable()), ["gpu-a", "gpu-b"]);
+        let platforms = &workspace.manifest.workspace.platforms;
+        assert!(platforms[0].has_same_definition(&platforms[1]));
+
+        let expected = PixiPlatform::new_with_defaults(
+            PixiPlatformName::try_from("gpu-a").unwrap(),
+            Subdir::Linux64,
+            vec![gvp("__cuda", "12.0")],
+        )
+        .unwrap();
+        assert!(platforms[0].has_same_definition(&expected));
     }
 
     #[test]
@@ -4159,7 +4260,7 @@ platforms = [
     }
 
     #[test]
-    fn test_add_replacement_rejects_duplicate_definition_before_mutation() {
+    fn test_add_replacement_allows_duplicate_definition() {
         let file_contents = r#"
 [workspace]
 name = "foo"
@@ -4179,21 +4280,37 @@ platforms = [
         )
         .unwrap();
         let added = PixiPlatform::from_subdir(Subdir::OsxArm64);
-        let err = editable
+        let outcomes = editable
             .add_platforms([&added, &replacement], &FeatureName::Default)
-            .unwrap_err();
+            .unwrap();
+
+        assert_eq!(outcomes.len(), 2);
+        assert_matches::assert_matches!(&outcomes[&added], PlatformAddOutcome::Added);
         assert_matches::assert_matches!(
-            err,
-            PlatformEditError::DuplicateDefinition { incoming, existing, .. }
-                if incoming.as_str() == "gpu" && existing.as_str() == "other"
+            &outcomes[&replacement],
+            PlatformAddOutcome::Replaced { previous }
+                if previous.has_same_definition(&original)
         );
-        assert_eq!(editable.document.to_string(), file_contents);
-        assert_eq!(platform_order(&editable), ["gpu", "other"]);
-        assert!(editable.workspace.workspace.platforms[0].has_same_definition(&original));
+        assert!(editable.workspace.workspace.platforms[0].has_same_definition(&replacement));
+        assert!(
+            editable.workspace.workspace.platforms[0]
+                .has_same_definition(&editable.workspace.workspace.platforms[1])
+        );
+        assert_eq!(platform_order(&editable), vec!["gpu", "other", "osx-arm64"]);
+        assert_snapshot!(editable.document.to_string(), @r#"
+[workspace]
+name = "foo"
+channels = []
+platforms = [
+    { name = "gpu", subdir = "linux-64", cuda = "13.0" },
+    { name = "other", subdir = "linux-64", cuda = "13.0" },
+    "osx-arm64",
+]
+"#);
     }
 
     #[test]
-    fn test_add_rejects_duplicate_definitions_in_incoming_batch() {
+    fn test_add_allows_duplicate_definitions_in_incoming_batch() {
         let file_contents = "[workspace]\nname = \"foo\"\nchannels = []\nplatforms = []\n";
         let mut workspace = parse_pixi_toml(file_contents);
         let mut editable = workspace.editable();
@@ -4208,12 +4325,25 @@ platforms = [
                 .unwrap()
             })
             .collect();
-        let err = editable
+        let outcomes = editable
             .add_platforms(&platforms, &FeatureName::Default)
-            .unwrap_err();
-        assert_matches::assert_matches!(err, PlatformEditError::DuplicateDefinition { .. });
-        assert!(editable.workspace.workspace.platforms.is_empty());
-        assert_eq!(editable.document.to_string(), file_contents);
+            .unwrap();
+        assert_eq!(outcomes.len(), 2);
+        assert_matches::assert_matches!(&outcomes[&platforms[0]], PlatformAddOutcome::Added);
+        assert_matches::assert_matches!(&outcomes[&platforms[1]], PlatformAddOutcome::Added);
+        assert_eq!(platform_order(&editable), vec!["gpu-a", "gpu-b"]);
+        assert!(editable.workspace.workspace.platforms[0].has_same_definition(&platforms[0]));
+        assert!(editable.workspace.workspace.platforms[1].has_same_definition(&platforms[1]));
+        assert!(
+            editable.workspace.workspace.platforms[1]
+                .has_same_definition(&editable.workspace.workspace.platforms[0])
+        );
+        assert_snapshot!(editable.document.to_string(), @r#"
+[workspace]
+name = "foo"
+channels = []
+platforms = [{ name = "gpu-a", subdir = "linux-64", cuda = "13.0" }, { name = "gpu-b", subdir = "linux-64", cuda = "13.0" }]
+"#);
     }
 
     #[test]
