@@ -664,6 +664,9 @@ pub struct AdvisoryEvidence {
     pub ranges: Vec<AffectedRange>,
     /// Versions the record lists as affected.
     pub versions: Vec<String>,
+    /// The advisory page of the record.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 /// One affected range of an advisory record.
@@ -806,6 +809,17 @@ pub struct Match {
     /// Set only on vulnerability matches in the ignored section.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ignore_mode: Option<IgnoreMode>,
+    /// CVEs of an active match that ignore rules cover individually.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub ignored_cves: Vec<IgnoredCve>,
+}
+
+/// A CVE of an active match that an ignore rule names.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct IgnoredCve {
+    /// The upper-cased CVE id.
+    pub id: String,
+    pub ignore_mode: IgnoreMode,
 }
 
 impl Match {
@@ -820,6 +834,15 @@ impl Match {
         cves.sort();
         cves.dedup();
         cves
+    }
+
+    /// Whether an ignore rule covers `cve`, a CVE id, for this match.
+    pub fn ignores_cve(&self, cve: &str) -> bool {
+        self.ignore_mode.is_some()
+            || self
+                .ignored_cves
+                .iter()
+                .any(|ignored| ignored.id.eq_ignore_ascii_case(cve))
     }
 
     /// Whether a fixed release newer than the locked version is reported in
@@ -882,139 +905,15 @@ pub struct AuditReport {
 }
 
 impl AuditReport {
-    /// Orders the vulnerable and ignored vulnerability matches by `key`.
-    pub fn sort(&mut self, key: SortKey) {
-        self.matches.sort_by(|a, b| key.compare(a, b));
-        self.ignored.sort_by(|a, b| key.compare(a, b));
-    }
-}
-
-/// How vulnerability matches are ordered in a report. Every key is a total order:
-/// after its primary key it falls through the remaining keys so equal
-/// vulnerability matches keep a stable, predictable order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum SortKey {
-    /// Highest [`RiskScore`] first.
-    #[default]
-    Risk,
-    /// Highest [`SeverityRating`] first.
-    Severity,
-    /// Highest EPSS percentile first.
-    Epss,
-    /// KEV-listed vulnerability matches first.
-    Kev,
-    /// Package name, version, and ecosystem.
-    Package,
-    /// Vulnerability id.
-    Vulnerability,
-}
-
-impl SortKey {
-    pub const ALL: [SortKey; 6] = [
-        SortKey::Risk,
-        SortKey::Severity,
-        SortKey::Epss,
-        SortKey::Kev,
-        SortKey::Package,
-        SortKey::Vulnerability,
-    ];
-
-    pub fn name(self) -> &'static str {
-        match self {
-            SortKey::Risk => "risk",
-            SortKey::Severity => "severity",
-            SortKey::Epss => "epss",
-            SortKey::Kev => "kev",
-            SortKey::Package => "package",
-            SortKey::Vulnerability => "vulnerability",
-        }
-    }
-
-    pub fn compare(self, a: &Match, b: &Match) -> Ordering {
-        type Key = fn(&Match, &Match) -> Ordering;
-        let keys: &[Key] = match self {
-            SortKey::Risk => &[by_risk, by_severity, by_epss_percentile, by_package, by_id],
-            SortKey::Severity => &[by_severity, by_risk, by_epss_percentile, by_package, by_id],
-            SortKey::Epss => &[by_epss_percentile, by_risk, by_severity, by_package, by_id],
-            SortKey::Kev => &[
-                by_kev,
-                by_risk,
-                by_severity,
-                by_epss_percentile,
-                by_package,
-                by_id,
-            ],
-            SortKey::Package => &[by_package, by_id, by_risk, by_severity, by_epss_percentile],
-            SortKey::Vulnerability => {
-                &[by_id, by_risk, by_severity, by_epss_percentile, by_package]
-            }
+    /// Orders the vulnerable and ignored matches by package, then by
+    /// vulnerability id, so reports are deterministic.
+    pub fn sort(&mut self) {
+        let order = |a: &Match, b: &Match| {
+            crate::vulnerability::by_package(&a.package, &b.package).then_with(|| a.id.cmp(&b.id))
         };
-        keys.iter()
-            .map(|key| key(a, b))
-            .find(|ordering| ordering.is_ne())
-            .unwrap_or(Ordering::Equal)
+        self.matches.sort_by(order);
+        self.ignored.sort_by(order);
     }
-}
-
-impl std::fmt::Display for SortKey {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.name())
-    }
-}
-
-impl FromStr for SortKey {
-    type Err = String;
-
-    fn from_str(name: &str) -> Result<Self, Self::Err> {
-        SortKey::ALL
-            .into_iter()
-            .find(|key| key.name() == name)
-            .ok_or_else(|| {
-                let options: Vec<&str> = SortKey::ALL.iter().map(|s| s.name()).collect();
-                format!(
-                    "'{name}' is not a sort key (expected one of {})",
-                    options.join(", ")
-                )
-            })
-    }
-}
-
-fn by_risk(a: &Match, b: &Match) -> Ordering {
-    b.risk.cmp(&a.risk)
-}
-
-fn by_severity(a: &Match, b: &Match) -> Ordering {
-    b.severity.cmp(&a.severity)
-}
-
-fn by_epss_percentile(a: &Match, b: &Match) -> Ordering {
-    let percentile = |vuln_match: &Match| {
-        vuln_match
-            .epss
-            .iter()
-            .max_by(|left, right| left.epss.total_cmp(&right.epss))
-            .map(|score| score.percentile)
-            .unwrap_or(0.0)
-    };
-    percentile(b).total_cmp(&percentile(a))
-}
-
-fn by_kev(a: &Match, b: &Match) -> Ordering {
-    b.kev.len().cmp(&a.kev.len())
-}
-
-/// By spelling, not by [`PackageName`]'s ecosystem-first derive.
-fn by_package(a: &Match, b: &Match) -> Ordering {
-    let (a, b) = (&a.package, &b.package);
-    a.name
-        .as_str()
-        .cmp(b.name.as_str())
-        .then_with(|| a.version.cmp(&b.version))
-        .then_with(|| a.ecosystem.cmp(&b.ecosystem))
-}
-
-fn by_id(a: &Match, b: &Match) -> Ordering {
-    a.id.cmp(&b.id)
 }
 
 #[cfg(test)]

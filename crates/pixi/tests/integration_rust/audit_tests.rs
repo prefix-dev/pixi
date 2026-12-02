@@ -79,6 +79,7 @@ fn advisory(id: &str, package: &str, fixed: Option<&str>) -> OsvVulnerability {
     }
     serde_json::from_value(serde_json::json!({
         "id": id,
+        "aliases": [format!("CVE-{id}")],
         "summary": format!("{id} in {package}"),
         "severity": [{"type": "CVSS_V3", "score": "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}],
         "affected": [{
@@ -95,11 +96,22 @@ struct AuditServices {
     requests: Arc<AtomicUsize>,
 }
 
-/// Serves the vulnerability databases: `vulnerable` maps `name==version` to
-/// the advisories reported for it.
+/// Serves the vulnerability databases and threat feeds: `vulnerable` maps
+/// `name==version` to the advisories reported for it, each of which scores
+/// above the default failure threshold.
 async fn audit_services(
     vulnerable: &[(&str, &[&str])],
     advisories: Vec<OsvVulnerability>,
+) -> AuditServices {
+    scored_audit_services(vulnerable, advisories, Some(0.95)).await
+}
+
+/// Like [`audit_services`], with every CVE at `percentile`, or no EPSS
+/// service at all.
+async fn scored_audit_services(
+    vulnerable: &[(&str, &[&str])],
+    advisories: Vec<OsvVulnerability>,
+    percentile: Option<f64>,
 ) -> AuditServices {
     let vulnerable: HashMap<String, Vec<String>> = vulnerable
         .iter()
@@ -142,11 +154,12 @@ async fn audit_services(
         },
         advisories,
     );
-    let app = osv
-        .merge(pixi_audit_test_support::epss_router(vec![]))
-        .merge(pixi_audit_test_support::kev_router(
-            serde_json::json!({"vulnerabilities": []}),
-        ));
+    let mut app = osv.merge(pixi_audit_test_support::kev_router(
+        serde_json::json!({"vulnerabilities": []}),
+    ));
+    if let Some(percentile) = percentile {
+        app = app.merge(pixi_audit_test_support::uniform_epss_router(percentile));
+    }
     AuditServices {
         url: spawn(app).await,
         requests,
@@ -273,23 +286,56 @@ async fn audit_reports_without_writing_solving_or_installing() {
     )
     .await;
 
-    for format in ["table", "by-package", "json", "sarif"] {
+    for format in ["table", "json", "sarif"] {
         let err = audit(&workspace.pixi, &services.url, &["--format", format])
             .await
             .expect_err("the vulnerable package fails the audit");
-        assert_eq!(
-            err.to_string(),
-            "1 vulnerability match fails the audit policy"
-        );
+        assert_eq!(err.to_string(), "1 vulnerability fails the audit policy");
     }
     assert_eq!(snapshot(&workspace.pixi), before);
     assert!(!environments_dir(&workspace.pixi).exists());
 
-    // A severity threshold above the finding passes, a manifest exception
-    // passes, and filters select what is audited.
+    // A threshold above the percentile passes, an exception passes, and
+    // filters select what is audited.
+    audit(
+        &workspace.pixi,
+        &services.url,
+        &["--fail-on-percentile", "95.5"],
+    )
+    .await
+    .expect("the percentile is below the threshold");
     audit(&workspace.pixi, &services.url, &["--ignore", "bslk-1"])
         .await
         .expect("ignored on the command line");
+
+    // Unscored vulnerabilities only warn, but missing scores leave the
+    // audit incomplete.
+    let unscored = audit_services(
+        &[("openssl==3.1.0", &["BSLK-NOCVE"])],
+        vec![{
+            let mut advisory = advisory("BSLK-NOCVE", "openssl", Some("3.1.1"));
+            advisory.aliases.clear();
+            advisory
+        }],
+    )
+    .await;
+    audit(&workspace.pixi, &unscored.url, &[])
+        .await
+        .expect("an advisory without a CVE only warns");
+    let feedless = scored_audit_services(
+        &[("openssl==3.1.0", &["BSLK-1"])],
+        vec![advisory("BSLK-1", "openssl", Some("3.1.1"))],
+        None,
+    )
+    .await;
+    let err = audit(&workspace.pixi, &feedless.url, &["--json"])
+        .await
+        .expect_err("the EPSS feed is missing");
+    assert_eq!(
+        err.to_string(),
+        "the audit is incomplete because EPSS scores could not be loaded"
+    );
+    assert_eq!(snapshot(&workspace.pixi), before);
     let err = audit(
         &workspace.pixi,
         &services.url,
@@ -340,7 +386,7 @@ async fn manifest_exceptions_and_expiry() {
 
 #[tokio::test]
 #[cfg_attr(not(feature = "online_tests"), ignore)]
-async fn fix_replaces_the_lock_file_only_when_everything_passes() {
+async fn fix_applies_only_verified_improvements() {
     let workspace = workspace(
         r#"
         [dependencies]
@@ -359,33 +405,8 @@ async fn fix_replaces_the_lock_file_only_when_everything_passes() {
     let (manifest, original_lock) = snapshot(&workspace.pixi);
     let platform = workspace.platform;
 
-    // An unrelated finding without a fix blocks the fixable one: nothing is
-    // solved or written.
-    let blocked = audit_services(
-        &[
-            ("openssl==3.1.0", &["BSLK-1"]),
-            ("zlib==1.3", &["BSLK-ZLIB"]),
-        ],
-        vec![
-            advisory("BSLK-1", "openssl", Some("3.1.1")),
-            advisory("BSLK-ZLIB", "zlib", None),
-        ],
-    )
-    .await;
-    let err = audit(&workspace.pixi, &blocked.url, &["--fix"])
-        .await
-        .expect_err("the unfixable finding blocks remediation");
-    assert!(
-        error_chain(&err).contains("zlib 1.3 has no fixed release for BSLK-ZLIB"),
-        "{err:?}"
-    );
-    assert_eq!(
-        snapshot(&workspace.pixi),
-        (manifest.clone(), original_lock.clone())
-    );
-
     // The fixed release is affected by another advisory: the candidate
-    // audit rejects it.
+    // introduces a vulnerability and is rejected.
     let regressed = audit_services(
         &[
             ("openssl==3.1.0", &["BSLK-1"]),
@@ -397,28 +418,69 @@ async fn fix_replaces_the_lock_file_only_when_everything_passes() {
         ],
     )
     .await;
-    let err = audit(&workspace.pixi, &regressed.url, &["--fix"])
+    let err = audit(&workspace.pixi, &regressed.url, &["fix"])
         .await
         .expect_err("the candidate has a new finding");
-    assert!(
-        error_chain(&err).contains("BSLK-2 in openssl 3.1.1"),
-        "{err:?}"
-    );
+    let chain = error_chain(&err);
+    assert!(chain.contains("introduces vulnerabilities"), "{chain}");
+    assert!(chain.contains("BSLK-2 in openssl 3.1.1"), "{chain}");
     assert_eq!(
         snapshot(&workspace.pixi),
         (manifest.clone(), original_lock.clone())
     );
     assert!(!environments_dir(&workspace.pixi).exists());
 
-    // A fix that passes replaces the lock file, and nothing else.
-    let fixable = audit_services(
+    // Below the threshold, the audit passes; an explicit cutoff selects
+    // nothing, while a bare fix still applies every available fix.
+    let low = scored_audit_services(
         &[("openssl==3.1.0", &["BSLK-1"])],
         vec![advisory("BSLK-1", "openssl", Some("3.1.1"))],
+        Some(0.2),
     )
     .await;
-    audit(&workspace.pixi, &fixable.url, &["--fix"])
+    audit(&workspace.pixi, &low.url, &[])
         .await
-        .expect("the fix passes");
+        .expect("the percentile is below the threshold");
+    audit(
+        &workspace.pixi,
+        &low.url,
+        &["fix", "--min-percentile", "50"],
+    )
+    .await
+    .expect("nothing is selected");
+    assert_eq!(
+        snapshot(&workspace.pixi),
+        (manifest.clone(), original_lock.clone())
+    );
+    audit(&workspace.pixi, &low.url, &["fix"])
+        .await
+        .expect("the low-ranked fix is applied");
+    let lock = workspace.pixi.lock_file().await.expect("lock file");
+    assert!(lock.contains_match_spec("default", platform, "openssl ==3.1.1"));
+    assert_eq!(snapshot(&workspace.pixi).0, manifest);
+
+    // A finding without a fix does not block the fixable one, but the
+    // audit still fails afterwards.
+    lock_with(&workspace, &["openssl ==3.1.0"]).await;
+    let (_, original_lock) = snapshot(&workspace.pixi);
+    let partial = audit_services(
+        &[
+            ("openssl==3.1.0", &["BSLK-1"]),
+            ("zlib==1.3", &["BSLK-ZLIB"]),
+        ],
+        vec![
+            advisory("BSLK-1", "openssl", Some("3.1.1")),
+            advisory("BSLK-ZLIB", "zlib", None),
+        ],
+    )
+    .await;
+    let err = audit(&workspace.pixi, &partial.url, &["fix"])
+        .await
+        .expect_err("the unfixable finding still fails the policy");
+    assert_eq!(
+        err.to_string(),
+        "fixes were applied, but 1 vulnerability fails the audit policy"
+    );
     let (manifest_after, lock_after) = snapshot(&workspace.pixi);
     assert_eq!(manifest_after, manifest);
     assert_ne!(lock_after, original_lock);
@@ -427,11 +489,104 @@ async fn fix_replaces_the_lock_file_only_when_everything_passes() {
     assert!(lock.contains_match_spec("default", platform, "openssl ==3.1.1"));
     assert!(lock.contains_match_spec("other", platform, "zlib ==1.3"));
 
-    // A passing audit is a no-op.
-    audit(&workspace.pixi, &fixable.url, &["--fix"])
+    // Nothing left to fix: the lock file stays as it is.
+    let fixable = audit_services(
+        &[("openssl==3.1.0", &["BSLK-1"])],
+        vec![advisory("BSLK-1", "openssl", Some("3.1.1"))],
+    )
+    .await;
+    audit(&workspace.pixi, &fixable.url, &["fix"])
         .await
         .expect("nothing to fix");
     assert_eq!(snapshot(&workspace.pixi), (manifest, lock_after));
+}
+
+/// Runs the `pixi` binary, so stdout can be checked.
+fn pixi_binary(pixi: &PixiControl, services: &Url, args: &[&str]) -> std::process::Output {
+    let home = pixi.workspace_path().join("home");
+    let url = services.as_str();
+    std::process::Command::new(env!("CARGO_BIN_EXE_pixi"))
+        .args(["audit", "--manifest-path"])
+        .arg(pixi.manifest_path())
+        .args(args)
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", &home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("PIXI_HOME", home.join("pixi"))
+        .env("PIXI_CACHE_DIR", home.join("pixi-cache"))
+        .env("NO_COLOR", "1")
+        .env("PIXI_AUDIT_BASILISK_URL", url)
+        .env("PIXI_AUDIT_OSV_URL", url)
+        .env("PIXI_AUDIT_EPSS_BASE_URL", url)
+        .env("PIXI_AUDIT_KEV_URL", format!("{url}kev.json"))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run pixi")
+}
+
+// The mock services keep serving while the test blocks on the binary.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn fix_json_is_a_lock_file_diff_with_vulnerability_outcomes() {
+    let workspace = workspace(
+        "[dependencies]\nopenssl = \"*\"\nzlib = \"*\"\n",
+        &[("openssl", "3.1.0"), ("openssl", "3.1.1"), ("zlib", "1.3")],
+    )
+    .await;
+    lock_with(&workspace, &["openssl ==3.1.0"]).await;
+    let services = audit_services(
+        &[
+            ("openssl==3.1.0", &["BSLK-1"]),
+            ("zlib==1.3", &["BSLK-ZLIB"]),
+        ],
+        vec![
+            advisory("BSLK-1", "openssl", Some("3.1.1")),
+            advisory("BSLK-ZLIB", "zlib", None),
+        ],
+    )
+    .await;
+
+    let output = pixi_binary(
+        &workspace.pixi,
+        &services.url,
+        &["fix", "--json", "--succeed-on-update"],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON on stdout");
+    // The format of `pixi update --json`, which `pixi-diff-to-markdown` reads.
+    assert_eq!(json["version"], 1);
+    let changes = &json["environment"]["default"][workspace.platform.as_str()];
+    assert_eq!(changes.as_array().map(Vec::len), Some(1), "{json:#}");
+    assert_eq!(changes[0]["name"], "openssl");
+    assert!(
+        changes[0]["before"]["conda"]
+            .as_str()
+            .is_some_and(|url| url.contains("openssl-3.1.0")),
+        "{json:#}"
+    );
+    let outcomes: Vec<(&str, &str)> = json["vulnerabilities"]
+        .as_array()
+        .expect("vulnerabilities")
+        .iter()
+        .map(|v| (v["id"].as_str().unwrap(), v["status"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [("CVE-BSLK-1", "resolved"), ("CVE-BSLK-ZLIB", "remaining")]
+    );
+
+    // Without the flag, the remaining vulnerability fails the run, and
+    // nothing is left to fix.
+    let output = pixi_binary(&workspace.pixi, &services.url, &["fix", "--json"]);
+    assert!(!output.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON on stdout");
+    assert_eq!(json["environment"], serde_json::json!({}));
 }
 
 #[tokio::test]
@@ -486,7 +641,7 @@ async fn pyproject_workspaces_audit_offline_without_requests_when_nothing_needs_
         platforms = ["linux-64"]
 
         [tool.pixi.workspace.audit]
-        fail-on = "critical"
+        fail-on-percentile = 99
         ignore = [{ package = "samtools", reason = "never audited anyway" }]
         "#,
     )
@@ -518,7 +673,7 @@ packages:
 }
 
 #[tokio::test]
-async fn missing_lock_files_and_filtered_fixes_are_rejected() {
+async fn missing_lock_files_and_filters_of_fix_are_rejected() {
     let pixi = PixiControl::from_manifest(&format!(
         r#"
         [workspace]
@@ -550,18 +705,80 @@ async fn missing_lock_files_and_filtered_fixes_are_rejected() {
         .is_ok()
     );
 
+    // `pixi audit fix` always covers every environment and platform.
     for filter in [["--environment", "default"], ["--platform", "linux-64"]] {
-        let err =
-            pixi_cli::audit::Args::try_parse_from(["audit", "--fix"].into_iter().chain(filter))
-                .expect_err("filters do not apply to `--fix`");
-        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+        let err = pixi_cli::audit::Args::try_parse_from(["audit", "fix"].into_iter().chain(filter))
+            .expect_err("filters do not apply to `pixi audit fix`");
+        assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);
+        let err = audit(&pixi, &services, &[filter[0], filter[1], "fix"])
+            .await
+            .expect_err("filters before `fix` are rejected");
+        assert_eq!(
+            err.to_string(),
+            "the audit options before `fix` do not apply to `pixi audit fix`"
+        );
     }
 }
 
-#[test]
-fn removed_flags_are_rejected() {
+#[tokio::test]
+async fn explain_needs_no_workspace_or_network() {
+    let missing = std::env::temp_dir()
+        .join("no-workspace-here")
+        .join("pixi.toml");
+    let mut args = pixi_cli::audit::Args::try_parse_from([
+        "audit",
+        "--manifest-path",
+        missing.to_str().expect("UTF-8 path"),
+        "explain",
+    ])
+    .expect("valid arguments");
+    args.config_source = isolated_config_source();
+    temp_env::async_with_vars(
+        [
+            ("PIXI_AUDIT_BASILISK_URL", Some("not a url")),
+            ("PIXI_AUDIT_TOKEN", Some("invalid")),
+        ],
+        pixi_cli::audit::execute(args),
+    )
+    .await
+    .expect("the explanation is static");
+}
+
+#[tokio::test]
+async fn removed_flags_are_rejected() {
     for flag in ["--ignore-unfixed", "--lock-file"] {
         assert!(pixi_cli::audit::Args::try_parse_from(["audit", flag]).is_err());
     }
     assert!(pixi_cli::audit::Args::try_parse_from(["audit", "pixi.lock"]).is_err());
+    assert!(pixi_cli::audit::Args::try_parse_from(["audit", "--format", "by-package"]).is_err());
+
+    // Flags replaced by subcommands or other options point to them, before
+    // any workspace is located.
+    let pixi = PixiControl::new().expect("workspace");
+    let services = Url::parse("http://127.0.0.1:9/").expect("valid URL");
+    for (args, message) in [
+        (&["--fix"][..], "`--fix` was replaced by `pixi audit fix`"),
+        (
+            &["--explain"][..],
+            "`--explain` was replaced by `pixi audit explain`",
+        ),
+        (
+            &["--fail-on", "high"][..],
+            "`--fail-on` was replaced by `--fail-on-percentile`, which takes an EPSS percentile from 0 to 100",
+        ),
+        (
+            &["--sort-by", "risk"][..],
+            "`--sort-by` and `--columns` were removed: the table always lists known exploited vulnerabilities first, then by EPSS percentile. Use `--json` for every field",
+        ),
+    ] {
+        let err = audit(&pixi, &services, args).await.expect_err("removed");
+        assert_eq!(err.to_string(), message);
+    }
+    let err = pixi_cli::audit::Args::try_parse_from(["audit", "--fail-on-percentile", "101"])
+        .expect_err("out of range");
+    assert!(
+        err.to_string()
+            .contains("'101' is not a percentile (expected a number from 0 to 100)"),
+        "{err}"
+    );
 }

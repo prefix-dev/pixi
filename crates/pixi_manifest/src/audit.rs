@@ -2,7 +2,7 @@
 //!
 //! ```toml
 //! [workspace.audit]
-//! fail-on = "high"
+//! fail-on-percentile = 95
 //! ignore = [
 //!   "CVE-2023-0464",
 //!   { id = "CVE-2026-1234", reason = "Not reachable", expired-at = "2026-12-01" },
@@ -19,55 +19,6 @@ use toml_span::{
     de_helpers::{TableHelper, expected},
     value::ValueInner,
 };
-
-/// The minimum severity rating that fails an audit. `unknown` is not a
-/// threshold: unscored advisories always fail.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum AuditSeverity {
-    Low,
-    Medium,
-    High,
-    Critical,
-}
-
-impl AuditSeverity {
-    pub const ALL: [AuditSeverity; 4] = [
-        AuditSeverity::Low,
-        AuditSeverity::Medium,
-        AuditSeverity::High,
-        AuditSeverity::Critical,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            AuditSeverity::Low => "low",
-            AuditSeverity::Medium => "medium",
-            AuditSeverity::High => "high",
-            AuditSeverity::Critical => "critical",
-        }
-    }
-}
-
-impl fmt::Display for AuditSeverity {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for AuditSeverity {
-    type Err = String;
-
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        Self::ALL
-            .into_iter()
-            .find(|rating| rating.as_str() == s)
-            .ok_or_else(|| {
-                format!(
-                    "'{s}' is not a severity threshold (expected low, medium, high, or critical)"
-                )
-            })
-    }
-}
 
 /// An ecosystem an ignore rule can be scoped to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -270,9 +221,11 @@ impl fmt::Display for AuditIgnoreRule {
 }
 
 /// The `[workspace.audit]` table.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct AuditPolicy {
-    pub fail_on: Option<AuditSeverity>,
+    /// The EPSS percentile, from 0 to 100, at or above which a
+    /// vulnerability fails the audit.
+    pub fail_on_percentile: Option<f64>,
     pub ignore: Vec<AuditIgnoreRule>,
     pub ignore_until_fixed: Vec<AuditIgnoreRule>,
 }
@@ -379,15 +332,45 @@ fn parse_rules(th: &mut TableHelper<'_>, list: AuditIgnoreList) -> Vec<AuditIgno
         .collect()
 }
 
+/// `fail-on-percentile`: a finite number from 0 to 100.
+fn parse_percentile(th: &mut TableHelper<'_>) -> Option<f64> {
+    let (_, mut value) = th.take("fail-on-percentile")?;
+    let span = value.span;
+    let number = match value.take() {
+        ValueInner::Integer(number) => number as f64,
+        ValueInner::Float(number) => number,
+        inner => {
+            th.errors.push(expected("a number", inner, span));
+            return None;
+        }
+    };
+    if number.is_finite() && (0.0..=100.0).contains(&number) {
+        Some(number)
+    } else {
+        th.errors.push(custom_error(
+            format!("'{number}' is not a percentile (expected a number from 0 to 100)"),
+            span,
+        ));
+        None
+    }
+}
+
 impl<'de> Deserialize<'de> for AuditPolicy {
     fn deserialize(value: &mut Value<'de>) -> Result<Self, DeserError> {
         let mut th = TableHelper::new(value)?;
-        let fail_on = parse_string(&mut th, "fail-on");
+        // Removed without listing it among the expected keys.
+        if let Some((_, removed)) = th.table.remove_entry("fail-on") {
+            th.errors.push(custom_error(
+                "`fail-on` was removed: severity ratings are no longer a threshold. Use `fail-on-percentile` with an EPSS percentile from 0 to 100 (default 90)",
+                removed.span,
+            ));
+        }
+        let fail_on_percentile = parse_percentile(&mut th);
         let ignore = parse_rules(&mut th, AuditIgnoreList::Ignore);
         let ignore_until_fixed = parse_rules(&mut th, AuditIgnoreList::IgnoreUntilFixed);
         th.finalize(None)?;
         Ok(Self {
-            fail_on,
+            fail_on_percentile,
             ignore,
             ignore_until_fixed,
         })
@@ -410,7 +393,7 @@ mod tests {
     fn parses_both_lists_and_rule_shapes() {
         let policy = parse(
             r#"
-            fail-on = "high"
+            fail-on-percentile = 95.5
             ignore = [
               "CVE-2023-0464",
               { id = "CVE-2026-1234", package = "openssl", ecosystem = "conda-forge", up-to-version = "3.1.0", reason = "not reachable", expired-at = "2026-12-01" },
@@ -420,7 +403,11 @@ mod tests {
             "#,
         )
         .unwrap();
-        assert_eq!(policy.fail_on, Some(AuditSeverity::High));
+        assert_eq!(policy.fail_on_percentile, Some(95.5));
+        assert_eq!(
+            parse("fail-on-percentile = 90").unwrap().fail_on_percentile,
+            Some(90.0)
+        );
         assert_eq!(policy.ignore.len(), 3);
         assert_eq!(
             policy.ignore[1].expired_at,
@@ -435,7 +422,7 @@ mod tests {
     #[test]
     fn rejects_unknown_and_removed_keys() {
         assert_snapshot!(parse("ignore-unfixed = true").unwrap_err(), @"
-         × Unexpected keys, expected only 'fail-on', 'ignore', 'ignore-until-fixed'
+         × Unexpected keys, expected only 'fail-on-percentile', 'ignore', 'ignore-until-fixed'
           ╭─[pixi.toml:1:1]
         1 │ ignore-unfixed = true
           · ───────┬──────
@@ -470,11 +457,25 @@ mod tests {
           ·           ─────────────────────────
           ╰────
         "#);
-        assert_snapshot!(parse(r#"fail-on = "unknown""#).unwrap_err(), @r#"
-         × 'unknown' is not a severity threshold (expected low, medium, high, or critical)
+        assert_snapshot!(parse(r#"fail-on = "high""#).unwrap_err(), @r#"
+         × `fail-on` was removed: severity ratings are no longer a threshold. Use `fail-on-percentile` with an EPSS percentile from 0 to 100 (default 90)
           ╭─[pixi.toml:1:12]
-        1 │ fail-on = "unknown"
-          ·            ───────
+        1 │ fail-on = "high"
+          ·            ────
+          ╰────
+        "#);
+        assert_snapshot!(parse("fail-on-percentile = 100.5").unwrap_err(), @"
+         × '100.5' is not a percentile (expected a number from 0 to 100)
+          ╭─[pixi.toml:1:22]
+        1 │ fail-on-percentile = 100.5
+          ·                      ─────
+          ╰────
+        ");
+        assert_snapshot!(parse(r#"fail-on-percentile = "90""#).unwrap_err(), @r#"
+         × expected a number, found string
+          ╭─[pixi.toml:1:23]
+        1 │ fail-on-percentile = "90"
+          ·                       ──
           ╰────
         "#);
         assert_snapshot!(parse(r#"ignore = [{ id = "CVE-1", ecosystem = "npm" }]"#).unwrap_err(), @r#"

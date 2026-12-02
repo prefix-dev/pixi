@@ -78,6 +78,33 @@ pub fn epss_router(rows: Vec<Value>) -> Router {
     )
 }
 
+/// FIRST-shaped response scoring every requested CVE at `percentile`.
+pub fn uniform_epss_router(percentile: f64) -> Router {
+    Router::new().route(
+        "/data/v1/epss",
+        get(
+            move |Query(params): Query<HashMap<String, String>>| async move {
+                let data: Vec<Value> = params
+                    .get("cve")
+                    .map(String::as_str)
+                    .unwrap_or("")
+                    .split(',')
+                    .filter(|cve| !cve.is_empty())
+                    .map(|cve| {
+                        serde_json::json!({
+                            "cve": cve,
+                            "epss": "0.5",
+                            "percentile": percentile.to_string(),
+                            "date": "2026-11-26"
+                        })
+                    })
+                    .collect();
+                Json(serde_json::json!({"status": "OK", "data": data}))
+            },
+        ),
+    )
+}
+
 pub fn kev_router(catalog: Value) -> Router {
     Router::new().route(
         "/kev.json",

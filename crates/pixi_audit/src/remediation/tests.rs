@@ -3,6 +3,7 @@ use crate::{
     AffectedRange, PackageEcosystem, PackageId, RangeSource, RiskScore, SeverityRating,
     report::IgnoreMode,
 };
+use threat_feeds::{EpssScore, KevEntry, RansomwareCampaignUse};
 
 fn events(events: &[(&str, &str)]) -> AffectedRange {
     AffectedRange {
@@ -24,6 +25,7 @@ fn record(id: &str, ranges: Vec<AffectedRange>, versions: &[&str]) -> AdvisoryEv
         id: id.to_string(),
         ranges,
         versions: versions.iter().map(|v| v.to_string()).collect(),
+        url: None,
     }
 }
 
@@ -66,6 +68,7 @@ fn finding(name: PackageName, version: &str, advisories: Vec<AdvisoryEvidence>) 
         kev: vec![],
         risk: RiskScore::NONE,
         ignore_mode: None,
+        ignored_cves: vec![],
     }
 }
 
@@ -77,13 +80,6 @@ fn pypi(name: &str) -> PackageName {
     PackageName::pypi(name).unwrap()
 }
 
-fn report(matches: Vec<Match>) -> AuditReport {
-    AuditReport {
-        matches,
-        ..AuditReport::default()
-    }
-}
-
 fn requirement(package: PackageName, spec: &str) -> ManifestRequirement {
     ManifestRequirement {
         package,
@@ -91,21 +87,20 @@ fn requirement(package: PackageName, spec: &str) -> ManifestRequirement {
     }
 }
 
-/// The plan's constraints, one per line.
+/// The plan's constraints and blockers, one per line.
 fn planned(matches: Vec<Match>, requirements: &[ManifestRequirement]) -> String {
-    match plan(&report(matches), &Policy::default(), requirements) {
-        Ok(plan) => plan
-            .constraints
-            .iter()
-            .map(ToString::to_string)
-            .collect::<Vec<_>>()
-            .join("\n"),
-        Err(blockers) => blockers
-            .iter()
-            .map(|blocker| format!("blocked: {blocker}"))
-            .collect::<Vec<_>>()
-            .join("\n"),
-    }
+    let targets: Vec<&Match> = matches.iter().collect();
+    let plan = plan(&targets, requirements);
+    plan.constraints
+        .iter()
+        .map(ToString::to_string)
+        .chain(
+            plan.blockers
+                .iter()
+                .map(|blocker| format!("blocked: {blocker}")),
+        )
+        .collect::<Vec<_>>()
+        .join("\n")
 }
 
 fn two_branches(id: &str) -> AdvisoryEvidence {
@@ -340,10 +335,10 @@ fn every_failing_match_needs_a_fix_in_its_own_ecosystem() {
             &[],
         )],
     );
-    // One blocked package blocks the whole plan.
+    // A blocked package does not block the others.
     assert_eq!(
         planned(vec![elsewhere, fixable], &[]),
-        "blocked: libfoo 1.0 has no fixed release for CVE-9 in its own ecosystem"
+        "foo>=1.1\nblocked: libfoo 1.0 has no fixed release for CVE-9 in its own ecosystem"
     );
 }
 
@@ -379,29 +374,74 @@ fn unbounded_matches_and_unparsable_fixes_block() {
     );
 }
 
-#[test]
-fn only_policy_failing_matches_are_planned() {
-    let mut warning = finding(
-        pypi("foo"),
+fn fixable(name: &str, id: &str) -> Match {
+    let mut vuln_match = finding(
+        pypi(name),
         "1.0",
         vec![record(
-            "CVE-1",
+            id,
             vec![events(&[("introduced", "0"), ("fixed", "1.1")])],
             &[],
         )],
     );
-    warning.severity = SeverityRating::Low;
-    let mut ignored = warning.clone();
-    ignored.package.name = pypi("bar");
+    vuln_match.aliases = vec![format!("CVE-{name}")];
+    vuln_match
+}
+
+fn epss(cve: &str, percentile: f64) -> Vec<EpssScore> {
+    vec![EpssScore {
+        cve: cve.to_string(),
+        epss: 0.1,
+        percentile,
+        date: "2026-12-01".to_string(),
+    }]
+}
+
+#[test]
+fn selection_ignores_the_failure_policy_and_respects_cutoffs() {
+    let mut high = fixable("high", "GHSA-HIGH");
+    high.epss = epss("CVE-high", 0.95);
+    let mut low = fixable("low", "GHSA-LOW");
+    low.epss = epss("CVE-low", 0.2);
+    let unscored = fixable("unscored", "GHSA-UNSCORED");
+    let mut exploited = fixable("exploited", "GHSA-EXPLOITED");
+    exploited.kev = vec![KevEntry {
+        cve: "CVE-exploited".to_string(),
+        vendor_project: String::new(),
+        product: String::new(),
+        vulnerability_name: String::new(),
+        date_added: String::new(),
+        required_action: String::new(),
+        due_date: String::new(),
+        known_ransomware_campaign_use: RansomwareCampaignUse::Unknown,
+        notes: String::new(),
+    }];
+    let mut unfixable = finding(pypi("unfixable"), "1.0", vec![]);
+    unfixable.epss = epss("CVE-unfixable", 0.99);
+    let mut ignored = fixable("ignored", "GHSA-IGNORED");
     ignored.ignore_mode = Some(IgnoreMode::Permanent);
-    let audit = AuditReport {
-        matches: vec![warning],
+    let report = AuditReport {
+        matches: vec![high, low, unscored, exploited, unfixable],
         ignored: vec![ignored],
         ..AuditReport::default()
     };
-    let policy = Policy {
-        fail_on: Some(SeverityRating::High),
-        ..Policy::default()
+    let names = |selection: Selection| -> Vec<String> {
+        selection
+            .targets(&report)
+            .iter()
+            .map(|m| m.package.name.to_string())
+            .collect()
     };
-    assert!(plan(&audit, &policy, &[]).unwrap().is_empty());
+    assert_eq!(
+        names(Selection::All),
+        ["high", "low", "unscored", "exploited"]
+    );
+    assert_eq!(
+        names(Selection::MinPercentile(Percentile::new(90.0).unwrap())),
+        ["high", "exploited"]
+    );
+    assert_eq!(
+        names(Selection::MinPercentile(Percentile::new(0.0).unwrap())),
+        ["high", "low", "exploited"]
+    );
 }
