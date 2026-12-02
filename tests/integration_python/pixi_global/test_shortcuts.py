@@ -530,7 +530,7 @@ def test_freedesktop_export_and_removal(
     applications = share / "applications"
 
     # The export directory is added to `XDG_DATA_DIRS`
-    environment_d = setup_data.data_home / ".config" / "environment.d" / "60-menuinst.conf"
+    environment_d = setup_data.data_home / ".config" / "environment.d" / "60-rattler-menuinst.conf"
     assert (
         'XDG_DATA_DIRS="${XDG_DATA_HOME:-$HOME/.local/share}/menuinst/exports/share:'
         in environment_d.read_text()
