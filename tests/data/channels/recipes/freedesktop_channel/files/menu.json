@@ -1,5 +1,5 @@
 {
-  "$schema": "https://schemas.conda.org/menuinst-1-1-4.schema.json",
+  "$schema": "https://schemas.conda.org/menuinst/menuinst-1-1-4.schema.json",
   "menu_name": "pixi-freedesktop-app",
   "menu_items": [
     {
