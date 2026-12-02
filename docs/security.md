@@ -350,7 +350,8 @@ EPSS and KEV responses are cached in the [`audit` cache](reference/pixi_configur
 
 `pixi audit` replaces the standalone `pixi-audit` extension. Remove the extension, for example with `pixi global uninstall pixi-audit`, and adjust the following:
 
-- Move `[tool.pixi-audit]` to `[workspace.audit]`. Unknown keys are rejected.
+- Move `[tool.pixi-audit]` to `[workspace.audit]` in `pixi.toml` or `[tool.pixi.workspace.audit]` in `pyproject.toml`. `pixi audit` and `pixi audit ignore` fail if only the legacy table exists. If both tables exist, the built-in command warns and uses only the new one. Unknown keys in the new table are rejected.
+- Pin CI to a Pixi version with built-in audit before removing the legacy table. Older versions can still run the extension, which does not read the new table.
 - `ignore-unfixed` and `--ignore-unfixed` are gone. List each accepted advisory in `ignore-until-fixed` instead; package-only until-fixed rules are not supported.
 - Until-fixed rules now only end when a fixed release newer than the locked version is reported in the package's own ecosystem.
 - `pixi audit` audits the workspace lock file; it no longer accepts a lock file path. Select the workspace with `--manifest-path`.

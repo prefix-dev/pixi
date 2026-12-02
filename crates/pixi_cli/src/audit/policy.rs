@@ -5,7 +5,48 @@
 
 use chrono::NaiveDate;
 use pixi_audit::{IgnoreMode, IgnoreRule, IgnoreScope, PackageEcosystem, Policy, SeverityRating};
-use pixi_manifest::{AuditIgnoreList, AuditIgnoreRule, AuditPolicy, AuditSeverity};
+use pixi_manifest::{
+    AuditIgnoreList, AuditIgnoreRule, AuditPolicy, AuditSeverity, ManifestDocument, ManifestKind,
+    ManifestProvenance,
+};
+
+/// Prevents audit commands from silently discarding an existing extension policy.
+pub(super) fn check_legacy_manifest(provenance: &ManifestProvenance) -> miette::Result<()> {
+    let destination = match provenance.kind {
+        ManifestKind::Pixi => "[workspace.audit]",
+        ManifestKind::Pyproject => "[tool.pixi.workspace.audit]",
+        _ => return Ok(()),
+    };
+    let document = ManifestDocument::from_provenance(provenance)?;
+    let root = document.manifest().as_item();
+    let tool = root.get("tool");
+    if tool.and_then(|tool| tool.get("pixi-audit")).is_none() {
+        return Ok(());
+    }
+
+    let pixi = if document.is_pyproject_toml() {
+        tool.and_then(|tool| tool.get("pixi"))
+    } else {
+        Some(root)
+    };
+    let new_policy = pixi
+        .and_then(|pixi| pixi.get("workspace").or_else(|| pixi.get("project")))
+        .and_then(|workspace| workspace.get("audit"));
+    let path = provenance.path.display();
+    if new_policy.is_some() {
+        tracing::warn!(
+            "ignoring legacy [tool.pixi-audit] in '{path}'; using {destination} instead"
+        );
+        return Ok(());
+    }
+
+    miette::bail!(
+        help = format!(
+            "move the policy to {destination}; remove `ignore-unfixed` and list accepted advisory IDs in `ignore-until-fixed` instead. Each until-fixed rule needs an advisory ID, and a fix must be newer than the locked version and in the package's own ecosystem"
+        ),
+        "found legacy [tool.pixi-audit] policy in '{path}'"
+    )
+}
 
 /// An ignore rule whose last day has passed.
 #[derive(Debug, Clone, PartialEq, Eq)]

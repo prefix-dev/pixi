@@ -62,6 +62,7 @@ pub(super) async fn execute(args: Args, locator: WorkspaceLocator) -> miette::Re
         miette::bail!("--expired-at {expired_at} is in the past");
     }
     let workspace = locator.locate().await?;
+    super::policy::check_legacy_manifest(&workspace.workspace.provenance)?;
 
     let list = if args.until_fixed {
         AuditIgnoreList::IgnoreUntilFixed

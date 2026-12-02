@@ -246,6 +246,7 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
     }
 
     let workspace = locator.locate().await?;
+    policy::check_legacy_manifest(&workspace.workspace.provenance)?;
     let lock_file_path = workspace.lock_file_path();
     let inputs = fix::InputSnapshot::capture([
         lock_file_path.clone(),

@@ -518,6 +518,67 @@ packages:
 }
 
 #[tokio::test]
+async fn legacy_audit_policy_requires_migration() {
+    let services = Url::parse("http://127.0.0.1:9/").expect("valid URL");
+    let manifests = [
+        (
+            PixiControl::from_manifest as fn(&str) -> miette::Result<PixiControl>,
+            "[workspace]\nname = 'audited'\nchannels = []\nplatforms = ['linux-64']\n",
+            "[workspace.audit]",
+        ),
+        (
+            PixiControl::from_pyproject_manifest,
+            "[project]\nname = 'audited'\nversion = '0.1.0'\n\
+             [tool.pixi.workspace]\nchannels = []\nplatforms = ['linux-64']\n",
+            "[tool.pixi.workspace.audit]",
+        ),
+    ];
+    let legacy = "\n[tool.pixi-audit]\nignore-unfixed = true\n";
+    for (create, base, destination) in manifests {
+        let contents = format!("{base}{legacy}");
+        let pixi = create(&contents).expect("valid manifest");
+        let path = pixi.manifest_path();
+        for args in [&[][..], &["ignore", "CVE-1"][..]] {
+            let err = audit(&pixi, &services, args)
+                .await
+                .expect_err("legacy policy must be migrated first");
+            insta::allow_duplicates! {
+                insta::assert_snapshot!(
+                    err.to_string().replace(path.to_string_lossy().as_ref(), "<manifest>"),
+                    @"found legacy [tool.pixi-audit] policy in '<manifest>'"
+                );
+            }
+            let help = err.help().expect("migration help").to_string();
+            assert!(help.contains(destination), "{help}");
+        }
+        assert_eq!(fs_err::read_to_string(&path).unwrap(), contents);
+        assert!(!pixi.workspace_path().join("pixi.lock").exists());
+
+        for old_policy in ["", legacy] {
+            let pixi =
+                create(&format!("{base}\n{destination}\n{old_policy}")).expect("valid manifest");
+            let err = audit(&pixi, &services, &[])
+                .await
+                .expect_err("audit still requires a lock file");
+            assert!(
+                err.to_string()
+                    .starts_with("the workspace has no lock file at"),
+                "{err:?}"
+            );
+            audit(&pixi, &services, &["ignore", "CVE-1"])
+                .await
+                .expect("an explicit new policy allows editing ignore rules");
+            let contents = fs_err::read_to_string(pixi.manifest_path()).unwrap();
+            assert!(
+                contents.contains(&format!("{destination}\nignore = [\"CVE-1\"]")),
+                "{contents}"
+            );
+            assert_eq!(contents.contains(legacy.trim()), !old_policy.is_empty());
+        }
+    }
+}
+
+#[tokio::test]
 async fn missing_lock_files_and_filtered_fixes_are_rejected() {
     let pixi = PixiControl::from_manifest(&format!(
         r#"
