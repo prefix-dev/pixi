@@ -2,5 +2,6 @@
 name = "pixi-build-ros"
 version = "*"
 
-# Specifically no distro specified here:
-# [package.build.config]
+[package.build.config]
+# Specifically no distro specified here
+package-name-mode = "new"

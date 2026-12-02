@@ -4,4 +4,5 @@ version = "*"
 
 [package.build.config]
 distro = "humble"
+package-name-mode = "new"
 extra-input-globs = ["hi"]

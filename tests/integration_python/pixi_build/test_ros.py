@@ -29,18 +29,16 @@ def _prepare_ros_workspace(build_data: Path, tmp_pixi_workspace: Path) -> Path:
 
 
 def _ros2_artifact(output_dir: Path) -> Path:
-    """The `ros2-<name>` artifact of a published ROS 2 package.
+    """The single `ros2-<name>` artifact of a published ROS 2 package.
 
-    The package's other artifact is the same package under RoboStack's
-    `ros-<distro>-<name>` compatibility name.
+    The workspace's packages set `package-name-mode = "new"`, so each builds
+    one package.
     """
     built_packages = list(output_dir.glob("*.conda"))
-    ros2 = [p for p in built_packages if p.name.startswith("ros2-")]
-    aliases = [p for p in built_packages if p.name.startswith("ros-humble-")]
-    assert len(ros2) == 1 and len(aliases) == 1 and len(built_packages) == 2, (
-        f"expected a ros2- package and its ros-humble- copy, got {built_packages}"
+    assert len(built_packages) == 1 and built_packages[0].name.startswith("ros2-"), (
+        f"expected a single ros2- artifact, got {built_packages}"
     )
-    return ros2[0]
+    return built_packages[0]
 
 
 def _publish(pixi: Path, manifest_path: Path, output_dir: Path) -> Path:
@@ -126,8 +124,10 @@ def test_ros_packages_build_point_to_package_xml_in_the_same_dir(
         cwd=manifest_path,
     )
 
-    built_packages = list(output_dir.glob("*.conda"))
-    assert built_packages, "no package artifacts produced"
+    # Without a pixi.toml the package uses the default `package-name-mode`,
+    # `both`: the same package under both of RoboStack's names.
+    built_names = sorted(p.name.split("-0.0.0-")[0] for p in output_dir.glob("*.conda"))
+    assert built_names == ["ros-humble-navigator-implicit", "ros2-navigator-implicit"], built_names
 
 
 @pytest.mark.slow
