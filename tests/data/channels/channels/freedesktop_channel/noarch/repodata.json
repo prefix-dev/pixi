@@ -1,0 +1,40 @@
+{
+  "info": {
+    "subdir": "noarch"
+  },
+  "packages": {
+    "pixi-freedesktop-app-1.0.0-h4616a5c_0.tar.bz2": {
+      "build": "h4616a5c_0",
+      "build_number": 0,
+      "depends": [
+        "pixi-freedesktop-icons"
+      ],
+      "indexed_timestamp": 1795450749144,
+      "md5": "34f99b4f80c107a7ac0955b7fb667a99",
+      "name": "pixi-freedesktop-app",
+      "noarch": "generic",
+      "sha256": "3e82d82595d2a456ff21ab2a83af011e9e832f9f7807c63f26c0f8c9e58076f5",
+      "size": 1845,
+      "subdir": "noarch",
+      "timestamp": 1795450746944,
+      "version": "1.0.0"
+    },
+    "pixi-freedesktop-icons-1.0.0-h4616a5c_0.tar.bz2": {
+      "build": "h4616a5c_0",
+      "build_number": 0,
+      "depends": [],
+      "indexed_timestamp": 1795450748499,
+      "md5": "03179363c60fec2f1d66ed0aa7cc954b",
+      "name": "pixi-freedesktop-icons",
+      "noarch": "generic",
+      "sha256": "f857467f06c1848dc1b2fa24bf2e134b0d5a30c1d4f386889ec537eb21e95e11",
+      "size": 714,
+      "subdir": "noarch",
+      "timestamp": 1795450746944,
+      "version": "1.0.0"
+    }
+  },
+  "packages.conda": {},
+  "repodata_version": 1,
+  "v3": {}
+}

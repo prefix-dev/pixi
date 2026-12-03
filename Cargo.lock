@@ -2890,8 +2890,7 @@ checksum = "28dea519a9695b9977216879a3ebfddf92f1c08c05d984f8996aecd6ecdc811d"
 [[package]]
 name = "file_url"
 version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec49f140842acf886ff3e4fd47600ffdbb5f1b1ba70f6775880e688837a0b174"
+source = "git+https://github.com/haecker-felix/rattler?branch=freedesktop-platform#a6d29951f4b6ab69ad15f43452011ab3243b80ec"
 dependencies = [
  "itertools 0.15.0",
  "percent-encoding",
@@ -5210,15 +5209,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df9761775871bdef83bee530e60050f7e54b1105350d6884eb0fb4f46c2f9405"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "nom-language"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2de2bc5b451bfedaef92c90b8939a8fff5770bdcc1fafd6239d086aab8fa6b29"
-dependencies = [
- "nom 8.0.0",
 ]
 
 [[package]]
@@ -8490,8 +8480,7 @@ dependencies = [
 [[package]]
 name = "rattler_conda_types"
 version = "0.58.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f3c6b82b2e642bbf3dc78206129e4f4fb226c1f8a7c74a40a4ed2748ada96a6"
+source = "git+https://github.com/haecker-felix/rattler?branch=freedesktop-platform#a6d29951f4b6ab69ad15f43452011ab3243b80ec"
 dependencies = [
  "ahash",
  "core-foundation 0.10.1",
@@ -8507,14 +8496,12 @@ dependencies = [
  "lazy-regex",
  "memmap2 0.9.12",
  "nom 8.0.0",
- "nom-language",
  "purl",
  "rattler_conda_version",
  "rattler_digest",
  "rattler_macros",
  "rattler_redaction",
  "rayon",
- "regex",
  "serde",
  "serde-untagged",
  "serde_json",
@@ -8534,8 +8521,7 @@ dependencies = [
 [[package]]
 name = "rattler_conda_version"
 version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7f8c034dd32a85f9edcc1aac1434b6ec026c3a67a93de11456c7d81e210201a"
+source = "git+https://github.com/haecker-felix/rattler?branch=freedesktop-platform#a6d29951f4b6ab69ad15f43452011ab3243b80ec"
 dependencies = [
  "itertools 0.15.0",
  "nom 8.0.0",
@@ -8572,8 +8558,7 @@ dependencies = [
 [[package]]
 name = "rattler_digest"
 version = "2.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5bda554663860e074665f838a4d9a89fbf671f576eaf288d29525114b345adc9"
+source = "git+https://github.com/haecker-felix/rattler?branch=freedesktop-platform#a6d29951f4b6ab69ad15f43452011ab3243b80ec"
 dependencies = [
  "blake2",
  "digest 0.11.3",
@@ -8695,8 +8680,7 @@ dependencies = [
 [[package]]
 name = "rattler_macros"
 version = "1.3.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a42690ed14c8b9d610aafc0f2eb715b85c05f3d3a2a307896e4f8d820aaa284f"
+source = "git+https://github.com/haecker-felix/rattler?branch=freedesktop-platform#a6d29951f4b6ab69ad15f43452011ab3243b80ec"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -8705,10 +8689,10 @@ dependencies = [
 [[package]]
 name = "rattler_menuinst"
 version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6216a9092638469f80e77f15ed83a2a172a99ffa9c3fedf9862e802b6fca586b"
+source = "git+https://github.com/haecker-felix/rattler?branch=freedesktop-platform#a6d29951f4b6ab69ad15f43452011ab3243b80ec"
 dependencies = [
  "configparser",
+ "dbus",
  "dirs 7.0.0",
  "fs-err",
  "hex",
@@ -8834,8 +8818,7 @@ dependencies = [
 [[package]]
 name = "rattler_pty"
 version = "0.2.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "792b59e1d2abe542f2ba9b10e9b19d46953e7b1dc7113897178074c6f1c04fe2"
+source = "git+https://github.com/haecker-felix/rattler?branch=freedesktop-platform#a6d29951f4b6ab69ad15f43452011ab3243b80ec"
 dependencies = [
  "libc",
  "nix 0.31.3",
@@ -8846,8 +8829,7 @@ dependencies = [
 [[package]]
 name = "rattler_redaction"
 version = "0.2.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67b5ee47d0375643b037205a4fe238b90c518ca3fc83c7c240d82c49ba87d61c"
+source = "git+https://github.com/haecker-felix/rattler?branch=freedesktop-platform#a6d29951f4b6ab69ad15f43452011ab3243b80ec"
 dependencies = [
  "astral-reqwest-middleware",
  "reqwest",
@@ -8945,8 +8927,7 @@ dependencies = [
 [[package]]
 name = "rattler_shell"
 version = "0.29.11"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0dfdb4ffabc93b98f96a987ac28ea1f02ee351e57b583b6b88e16ba1eca3544f"
+source = "git+https://github.com/haecker-felix/rattler?branch=freedesktop-platform#a6d29951f4b6ab69ad15f43452011ab3243b80ec"
 dependencies = [
  "anyhow",
  "enum_dispatch",

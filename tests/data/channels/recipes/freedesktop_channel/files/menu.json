@@ -1,0 +1,18 @@
+{
+  "$schema": "https://schemas.conda.org/menuinst/menuinst-1-1-4.schema.json",
+  "menu_name": "pixi-freedesktop-app",
+  "menu_items": [
+    {
+      "name": "Pixi App",
+      "description": "Test application for the freedesktop menuinst platform",
+      "command": ["{{ BIN_DIR }}/pixi-freedesktop-app"],
+      "activate": false,
+      "platforms": {
+        "linux": {},
+        "freedesktop": {
+          "app_id": "dev.prefix.PixiApp"
+        }
+      }
+    }
+  ]
+}

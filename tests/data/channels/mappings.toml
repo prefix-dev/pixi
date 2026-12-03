@@ -6,6 +6,7 @@
 "dummy_channel_1.yaml" = "dummy_channel_1"
 "dummy_channel_2.yaml" = "dummy_channel_2"
 "dummy_python_channel.yaml" = "dummy_python_channel"
+"freedesktop_channel/recipe.yaml" = "freedesktop_channel"
 "global_prefix_ignore_channel/recipe.yaml" = "global_prefix_ignore_channel"
 "multiple_versions_channel_1_010.yaml" = "multiple_versions_channel_1"
 "multiple_versions_channel_1_020.yaml" = "multiple_versions_channel_1"

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>dev.prefix.PixiApp</id>
+  <name>Pixi App</name>
+  <launchable type="desktop-id">dev.prefix.PixiApp.desktop</launchable>
+</component>

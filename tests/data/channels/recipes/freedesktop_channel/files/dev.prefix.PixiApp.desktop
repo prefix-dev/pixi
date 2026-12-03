@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Pixi App
+Name[de]=Pixi-Anwendung
+Comment=Test application for the freedesktop menuinst platform
+Exec=pixi-freedesktop-app %U
+TryExec=pixi-freedesktop-app
+Icon=dev.prefix.PixiApp
+DBusActivatable=true
+Actions=new-window;
+
+[Desktop Action new-window]
+Name=New Window
+Exec=pixi-freedesktop-app --new-window
