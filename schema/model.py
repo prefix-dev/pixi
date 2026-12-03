@@ -361,7 +361,9 @@ class AuditUntilFixedTable(StrictBaseModel):
     """A rule that ignores an advisory while no fixed release newer than the locked version is reported in the package's own ecosystem."""
 
     id: NonEmptyStr = Field(description="The advisory id or alias to ignore.")
-    package: NonEmptyStr | None = Field(None, description="Only ignore the advisory in this package.")
+    package: NonEmptyStr | None = Field(
+        None, description="Only ignore the advisory in this package."
+    )
     ecosystem: AuditEcosystem | None = Field(
         None, description="Only ignore the advisory in this ecosystem."
     )
