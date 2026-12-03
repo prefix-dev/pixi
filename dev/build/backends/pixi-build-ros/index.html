@@ -2263,6 +2263,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#package-name-mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>package-name-mode</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#extra-package-mappings" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -9711,6 +9722,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#package-name-mode" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>package-name-mode</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#extra-package-mappings" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -9907,9 +9929,16 @@ For example, with a workspace structure like this:
 Note that you need to specify the <code>ros2-</code> prefix (<code>ros-&lt;distro&gt;-</code> for ROS 1) when you use a distro configuration.</p>
 <div class="admonition note">
 <p class="admonition-title">Migrating from <code>ros-&lt;distro&gt;-</code> names</p>
-<p>Earlier versions of the backend named ROS 2 packages <code>ros-&lt;distro&gt;-&lt;name&gt;</code>, as RoboStack's compatibility aliases are named.
-Rename such entries in your <code>pixi.toml</code>, e.g. <code>ros-jazzy-my-ros-package</code> becomes <code>ros2-my-ros-package</code>.
-RoboStack builds its ROS 2 packages for macOS 14 or newer, so on macOS add <code>[system-requirements]</code> with <code>macos = "14.0"</code> to your workspace.</p>
+<p>Earlier versions of the backend named ROS 2 packages <code>ros-&lt;distro&gt;-&lt;name&gt;</code>.
+By default the backend also builds each ROS 2 package as <code>ros-&lt;distro&gt;-&lt;name&gt;</code>, with the same contents as <code>ros2-&lt;name&gt;</code>, so such entries in your <code>pixi.toml</code> keep working.
+Both packages install the same files, so they conflict: an environment that asks for both names fails to solve.
+A dependency in a package's <code>pixi.toml</code> under either name replaces the <code>package.xml</code> dependency under the other, in both packages.
+<a href="#package-name-mode"><code>package-name-mode</code></a> selects which names are built.
+New entries should use <code>ros2-&lt;name&gt;</code>, e.g. <code>ros2-my-ros-package</code> instead of <code>ros-jazzy-my-ros-package</code>.
+RoboStack builds its ROS 2 packages for macOS 14 or newer, so declare <code>macos = "14.0"</code> on your workspace's macOS <a href="../../../workspace/multi_platform_configuration/#declared-detected-and-required-virtual-packages">platforms</a>:</p>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">[workspace]</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">platforms</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"linux-64"</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">subdir</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"osx-arm64"</span><span class="p">,</span><span class="w"> </span><span class="n">macos</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"14.0"</span><span class="w"> </span><span class="p">}]</span>
+</span></code></pre></div>
 </div>
 <h3 id="automatic-metadata-detection">Automatic Metadata Detection<a class="headerlink" href="#automatic-metadata-detection" title="Permanent link">#</a></h3>
 <p>The backend will automatically read metadata from your <code>package.xml</code> file to populate package information <strong>that is not</strong> explicitly defined in your <code>pixi.toml</code>.
@@ -9921,37 +9950,37 @@ This includes:</p>
 <li><strong>Homepage</strong>: From URL fields with type "website" in <code>package.xml</code></li>
 <li><strong>Repository</strong>: From URL fields with type "repository" in <code>package.xml</code></li>
 </ul>
-<div class="language-xml highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nt">&lt;package</span><span class="w"> </span><span class="na">format=</span><span class="s">"3"</span><span class="nt">&gt;</span>
-</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span><span class="nt">&lt;name&gt;</span>my_ros_package<span class="nt">&lt;/name&gt;</span>
-</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="nt">&lt;version&gt;</span>1.0.0<span class="nt">&lt;/version&gt;</span>
-</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">  </span><span class="nt">&lt;description&gt;</span>A<span class="w"> </span>useful<span class="w"> </span>ROS<span class="w"> </span>package<span class="w"> </span>for<span class="w"> </span>navigation<span class="nt">&lt;/description&gt;</span>
-</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">  </span><span class="nt">&lt;maintainer</span><span class="w"> </span><span class="na">email=</span><span class="s">"developer@example.com"</span><span class="nt">&gt;</span>John<span class="w"> </span>Doe<span class="nt">&lt;/maintainer&gt;</span>
-</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">  </span><span class="nt">&lt;url</span><span class="w"> </span><span class="na">type=</span><span class="s">"website"</span><span class="nt">&gt;</span>https://github.com/user/my_ros_package<span class="nt">&lt;/url&gt;</span>
-</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">  </span><span class="nt">&lt;url</span><span class="w"> </span><span class="na">type=</span><span class="s">"repository"</span><span class="nt">&gt;</span>https://github.com/user/my_ros_package<span class="nt">&lt;/url&gt;</span>
-</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="nt">&lt;/package&gt;</span>
+<div class="language-xml highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="nt">&lt;package</span><span class="w"> </span><span class="na">format=</span><span class="s">"3"</span><span class="nt">&gt;</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="nt">&lt;name&gt;</span>my_ros_package<span class="nt">&lt;/name&gt;</span>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nt">&lt;version&gt;</span>1.0.0<span class="nt">&lt;/version&gt;</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="nt">&lt;description&gt;</span>A<span class="w"> </span>useful<span class="w"> </span>ROS<span class="w"> </span>package<span class="w"> </span>for<span class="w"> </span>navigation<span class="nt">&lt;/description&gt;</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span><span class="nt">&lt;maintainer</span><span class="w"> </span><span class="na">email=</span><span class="s">"developer@example.com"</span><span class="nt">&gt;</span>John<span class="w"> </span>Doe<span class="nt">&lt;/maintainer&gt;</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">  </span><span class="nt">&lt;url</span><span class="w"> </span><span class="na">type=</span><span class="s">"website"</span><span class="nt">&gt;</span>https://github.com/user/my_ros_package<span class="nt">&lt;/url&gt;</span>
+</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">  </span><span class="nt">&lt;url</span><span class="w"> </span><span class="na">type=</span><span class="s">"repository"</span><span class="nt">&gt;</span>https://github.com/user/my_ros_package<span class="nt">&lt;/url&gt;</span>
+</span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="nt">&lt;/package&gt;</span>
 </span></code></pre></div>
 <p>It would be equivalent to the following <code>pixi.toml</code>:</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">[package]</span>
-</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"my_ros_package"</span>
-</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="n">version</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"1.0.0"</span>
-</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="n">description</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"A useful ROS package for navigation"</span>
-</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="n">maintainers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"John Doe &lt;developer@example.com"</span><span class="p">]</span>
-</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="n">homepage</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://github.com/user/my_ros_package"</span>
-</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="n">repository</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://github.com/user/my_ros_package"</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">[package]</span>
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="n">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"my_ros_package"</span>
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="n">version</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"1.0.0"</span>
+</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="n">description</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"A useful ROS package for navigation"</span>
+</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="n">maintainers</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"John Doe &lt;developer@example.com"</span><span class="p">]</span>
+</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="n">homepage</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://github.com/user/my_ros_package"</span>
+</span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="n">repository</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"https://github.com/user/my_ros_package"</span>
 </span></code></pre></div>
 <p>The backend will automatically use the metadata from <code>package.xml</code> to generate a complete conda package named <code>ros2-my-ros-package</code>.
 The fields in the <code>pixi.toml</code> will override the values from <code>package.xml</code> if they are explicitly set.</p>
 <h3 id="automatic-distro-detection">Automatic Distro Detection<a class="headerlink" href="#automatic-distro-detection" title="Permanent link">#</a></h3>
 <p><code>pixi-build-ros</code> will automatically detect the ROS distro based on the <code>channels</code> in the workspace.
 If a <code>distro</code> is not specified in the <code>pixi.toml</code>, it will be automatically detected based on the <code>channels</code> in the workspace.</p>
-<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">[workspace]</span>
-</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="n">channels</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"conda-forge"</span><span class="p">,</span><span class="w"> </span><span class="s2">"robostack-jazzy"</span><span class="p">]</span>
-</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>
-</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>
-</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="k">[package.build.config]</span>
-</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w"> </span><span class="c1"># This would already be automatically detected by a function in the backend.</span>
-</span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="w"> </span><span class="c1"># Because it searches for `robostack-` and uses the first match, if it's not defined like this.</span>
-</span><span id="__span-7-8"><a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="n">distro</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"jazzy"</span>
+<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">[workspace]</span>
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="n">channels</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"conda-forge"</span><span class="p">,</span><span class="w"> </span><span class="s2">"robostack-jazzy"</span><span class="p">]</span>
+</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>
+</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a><span class="k">[package.build.config]</span>
+</span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="w"> </span><span class="c1"># This would already be automatically detected by a function in the backend.</span>
+</span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="w"> </span><span class="c1"># Because it searches for `robostack-` and uses the first match, if it's not defined like this.</span>
+</span><span id="__span-8-8"><a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="n">distro</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"jazzy"</span>
 </span></code></pre></div>
 <p>This is implemented to easily switch between distros over ros packages, by changing the <code>channel</code> used in the <code>workspace</code> section.</p>
 <p>This does not work with the <code>robostack-staging</code> channel, as it contains packages for multiple distros.</p>
@@ -9972,8 +10001,8 @@ Merging different non-exact build patterns is not supported.</p>
 <p>Discovery follows colcon conventions: directories that contain a <code>COLCON_IGNORE</code>, <code>AMENT_IGNORE</code>, or <code>CATKIN_IGNORE</code> marker file are pruned from the walk. Colcon writes these markers into its own <code>build/</code>, <code>install/</code>, and <code>log/</code> directories on first use, so those are skipped automatically once a colcon build has run.</p>
 <p>Two <code>package.xml</code> files declaring the same <code>&lt;name&gt;</code> is an error.</p>
 <p>A manual entry in <code>pixi.toml</code> always wins over discovery, per requirement class. For example, if you declare:</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">[package.run-dependencies]</span>
-</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="n">ros2-pkg-b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">binary</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">version</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"==1.2.3"</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">}</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="k">[package.run-dependencies]</span>
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="n">ros2-pkg-b</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">binary</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">version</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"==1.2.3"</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">}</span>
 </span></code></pre></div>
 <p>then <code>ros2-pkg-b</code> stays a pinned binary in the <code>run</code> class, while discovery still applies in <code>build</code> and <code>host</code> if the same sibling is referenced there. Use this to pin a single sibling against a stability baseline while still iterating on the rest of the workspace. To skip discovery entirely for a single package, set <a href="#ignore-workspace-sources"><code>ignore-workspace-sources = true</code></a> on that package.</p>
 <h2 id="configuration-options">Configuration Options<a class="headerlink" href="#configuration-options" title="Permanent link">#</a></h2>
@@ -9986,8 +10015,8 @@ Merging different non-exact build patterns is not supported.</p>
 </ul>
 <p>The ROS distribution to build for. This affects dependency mapping and build configuration.
 If set the package name will be prefixed with <code>ros2-</code> (<code>ros-&lt;distro&gt;-</code> for ROS 1) automatically, otherwise the package name from <code>pixi.toml</code> or <code>package.xml</code> is used.</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="k">[package.build.config]</span>
-</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="n">distro</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"jazzy"</span><span class="w">  </span><span class="c1"># or "humble", "kilted", "noetic", etc.</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="k">[package.build.config]</span>
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="n">distro</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"jazzy"</span><span class="w">  </span><span class="c1"># or "humble", "kilted", "noetic", etc.</span>
 </span></code></pre></div>
 <h3 id="env"><code>env</code><a class="headerlink" href="#env" title="Permanent link">#</a></h3>
 <ul>
@@ -9996,8 +10025,8 @@ If set the package name will be prefixed with <code>ros2-</code> (<code>ros-&lt;
 <li><strong>Target Merge Behavior</strong>: <code>Merge</code> - Platform environment variables override base variables with same name, others are merged</li>
 </ul>
 <p>Environment variables to set during the build process. These variables are available during compilation.</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="k">[package.build.config]</span>
-</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="n">env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">AMENT_CMAKE_ENVIRONMENT_HOOKS_ENABLED</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"1"</span><span class="w"> </span><span class="p">}</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="k">[package.build.config]</span>
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="n">env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">AMENT_CMAKE_ENVIRONMENT_HOOKS_ENABLED</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"1"</span><span class="w"> </span><span class="p">}</span>
 </span></code></pre></div>
 <h4 id="automatically-injected-environment-variables">Automatically injected environment variables<a class="headerlink" href="#automatically-injected-environment-variables" title="Permanent link">#</a></h4>
 <p>The ROS backend keeps the following variables in sync with the selected distro, so you do not need to set them manually in <code>env</code>:</p>
@@ -10013,11 +10042,11 @@ If you explicitly set <code>ROS_DISTRO</code> or <code>ROS_VERSION</code> in <co
 Linux and macOS builds run through <code>bash</code>, which expands <code>$PREFIX</code>.
 Windows builds run through <code>cmd.exe</code>, which expands <code>%PREFIX%</code> and leaves <code>$PREFIX</code> as literal text.</p>
 <p>Use target-specific configuration when you need both:</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="k">[package.build.target.unix.config]</span>
-</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="n">env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">MY_INCLUDE_DIR</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"$PREFIX/include"</span><span class="w"> </span><span class="p">}</span>
-</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>
-</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="k">[package.build.target.win.config]</span>
-</span><span id="__span-11-5"><a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="n">env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">MY_INCLUDE_DIR</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"%PREFIX%</span><span class="se">\\</span><span class="s2">Library</span><span class="se">\\</span><span class="s2">include"</span><span class="w"> </span><span class="p">}</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="k">[package.build.target.unix.config]</span>
+</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="n">env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">MY_INCLUDE_DIR</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"$PREFIX/include"</span><span class="w"> </span><span class="p">}</span>
+</span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a>
+</span><span id="__span-12-4"><a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="k">[package.build.target.win.config]</span>
+</span><span id="__span-12-5"><a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="n">env</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">MY_INCLUDE_DIR</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"%PREFIX%</span><span class="se">\\</span><span class="s2">Library</span><span class="se">\\</span><span class="s2">include"</span><span class="w"> </span><span class="p">}</span>
 </span></code></pre></div>
 <p><code>${{ PREFIX }}</code> is not an alternative here.
 Templates in <code>env</code> are rendered while the recipe is evaluated, which happens before the build prefix exists.
@@ -10032,11 +10061,11 @@ They only work in build scripts.</p>
 <li><strong>Target Merge Behavior</strong>: <code>Overwrite</code> - Platform-specific globs completely replace base globs</li>
 </ul>
 <p>Additional glob patterns to include as input files for the build process. These patterns are added to the default input globs that include ROS-specific files.</p>
-<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="k">[package.build.config]</span>
-</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="n">extra-input-globs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
-</span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="w">    </span><span class="s2">"urdf/**/*.urdf"</span><span class="p">,</span>
-</span><span id="__span-12-4"><a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="w">    </span><span class="s2">"worlds/**/*.sdf"</span>
-</span><span id="__span-12-5"><a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="p">]</span>
+<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="k">[package.build.config]</span>
+</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="n">extra-input-globs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">    </span><span class="s2">"urdf/**/*.urdf"</span><span class="p">,</span>
+</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">    </span><span class="s2">"worlds/**/*.sdf"</span>
+</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="p">]</span>
 </span></code></pre></div>
 <p>Default input globs include:</p>
 <ul>
@@ -10056,8 +10085,24 @@ They only work in build scripts.</p>
 <li><strong>Target Merge Behavior</strong>: <code>Or</code> &mdash; if either the base or platform-specific value is <code>true</code>, discovery is skipped</li>
 </ul>
 <p>When set to <code>true</code>, <a href="#workspace-source-discovery">workspace source discovery</a> is skipped for this package: every dependency declared in <code>package.xml</code> is resolved through RoboStack as a binary, even if a sibling with the same name exists in the workspace. Useful to pin a single package against a stability baseline while iterating on the rest of the workspace.</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="k">[package.build.config]</span>
-</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="n">ignore-workspace-sources</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">[package.build.config]</span>
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">ignore-workspace-sources</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+</span></code></pre></div>
+<h3 id="package-name-mode"><code>package-name-mode</code><a class="headerlink" href="#package-name-mode" title="Permanent link">#</a></h3>
+<ul>
+<li><strong>Type</strong>: <code>"both" | "new" | "legacy"</code></li>
+<li><strong>Default</strong>: <code>"both"</code></li>
+<li><strong>Target Merge Behavior</strong>: <code>Overwrite</code> - Platform-specific value takes precedence over base</li>
+</ul>
+<p>Which names ROS 2 packages are built under, like <code>package_name_mode</code> in RoboStack's <code>vinca.yaml</code>:</p>
+<ul>
+<li><code>new</code>: only <code>ros2-&lt;name&gt;</code>.</li>
+<li><code>legacy</code>: only <code>ros-&lt;distro&gt;-&lt;name&gt;</code>.</li>
+<li><code>both</code>: two packages with the same contents, <code>ros2-&lt;name&gt;</code> and <code>ros-&lt;distro&gt;-&lt;name&gt;</code>. Each depends on ROS packages under its own naming, and neither depends on the other. They install the same files, so each constrains the other away, and an environment can only have one of them. If the <code>ros-&lt;distro&gt;-&lt;name&gt;</code> package can't be generated, the backend warns and builds only <code>ros2-&lt;name&gt;</code>.</li>
+</ul>
+<p>ROS 1 packages are always named <code>ros-&lt;distro&gt;-&lt;name&gt;</code>.</p>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="k">[package.build.config]</span>
+</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="n">package-name-mode</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"new"</span>
 </span></code></pre></div>
 <h3 id="extra-package-mappings"><code>extra-package-mappings</code><a class="headerlink" href="#extra-package-mappings" title="Permanent link">#</a></h3>
 <ul>
@@ -10068,34 +10113,34 @@ They only work in build scripts.</p>
 These mappings are used to extend the usage of the dependencies in the <code>package.xml</code> file.
 The first source containing a dependency key wins, ahead of the bundled distribution-specific and shared mappings.
 A relative file path is looked up in the package directory first and then at the workspace root, so one workspace-level mapping file can serve packages at any depth. Missing, unreadable or malformed files are errors.</p>
-<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">[package.build.config]</span>
-</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="n">extra-package-mappings</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
-</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="w">    </span><span class="p">{</span><span class="s2">"ros-custom"</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">ros</span><span class="w"> </span><span class="p">=</span><span class="w">  </span><span class="p">[</span><span class="s2">"ros-custom-msgs"</span><span class="p">]</span><span class="w"> </span><span class="p">}},</span>
-</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="n">path</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"mapping.yml"</span><span class="w"> </span><span class="p">}</span>
-</span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="p">]</span>
+<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="k">[package.build.config]</span>
+</span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="n">extra-package-mappings</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
+</span><span id="__span-16-3"><a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="w">    </span><span class="p">{</span><span class="s2">"ros-custom"</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">ros</span><span class="w"> </span><span class="p">=</span><span class="w">  </span><span class="p">[</span><span class="s2">"ros-custom-msgs"</span><span class="p">]</span><span class="w"> </span><span class="p">}},</span>
+</span><span id="__span-16-4"><a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="n">path</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"mapping.yml"</span><span class="w"> </span><span class="p">}</span>
+</span><span id="__span-16-5"><a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a><span class="p">]</span>
 </span></code></pre></div>
 <p>Or using a toml array of tables:</p>
-<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="k">[[package.build.config.extra-package-mappings]]</span>
-</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="n">custom_msgs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">ros</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"custom-messages"</span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
+<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="k">[[package.build.config.extra-package-mappings]]</span>
+</span><span id="__span-17-2"><a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="n">custom_msgs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">ros</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"custom-messages"</span><span class="p">]</span><span class="w"> </span><span class="p">}</span>
 </span></code></pre></div>
 <p>Or you can use a file directly in the list:</p>
-<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="k">[package.build.config]</span>
-</span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="n">extra-package-mappings</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="n">path</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"mapping.yml"</span><span class="w"> </span><span class="p">}]</span>
+<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="k">[package.build.config]</span>
+</span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="n">extra-package-mappings</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="n">path</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"mapping.yml"</span><span class="w"> </span><span class="p">}]</span>
 </span></code></pre></div>
 <p>The mapping file can contain the following:</p>
-<div class="language-yaml highlight"><span class="filename">mapping.yml</span><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="nt">package_name</span><span class="p">:</span><span class="w">  </span><span class="c1"># The name of the package in the package.xml</span>
-</span><span id="__span-17-2"><a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="w">  </span><span class="nt">conda</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">conda-package-name</span><span class="w"> </span><span class="c1"># Maps to a conda package, e.g. from `conda-forge`</span>
-</span><span id="__span-17-3"><a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="nt">package_name2</span><span class="p">:</span><span class="w"> </span><span class="c1"># The name of the package in the package.xml</span>
-</span><span id="__span-17-4"><a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a><span class="w">  </span><span class="nt">conda</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">package1</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">package2</span><span class="p p-Indicator">]</span><span class="w"> </span><span class="c1"># Maps to a list of conda packages</span>
-</span><span id="__span-17-5"><a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="nt">ros_package</span><span class="p">:</span><span class="w">   </span><span class="c1"># The name of the package in the package.xml</span>
-</span><span id="__span-17-6"><a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a><span class="w">  </span><span class="nt">ros</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ros_package</span><span class="w"> </span><span class="c1"># Maps to a RoboStack style package name, e.g. `ros2-ros-package`</span>
+<div class="language-yaml highlight"><span class="filename">mapping.yml</span><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="nt">package_name</span><span class="p">:</span><span class="w">  </span><span class="c1"># The name of the package in the package.xml</span>
+</span><span id="__span-19-2"><a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="w">  </span><span class="nt">conda</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">conda-package-name</span><span class="w"> </span><span class="c1"># Maps to a conda package, e.g. from `conda-forge`</span>
+</span><span id="__span-19-3"><a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a><span class="nt">package_name2</span><span class="p">:</span><span class="w"> </span><span class="c1"># The name of the package in the package.xml</span>
+</span><span id="__span-19-4"><a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a><span class="w">  </span><span class="nt">conda</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">package1</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">package2</span><span class="p p-Indicator">]</span><span class="w"> </span><span class="c1"># Maps to a list of conda packages</span>
+</span><span id="__span-19-5"><a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a><span class="nt">ros_package</span><span class="p">:</span><span class="w">   </span><span class="c1"># The name of the package in the package.xml</span>
+</span><span id="__span-19-6"><a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a><span class="w">  </span><span class="nt">ros</span><span class="p">:</span><span class="w"> </span><span class="l l-Scalar l-Scalar-Plain">ros_package</span><span class="w"> </span><span class="c1"># Maps to a RoboStack style package name, e.g. `ros2-ros-package`</span>
 </span></code></pre></div>
 <p>Mappings can also select packages by OS (<code>linux</code>, <code>osx</code>, <code>win64</code>, <code>emscripten</code>) or exact subdir:</p>
-<div class="language-yaml highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="nt">example</span><span class="p">:</span>
-</span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="w">  </span><span class="nt">conda</span><span class="p">:</span>
-</span><span id="__span-18-3"><a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="w">    </span><span class="nt">linux</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">primary-package</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">companion-package</span><span class="p p-Indicator">]</span>
-</span><span id="__span-18-4"><a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a><span class="w">    </span><span class="nt">linux-aarch64</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[]</span>
-</span><span id="__span-18-5"><a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a><span class="w">    </span><span class="nt">osx</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">primary-package</span><span class="p p-Indicator">]</span>
+<div class="language-yaml highlight"><pre><span></span><code><span id="__span-20-1"><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="nt">example</span><span class="p">:</span>
+</span><span id="__span-20-2"><a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="w">  </span><span class="nt">conda</span><span class="p">:</span>
+</span><span id="__span-20-3"><a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a><span class="w">    </span><span class="nt">linux</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">primary-package</span><span class="p p-Indicator">,</span><span class="w"> </span><span class="nv">companion-package</span><span class="p p-Indicator">]</span>
+</span><span id="__span-20-4"><a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a><span class="w">    </span><span class="nt">linux-aarch64</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[]</span>
+</span><span id="__span-20-5"><a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a><span class="w">    </span><span class="nt">osx</span><span class="p">:</span><span class="w"> </span><span class="p p-Indicator">[</span><span class="nv">primary-package</span><span class="p p-Indicator">]</span>
 </span></code></pre></div>
 <p>An exact subdir entry takes precedence over the OS entry, including an empty or null entry.
 A missing platform entry, <code>[]</code>, or YAML <code>null</code> means no dependency for that platform; it does not trigger the ROS-name fallback.
@@ -10111,9 +10156,9 @@ The older <code>REQUIRE_GL</code> (<code>libgl-devel</code> on Linux) and <code>
 <p>This default is set to align with conda-forge's switch to Visual Studio 2022 and because <a href="https://learn.microsoft.com/en-us/lifecycle/products/visual-studio-2019">mainstream support for Visual Studio 2019 ended in 2024</a>.
 The <code>vs2022</code> compiler is more widely supported on modern GitHub runners and build environments.</p>
 <p>You can override these defaults by explicitly setting variants using <a href="https://pixi.sh/latest/reference/pixi_manifest/#build-variants-optional"><code>[workspace.build-variants]</code></a> in your <code>pixi.toml</code>:</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="k">[workspace.build-variants]</span>
-</span><span id="__span-19-2"><a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="n">c_compiler</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"vs2019"</span><span class="p">]</span>
-</span><span id="__span-19-3"><a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a><span class="n">cxx_compiler</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"vs2019"</span><span class="p">]</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-21-1"><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="k">[workspace.build-variants]</span>
+</span><span id="__span-21-2"><a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a><span class="n">c_compiler</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"vs2019"</span><span class="p">]</span>
+</span><span id="__span-21-3"><a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a><span class="n">cxx_compiler</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"vs2019"</span><span class="p">]</span>
 </span></code></pre></div>
 <h2 id="build-process">Build Process<a class="headerlink" href="#build-process" title="Permanent link">#</a></h2>
 <p>The ROS backend follows this build process:</p>
@@ -10128,22 +10173,22 @@ The <code>vs2022</code> compiler is more widely supported on modern GitHub runne
 <p>The backend supports different ROS package build types:</p>
 <h3 id="ament_cmake-ros2">ament_cmake (ROS2)<a class="headerlink" href="#ament_cmake-ros2" title="Permanent link">#</a></h3>
 <p>For C++ packages using ament build system:
-<div class="language-xml highlight"><pre><span></span><code><span id="__span-20-1"><a id="__codelineno-20-1" name="__codelineno-20-1" href="#__codelineno-20-1"></a><span class="nt">&lt;export&gt;</span>
-</span><span id="__span-20-2"><a id="__codelineno-20-2" name="__codelineno-20-2" href="#__codelineno-20-2"></a><span class="w">  </span><span class="nt">&lt;build_type&gt;</span>ament_cmake<span class="nt">&lt;/build_type&gt;</span>
-</span><span id="__span-20-3"><a id="__codelineno-20-3" name="__codelineno-20-3" href="#__codelineno-20-3"></a><span class="nt">&lt;/export&gt;</span>
+<div class="language-xml highlight"><pre><span></span><code><span id="__span-22-1"><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="nt">&lt;export&gt;</span>
+</span><span id="__span-22-2"><a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a><span class="w">  </span><span class="nt">&lt;build_type&gt;</span>ament_cmake<span class="nt">&lt;/build_type&gt;</span>
+</span><span id="__span-22-3"><a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a><span class="nt">&lt;/export&gt;</span>
 </span></code></pre></div></p>
 <h3 id="ament_python-ros2">ament_python (ROS2)<a class="headerlink" href="#ament_python-ros2" title="Permanent link">#</a></h3>
 <p>For Python packages using ament build system:
-<div class="language-xml highlight"><pre><span></span><code><span id="__span-21-1"><a id="__codelineno-21-1" name="__codelineno-21-1" href="#__codelineno-21-1"></a><span class="nt">&lt;export&gt;</span>
-</span><span id="__span-21-2"><a id="__codelineno-21-2" name="__codelineno-21-2" href="#__codelineno-21-2"></a><span class="w">  </span><span class="nt">&lt;build_type&gt;</span>ament_python<span class="nt">&lt;/build_type&gt;</span>
-</span><span id="__span-21-3"><a id="__codelineno-21-3" name="__codelineno-21-3" href="#__codelineno-21-3"></a><span class="nt">&lt;/export&gt;</span>
+<div class="language-xml highlight"><pre><span></span><code><span id="__span-23-1"><a id="__codelineno-23-1" name="__codelineno-23-1" href="#__codelineno-23-1"></a><span class="nt">&lt;export&gt;</span>
+</span><span id="__span-23-2"><a id="__codelineno-23-2" name="__codelineno-23-2" href="#__codelineno-23-2"></a><span class="w">  </span><span class="nt">&lt;build_type&gt;</span>ament_python<span class="nt">&lt;/build_type&gt;</span>
+</span><span id="__span-23-3"><a id="__codelineno-23-3" name="__codelineno-23-3" href="#__codelineno-23-3"></a><span class="nt">&lt;/export&gt;</span>
 </span></code></pre></div></p>
 <p>Packages whose <code>setup.cfg</code> does not set <code>install_scripts</code> are installed with pip. Its verbosity follows the build log level: no flag by default, <code>-v</code> with <code>pixi -vv</code>, and <code>-vv</code> with <code>pixi -vvv</code> or more.</p>
 <h3 id="catkin-ros1">catkin (ROS1)<a class="headerlink" href="#catkin-ros1" title="Permanent link">#</a></h3>
 <p>For ROS1 packages using catkin build system:
-<div class="language-xml highlight"><pre><span></span><code><span id="__span-22-1"><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="nt">&lt;export&gt;</span>
-</span><span id="__span-22-2"><a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a><span class="w">  </span><span class="nt">&lt;build_type&gt;</span>catkin<span class="nt">&lt;/build_type&gt;</span>
-</span><span id="__span-22-3"><a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a><span class="nt">&lt;/export&gt;</span>
+<div class="language-xml highlight"><pre><span></span><code><span id="__span-24-1"><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="nt">&lt;export&gt;</span>
+</span><span id="__span-24-2"><a id="__codelineno-24-2" name="__codelineno-24-2" href="#__codelineno-24-2"></a><span class="w">  </span><span class="nt">&lt;build_type&gt;</span>catkin<span class="nt">&lt;/build_type&gt;</span>
+</span><span id="__span-24-3"><a id="__codelineno-24-3" name="__codelineno-24-3" href="#__codelineno-24-3"></a><span class="nt">&lt;/export&gt;</span>
 </span></code></pre></div></p>
 <h2 id="limitations">Limitations<a class="headerlink" href="#limitations" title="Permanent link">#</a></h2>
 <ul>
