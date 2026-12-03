@@ -287,7 +287,7 @@
       "description": "The workspace's metadata information"
     }
   },
-  "$comment": "Generated from `pixi` v0.85.0",
+  "$comment": "Generated from `pixi` v0.86.0",
   "$defs": {
     "Activation": {
       "title": "Activation",

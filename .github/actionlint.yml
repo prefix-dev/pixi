@@ -6,8 +6,6 @@ self-hosted-runner:
     - windows_x64_2025_large
     - namespace-profile-*
     - nscloud-*
-    # Remove once actionlint knows this GitHub-hosted label: https://github.com/rhysd/actionlint/issues/682
-    - ubuntu-26.04
 
 paths:
   .github/workflows/release.yml:
