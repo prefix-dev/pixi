@@ -71,7 +71,10 @@ Accepting risks
 Fixing vulnerabilities
   `pixi audit fix` updates the lock file to fixed releases where possible,
   without editing the manifest or installing anything; run `pixi install`
-  afterwards. It attempts every available fix, also below the threshold and
+  afterwards. If requirements block the fix, `pixi audit fix --upgrade`
+  can change the manifest, starting with affected direct dependencies and
+  then trying a broader upgrade. Add `--dry-run` to preview both files.
+  It attempts every available fix, also below the threshold and
   for Unknown percentiles. `--min-percentile <N>` limits it to percentiles
   of at least N and known exploited vulnerabilities. A fix is applied only
   when the new lock file is audited completely, resolves at least one

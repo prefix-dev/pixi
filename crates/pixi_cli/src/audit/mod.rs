@@ -347,7 +347,7 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
                 args: &args.output,
                 lock_file_path: &session.lock_file_path,
                 lock_file_contents: &session.lock_file_contents,
-                after_fix: false,
+                state: ReportState::Current,
             };
             output.write(&report, &session.policy.policy)?;
             if args.output.format() == Format::Table {
@@ -367,7 +367,14 @@ struct Output<'a> {
     args: &'a OutputArgs,
     lock_file_path: &'a std::path::Path,
     lock_file_contents: &'a str,
-    after_fix: bool,
+    state: ReportState,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReportState {
+    Current,
+    Preview,
+    Applied,
 }
 
 impl Output<'_> {
@@ -410,7 +417,7 @@ impl Output<'_> {
                         colors: console::colors_enabled(),
                         hyperlinks: supports_hyperlinks::on(supports_hyperlinks::Stream::Stdout),
                         all: self.args.all,
-                        after_fix: self.after_fix,
+                        after_fix: self.state != ReportState::Current,
                     },
                 )
             }
@@ -421,7 +428,7 @@ impl Output<'_> {
     fn write_text(&self, text: &str, report: &AuditReport, policy: &Policy) -> miette::Result<()> {
         if let Err(err) = write_stdout(text) {
             let err = miette::miette!("failed to write the report: {err}");
-            return Err(if self.after_fix {
+            return Err(if self.state == ReportState::Applied {
                 err.wrap_err(format!(
                     "the lock file at '{}' was already updated",
                     self.lock_file_path.display()

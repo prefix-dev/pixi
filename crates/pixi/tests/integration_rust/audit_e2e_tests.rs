@@ -514,6 +514,88 @@ async fn fix_writes_nothing_when_the_constrained_solve_fails() {
 
 #[tokio::test]
 #[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn upgrade_previews_and_changes_only_the_affected_direct_requirement() {
+    let workspace = workspace(
+        "[dependencies]\nopenssl = \"==1.0\"\nother = \"==1.0\"\n",
+        &["openssl=1.0", "openssl=2.0", "other=1.0", "other=2.0"],
+    )
+    .await;
+    lock_with(&workspace, &[]).await;
+    let before = snapshot(&workspace.pixi);
+    let url = services(
+        lookup(&[("openssl==1.0", &["BSLK-SSL"])]),
+        vec![fixed_in("BSLK-SSL", "openssl", Some("2.0"))],
+    )
+    .await;
+    audit(&workspace.pixi, &url, &["fix", "--upgrade", "--dry-run"])
+        .await
+        .unwrap();
+    assert_untouched(&workspace.pixi, &before);
+    let unsafe_candidate = services(
+        lookup(&[
+            ("openssl==1.0", &["BSLK-SSL"]),
+            ("openssl==2.0", &["BSLK-NEW"]),
+        ]),
+        vec![
+            fixed_in("BSLK-SSL", "openssl", Some("2.0")),
+            fixed_in("BSLK-NEW", "openssl", None),
+        ],
+    )
+    .await;
+    let error = audit_fails(&workspace.pixi, &unsafe_candidate, &["fix", "--upgrade"]).await;
+    assert!(error.contains("introduces vulnerabilities"), "{error}");
+    assert_untouched(&workspace.pixi, &before);
+    audit(&workspace.pixi, &url, &["fix", "--upgrade"])
+        .await
+        .unwrap();
+    let manifest = fs_err::read_to_string(workspace.pixi.manifest_path()).unwrap();
+    assert!(!manifest.contains("openssl = \"==1.0\""));
+    assert!(manifest.contains("other = \"==1.0\""));
+    assert!(!manifest.contains("[constraints]"));
+    let lock = workspace.pixi.lock_file().await.unwrap();
+    assert!(lock.contains_match_spec("default", workspace.platform, "openssl ==2.0"));
+    assert!(lock.contains_match_spec("default", workspace.platform, "other ==1.0"));
+    assert_no_environments(&workspace.pixi);
+}
+
+#[tokio::test]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn broader_upgrade_can_move_a_pinned_parent_without_adding_a_transitive_requirement() {
+    let workspace = workspace_with(
+        "[dependencies]\napp = \"==1.0\"\n",
+        &["app=1.0", "app=2.0", "openssl=1.0", "openssl=2.0"],
+        &[("app=1.0", "openssl ==1.0"), ("app=2.0", "openssl ==2.0")],
+        &[],
+    )
+    .await;
+    lock_with(&workspace, &[]).await;
+    let before = snapshot(&workspace.pixi);
+    let url = services(
+        lookup(&[("openssl==1.0", &["BSLK-SSL"])]),
+        vec![fixed_in("BSLK-SSL", "openssl", Some("2.0"))],
+    )
+    .await;
+    audit(&workspace.pixi, &url, &["fix"])
+        .await
+        .expect_err("parent pins vulnerable dependency");
+    audit(&workspace.pixi, &url, &["fix", "--upgrade", "--dry-run"])
+        .await
+        .unwrap();
+    assert_untouched(&workspace.pixi, &before);
+    audit(&workspace.pixi, &url, &["fix", "--upgrade"])
+        .await
+        .unwrap();
+    let manifest = fs_err::read_to_string(workspace.pixi.manifest_path()).unwrap();
+    assert!(!manifest.contains("openssl"));
+    assert_ne!(manifest.as_bytes(), before.0);
+    let lock = workspace.pixi.lock_file().await.unwrap();
+    assert!(lock.contains_match_spec("default", workspace.platform, "app ==2.0"));
+    assert!(lock.contains_match_spec("default", workspace.platform, "openssl ==2.0"));
+    assert_no_environments(&workspace.pixi);
+}
+
+#[tokio::test]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
 async fn fix_follows_release_branches_per_environment() {
     let workspace = workspace(
         r#"

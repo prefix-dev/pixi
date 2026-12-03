@@ -698,6 +698,22 @@ pub enum UpdateLockFileError {
     Write(#[from] WriteLockFileError),
 }
 
+impl UpdateLockFileError {
+    /// Whether changing dependency requirements could make this solve succeed.
+    /// Infrastructure and package metadata errors must not trigger a broader upgrade.
+    pub fn is_unsatisfiable(&self) -> bool {
+        match self {
+            Self::SolveConda(SolveCondaEnvironmentError::SolveFailed { source, .. }) => {
+                matches!(source.as_ref(), SolvePixiEnvironmentError::SolveError(err) if matches!(err.as_ref(), rattler_solve::SolveError::Unsolvable(_)))
+            }
+            Self::SolvePypi { source, .. } => {
+                matches!(source.inner(), SolveError::NoSolution { .. })
+            }
+            _ => false,
+        }
+    }
+}
+
 /// An error that occurs when the PyPI dependencies of an environment cannot be
 /// solved on this machine.
 #[derive(Debug, Error, Diagnostic)]
