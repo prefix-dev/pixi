@@ -24,7 +24,7 @@ EPSS percentile
   that your project is exploited. A low percentile does not mean safe.
   Unknown means EPSS has no score, for example for advisories without a CVE.
 
-Known exploited
+Exploited in the wild
   CISA's Known Exploited Vulnerabilities catalog lists the CVE as exploited
   in the wild. Shown in red and always listed first.
 
