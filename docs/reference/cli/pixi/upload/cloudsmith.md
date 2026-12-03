@@ -31,5 +31,8 @@ pixi upload cloudsmith [OPTIONS] --owner <OWNER> --repo <REPO>
 - <a id="arg---force" href="#arg---force">`--force`</a>
 :  Force overwrite existing packages
 <br>**env**: `CLOUDSMITH_FORCE`
+- <a id="arg---skip-existing" href="#arg---skip-existing">`--skip-existing (-s)`</a>
+:  Skip upload if package already exists
+<br>**env**: `CLOUDSMITH_SKIP_EXISTING`
 
 --8<-- "docs/reference/cli/pixi/upload/cloudsmith_extender:example"
