@@ -125,7 +125,8 @@ impl GenerateRecipe for CMakeGenerator {
             extra_args: config.extra_args.clone(),
             verbose: pixi_build_backend::cli::build_tool_verbosity_flag().is_some(),
         }
-        .render();
+        .render()
+        .into_diagnostic()?;
 
         *generated_recipe
             .recipe

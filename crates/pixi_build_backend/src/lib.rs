@@ -8,6 +8,7 @@ pub mod package_dependency;
 pub mod protocol;
 pub mod rattler_build_integration;
 pub mod server;
+pub mod shell_quote;
 pub mod specs_conversion;
 
 pub mod cache;

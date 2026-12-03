@@ -228,7 +228,8 @@ impl GenerateRecipe for RGenerator {
             extra_args: config.extra_args.clone(),
             has_native_code,
         }
-        .render();
+        .render()
+        .into_diagnostic()?;
 
         *generated_recipe
             .recipe
