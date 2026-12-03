@@ -229,10 +229,7 @@ fn rustls_certificates_for_mode(
 pub fn reqwest_client_builder(
     config: Option<&Config>,
 ) -> Result<reqwest::ClientBuilder, ReqwestClientError> {
-    let mut builder = Client::builder()
-        .pool_max_idle_per_host(DEFAULT_REQWEST_IDLE_PER_HOST)
-        .user_agent(DEFAULT_REQWEST_USER_AGENT.as_str())
-        .read_timeout(DEFAULT_REQWEST_TIMEOUT_SEC);
+    let mut builder = base_client_builder(config)?;
 
     #[cfg_attr(
         not(any(feature = "native-tls", feature = "rustls")),
@@ -256,6 +253,18 @@ pub fn reqwest_client_builder(
             builder = builder.tls_certs_only(certs.to_reqwest_certs());
         }
     }
+
+    Ok(builder)
+}
+
+/// The client settings that don't depend on the TLS root certificates.
+fn base_client_builder(
+    config: Option<&Config>,
+) -> Result<reqwest::ClientBuilder, ReqwestClientError> {
+    let mut builder = Client::builder()
+        .pool_max_idle_per_host(DEFAULT_REQWEST_IDLE_PER_HOST)
+        .user_agent(DEFAULT_REQWEST_USER_AGENT.as_str())
+        .read_timeout(DEFAULT_REQWEST_TIMEOUT_SEC);
 
     let proxies = config
         .map(|c| c.get_proxies())
@@ -415,14 +424,27 @@ impl LazyReqwestClient {
 
         let builder =
             reqwest_client_builder(Some(config))?.danger_accept_invalid_certs(tls_no_verify);
+        // The rustls platform verifier fails to build when the system has no
+        // root certificates. Fall back to trusting no roots, so HTTPS requests
+        // fail certificate verification instead of pixi aborting.
+        let builder_without_roots = base_client_builder(Some(config))?
+            .tls_certs_only(std::iter::empty::<reqwest::Certificate>())
+            .danger_accept_invalid_certs(tls_no_verify);
 
         Ok(Self {
             client: Arc::new(LazyLock::new(Box::new(move || {
                 let start = Instant::now();
-                let client = builder
-                    .danger_accept_invalid_certs(tls_no_verify)
-                    .build()
-                    .expect("failed to create reqwest Client");
+                let client = builder.build().unwrap_or_else(|err| {
+                    // reqwest's own message is only "builder error".
+                    let reason = std::error::Error::source(&err)
+                        .map_or_else(|| err.to_string(), ToString::to_string);
+                    tracing::error!(
+                        "failed to load the TLS root certificates, HTTPS requests will fail: {reason}"
+                    );
+                    builder_without_roots
+                        .build()
+                        .expect("failed to create reqwest Client")
+                });
                 tracing::debug!("instantiating reqwest Client took {:?}", start.elapsed());
                 client
             }))),
