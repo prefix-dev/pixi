@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
 use std::str::FromStr;
 
 use clap::Parser;
@@ -26,6 +25,7 @@ use rattler_conda_types::{
 use crate::{
     cli_config::{ScriptWorkspaceConfig, script_lock_file_usage},
     cli_interface::{CliInterface, cli_workspace_context},
+    shared::stdout::{self, StdoutError},
 };
 
 /// An error from a `pixi workspace platform` subcommand.
@@ -133,8 +133,9 @@ pub enum PlatformCommandError {
     #[error("failed to serialize the platforms as JSON")]
     Json(#[source] serde_json::Error),
 
-    #[error("failed to write the platform list")]
-    Write(#[source] std::io::Error),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Stdout(#[from] StdoutError),
 }
 
 impl From<PlatformError> for PlatformCommandError {
@@ -914,7 +915,7 @@ async fn execute_list(
             .map(|p| p.name().as_str())
             .collect::<Vec<_>>()
             .join(" ");
-        return write_stdout(&format!("{names}\n"));
+        return Ok(stdout::println(names)?);
     }
 
     let host = workspace.detect_host_with_all_detectors().await?;
@@ -943,7 +944,7 @@ async fn execute_list(
             "platforms": platforms,
         });
         let json = serde_json::to_string_pretty(&value).map_err(PlatformCommandError::Json)?;
-        return write_stdout(&format!("{json}\n"));
+        return Ok(stdout::println(json)?);
     }
 
     let mut output = format_autodetected_host(&machine);
@@ -954,19 +955,7 @@ async fn execute_list(
         ));
     }
     output.push_str(&format_workspace_platform_rows(workspace, &machine));
-    write_stdout(&output)
-}
-
-/// Writes `output` to stdout, treating a closed pipe (`| head`) as success
-/// and any other failure, such as a full disk, as an error.
-fn write_stdout(output: &str) -> Result<(), PlatformCommandError> {
-    let mut stdout = std::io::stdout().lock();
-    pixi_utils::io::ignore_broken_pipe(
-        stdout
-            .write_all(output.as_bytes())
-            .and_then(|()| stdout.flush()),
-    )
-    .map_err(PlatformCommandError::Write)
+    Ok(stdout::print(&output)?)
 }
 
 /// Renders the rows under the `Platforms:` header: every workspace platform

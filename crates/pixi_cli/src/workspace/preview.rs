@@ -1,10 +1,9 @@
-use std::{io::Write, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::{
     Parser,
     builder::{PossibleValuesParser, TypedValueParser},
 };
-use miette::IntoDiagnostic;
 use pixi_api::WorkspaceContext;
 use pixi_core::{Workspace, WorkspaceLocatorError};
 use pixi_manifest::KnownPreviewFlag;
@@ -105,9 +104,8 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         .await?),
         Command::List => {
             let workspace_ctx = cli_workspace_context(located?);
-            let mut stdout = std::io::stdout();
             for flag in workspace_ctx.preview_flags().await {
-                pixi_utils::io::ignore_broken_pipe(writeln!(stdout, "{flag}")).into_diagnostic()?;
+                crate::shared::stdout::println(flag)?;
             }
             Ok(())
         }

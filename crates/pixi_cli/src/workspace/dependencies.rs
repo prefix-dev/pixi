@@ -1,4 +1,4 @@
-use std::{io::Write, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::Parser;
 use indexmap::IndexMap;
@@ -192,8 +192,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             } else {
                 format_workspace_dependencies(dependencies)?
             };
-            pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{output}"))
-                .into_diagnostic()?;
+            crate::shared::stdout::println(output)?;
             Ok(())
         }
         Command::Remove(remove_args) => {

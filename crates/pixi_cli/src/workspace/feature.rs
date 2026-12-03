@@ -1,10 +1,7 @@
-use std::io::Write;
-
 use clap::Parser;
 use fancy_display::FancyDisplay;
 use indexmap::IndexMap;
 use itertools::Itertools;
-use miette::IntoDiagnostic;
 use pixi_manifest::{Feature, FeatureName};
 
 use crate::{cli_config::WorkspaceConfig, cli_interface::cli_workspace_context};
@@ -64,8 +61,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             } else {
                 format_feature_list(&features)
             };
-            pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{output}"))
-                .into_diagnostic()?;
+            crate::shared::stdout::println(output)?;
         }
         Command::Remove(args) => {
             workspace_ctx.remove_feature(&args.feature).await?;

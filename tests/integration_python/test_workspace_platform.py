@@ -1575,7 +1575,7 @@ def test_list_reports_stdout_write_failures(
             text=True,
         )
     assert result.returncode == ExitCode.FAILURE
-    assert "failed to write the platform list" in result.stderr
+    assert "failed to write to stdout" in result.stderr
 
 
 def test_list_shows_platform_virtual_packages(pixi: Path, tmp_pixi_workspace: Path) -> None:

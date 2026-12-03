@@ -260,7 +260,7 @@ pub async fn execute() -> miette::Result<ExitCode> {
         Err(error) => {
             set_console_colors(None);
             let exit_code = process_exit::exit_code_from_code(error.exit_code());
-            pixi_utils::io::ignore_broken_pipe(error.print()).into_diagnostic()?;
+            crate::shared::stdout::ignore_broken_pipe(error.print()).into_diagnostic()?;
             return Ok(exit_code);
         }
     };

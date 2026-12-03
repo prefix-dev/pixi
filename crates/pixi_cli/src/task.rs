@@ -389,7 +389,7 @@ fn print_tasks(
     }
 
     let mut stdout = std::io::stdout();
-    pixi_utils::io::ignore_broken_pipe(
+    crate::shared::stdout::ignore_broken_pipe(
         stdout
             .write_all(output.as_bytes())
             .and_then(|()| stdout.flush()),
@@ -442,8 +442,7 @@ async fn list_tasks(
             .dedup()
             .map(|name| name.as_str())
             .join(" ");
-        pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{unformatted}"))
-            .into_diagnostic()?;
+        crate::shared::stdout::println(unformatted)?;
 
         return Ok(());
     }
@@ -532,8 +531,7 @@ async fn print_tasks_json(
 
     let json_string =
         serde_json::to_string_pretty(&env_feature_task_map).expect("Failed to serialize tasks");
-    pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{json_string}"))
-        .into_diagnostic()?;
+    crate::shared::stdout::println(json_string)?;
 
     Ok(())
 }

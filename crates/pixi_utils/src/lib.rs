@@ -5,7 +5,6 @@ pub mod diagnostic;
 mod environment_fingerprint;
 mod environment_lock;
 pub mod indicatif;
-pub mod io;
 pub mod prefix;
 mod prefix_guard;
 pub mod reproducible;

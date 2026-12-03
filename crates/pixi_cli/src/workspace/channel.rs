@@ -188,7 +188,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         Command::List(args) => {
             let environments = workspace_ctx.list_channel().await;
             for (env_name, channels) in environments {
-                let _ = pixi_utils::io::ignore_broken_pipe(writeln!(
+                let _ = crate::shared::stdout::ignore_broken_pipe(writeln!(
                     std::io::stdout(),
                     "{} {}",
                     console::style("Environment:").bold().bright(),
@@ -196,7 +196,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                 ));
 
                 for channel in channels {
-                    let _ = pixi_utils::io::ignore_broken_pipe(writeln!(
+                    let _ = crate::shared::stdout::ignore_broken_pipe(writeln!(
                         std::io::stdout(),
                         "- {}",
                         if args.urls {

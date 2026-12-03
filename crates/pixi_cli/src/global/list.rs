@@ -1,5 +1,3 @@
-use std::io::Write;
-
 use clap::Parser;
 use fancy_display::FancyDisplay;
 use human_bytes::human_bytes;
@@ -154,7 +152,7 @@ fn print_environments_json(environments: &[GlobalEnvironment]) -> miette::Result
 
 /// Write a line to stdout, treating a closed pipe as a normal end of output
 fn write_stdout(line: &str) -> miette::Result<()> {
-    pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{line}")).into_diagnostic()
+    Ok(crate::shared::stdout::println(line)?)
 }
 
 fn format_mapping(mapping: &GlobalExposedMapping) -> Item {
@@ -288,7 +286,7 @@ fn print_specific_global_environment(
         packages_to_output.sort_by(|a, b| a.name.cmp(&b.name));
     }
 
-    pixi_utils::io::ignore_broken_pipe(print_package_table(packages_to_output))
+    crate::shared::stdout::ignore_broken_pipe(print_package_table(packages_to_output))
         .into_diagnostic()?;
 
     Ok(())
