@@ -229,6 +229,10 @@ fn rustls_certificates_for_mode(
 pub fn reqwest_client_builder(
     config: Option<&Config>,
 ) -> Result<reqwest::ClientBuilder, ReqwestClientError> {
+    #[cfg_attr(
+        not(any(feature = "native-tls", feature = "rustls")),
+        allow(unused_mut)
+    )]
     let mut builder = base_client_builder(config)?;
 
     #[cfg_attr(

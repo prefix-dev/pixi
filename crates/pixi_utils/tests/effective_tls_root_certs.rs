@@ -6,9 +6,13 @@
 //! concurrently.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
-use pixi_config::{Config, TlsRootCerts};
+#[cfg(target_os = "linux")]
+use pixi_config::Config;
+use pixi_config::TlsRootCerts;
+#[cfg(target_os = "linux")]
+use pixi_utils::reqwest::LazyReqwestClient;
 use pixi_utils::{
-    reqwest::{LazyReqwestClient, default_tls_root_certs, effective_tls_root_certs},
+    reqwest::{default_tls_root_certs, effective_tls_root_certs},
     tls::Certificates,
 };
 
