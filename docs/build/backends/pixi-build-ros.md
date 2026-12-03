@@ -74,7 +74,7 @@ Note that you need to specify the `ros2-` prefix (`ros-<distro>-` for ROS 1) whe
 !!! note "Migrating from `ros-<distro>-` names"
     Earlier versions of the backend named ROS 2 packages `ros-<distro>-<name>`.
     By default the backend also builds each ROS 2 package as `ros-<distro>-<name>`, with the same contents as `ros2-<name>`, so such entries in your `pixi.toml` keep working.
-    Both packages install the same files, so use only one of the two names in an environment.
+    Both packages install the same files, so they conflict: an environment that asks for both names fails to solve.
     [`package-name-mode`](#package-name-mode) selects which names are built.
     New entries should use `ros2-<name>`, e.g. `ros2-my-ros-package` instead of `ros-jazzy-my-ros-package`.
     RoboStack builds its ROS 2 packages for macOS 14 or newer, so on macOS add `[system-requirements]` with `macos = "14.0"` to your workspace.
@@ -265,7 +265,7 @@ Which names ROS 2 packages are built under, like `package_name_mode` in RoboStac
 
 - `new`: only `ros2-<name>`.
 - `legacy`: only `ros-<distro>-<name>`.
-- `both`: two packages with the same contents, `ros2-<name>` and `ros-<distro>-<name>`. Each depends on ROS packages under its own naming, and neither depends on the other, so an environment should use only one of the names.
+- `both`: two packages with the same contents, `ros2-<name>` and `ros-<distro>-<name>`. Each depends on ROS packages under its own naming, and neither depends on the other. They install the same files, so each constrains the other away, and an environment can only have one of them.
 
 ROS 1 packages are always named `ros-<distro>-<name>`.
 

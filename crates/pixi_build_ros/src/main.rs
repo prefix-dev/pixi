@@ -16,11 +16,12 @@ use pixi_build_backend::tools::BackendIdentifier;
 use pixi_build_ros::config::RosBackendConfig;
 use rattler_build_jinja::Variable;
 use rattler_build_recipe::stage0::{
-    About, Build, ConditionalList, Inherit, MultiOutputRecipe, Output, PackageMetadata,
-    PackageOutput, Recipe, RecipeMetadata, Script, SingleOutputRecipe, Value,
+    About, Build, ConditionalList, Inherit, Item, MultiOutputRecipe, Output, PackageMetadata,
+    PackageOutput, Recipe, RecipeMetadata, Requirements, Script, SerializableMatchSpec,
+    SingleOutputRecipe, Value,
 };
 use rattler_build_types::NormalizedKey;
-use rattler_conda_types::{ChannelUrl, Subdir};
+use rattler_conda_types::{ChannelUrl, SourcePackageName, Subdir};
 
 use pixi_build_backend::cli::build_tool_verbosity_flag;
 use pixi_build_ros::build_script::{
@@ -444,9 +445,12 @@ fn resolve_distro(config: &RosBackendConfig, channels: &[ChannelUrl]) -> miette:
 /// Unlike RoboStack's compatibility package, the `ros-<distro>-<name>`
 /// output doesn't depend on `ros2-<name>`: each output is a complete package,
 /// so a dependency on either name resolves without referring to the other
-/// output of the source. Both contain the same files, so an environment
-/// should use only one name.
-fn with_legacy_name(recipe: SingleOutputRecipe, legacy: SingleOutputRecipe) -> Recipe {
+/// output of the source. Both contain the same files, so each output
+/// constrains the other's name away: an environment can't install both.
+fn with_legacy_name(mut recipe: SingleOutputRecipe, mut legacy: SingleOutputRecipe) -> Recipe {
+    excludes(&mut recipe.requirements, &legacy.package.name);
+    excludes(&mut legacy.requirements, &recipe.package.name);
+
     let output = |name, requirements, build| {
         Output::Package(Box::new(PackageOutput {
             package: PackageMetadata {
@@ -479,6 +483,26 @@ fn with_legacy_name(recipe: SingleOutputRecipe, legacy: SingleOutputRecipe) -> R
             output(legacy.package.name, legacy.requirements, legacy.build),
         ],
     }))
+}
+
+/// Adds a run constraint that no version of `name` can satisfy, so the
+/// package can't be installed alongside `name`.
+///
+/// It is a constraint rather than a dependency, so pixi never builds or
+/// fetches `name` for it, even though `name` is an output of the same source.
+fn excludes(requirements: &mut Requirements, name: &Value<SourcePackageName>) {
+    let Some(name) = name.as_concrete() else {
+        return;
+    };
+    let spec = SerializableMatchSpec::from(format!("{name} <0a0").as_str());
+    requirements.run_constraints = ConditionalList::new(
+        requirements
+            .run_constraints
+            .iter()
+            .cloned()
+            .chain([Item::Value(Value::new_concrete(spec, None))])
+            .collect(),
+    );
 }
 
 #[tokio::main]
@@ -530,9 +554,6 @@ mod tests {
     use std::path::PathBuf;
 
     use pixi_build_types::ProjectModel;
-    use rattler_conda_types::{SourcePackageName, Subdir};
-
-    use rattler_build_recipe::stage0::{Item, SerializableMatchSpec};
 
     use super::*;
 
@@ -823,21 +844,29 @@ mod tests {
                     .await
                     .unwrap()
                     .recipe;
-                // Each output's name and the first ROS package it runs with,
-                // other than the distro mutex, whose name doesn't change.
-                let describe =
-                    |name: &SourcePackageName, run: &ConditionalList<SerializableMatchSpec>| {
-                        let first_ros_run = run
-                            .iter()
-                            .map(|item| serde_yaml::to_string(item).unwrap().trim().to_string())
-                            .find(|spec| spec.starts_with("ros") && !spec.contains("distro-mutex"))
-                            .unwrap();
-                        format!("{name} (run: {first_ros_run})")
-                    };
+                // Each output's name, the first ROS package it runs with,
+                // other than the distro mutex, whose name doesn't change, and
+                // its run constraints.
+                let describe = |name: &SourcePackageName, requirements: &Requirements| {
+                    let spec = |item| serde_yaml::to_string(item).unwrap().trim().to_string();
+                    let first_ros_run = requirements
+                        .run
+                        .iter()
+                        .map(spec)
+                        .find(|spec| spec.starts_with("ros") && !spec.contains("distro-mutex"))
+                        .unwrap();
+                    let constraints = requirements
+                        .run_constraints
+                        .iter()
+                        .map(spec)
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    format!("{name} (run: {first_ros_run}; constrains: [{constraints}])")
+                };
                 match recipe {
                     Recipe::SingleOutput(recipe) => vec![describe(
                         recipe.package.name.as_concrete().unwrap(),
-                        &recipe.requirements.run,
+                        &recipe.requirements,
                     )],
                     Recipe::MultiOutput(recipe) => recipe
                         .outputs
@@ -845,7 +874,7 @@ mod tests {
                         .map(|output| match output {
                             Output::Package(output) => describe(
                                 output.package.name.as_concrete().unwrap(),
-                                &output.requirements.run,
+                                &output.requirements,
                             ),
                             Output::Staging(_) => panic!("unexpected staging output"),
                         })
@@ -855,13 +884,13 @@ mod tests {
         };
 
         insta::assert_yaml_snapshot!(generate("humble", None).await, @r#"
-        - "ros2-demo-nodes-cpp (run: ros2-example-interfaces)"
-        - "ros-humble-demo-nodes-cpp (run: ros-humble-example-interfaces)"
+        - "ros2-demo-nodes-cpp (run: ros2-example-interfaces; constrains: [ros-humble-demo-nodes-cpp <0a0])"
+        - "ros-humble-demo-nodes-cpp (run: ros-humble-example-interfaces; constrains: [ros2-demo-nodes-cpp <0a0])"
         "#);
-        insta::assert_yaml_snapshot!(generate("humble", Some(PackageNameMode::New)).await, @r#"- "ros2-demo-nodes-cpp (run: ros2-example-interfaces)""#);
-        insta::assert_yaml_snapshot!(generate("humble", Some(PackageNameMode::Legacy)).await, @r#"- "ros-humble-demo-nodes-cpp (run: ros-humble-example-interfaces)""#);
+        insta::assert_yaml_snapshot!(generate("humble", Some(PackageNameMode::New)).await, @r#"- "ros2-demo-nodes-cpp (run: ros2-example-interfaces; constrains: [])""#);
+        insta::assert_yaml_snapshot!(generate("humble", Some(PackageNameMode::Legacy)).await, @r#"- "ros-humble-demo-nodes-cpp (run: ros-humble-example-interfaces; constrains: [])""#);
         // ROS 1 packages only have `ros-<distro>-<name>`.
-        insta::assert_yaml_snapshot!(generate("noetic", Some(PackageNameMode::Both)).await, @r#"- "ros-noetic-demo-nodes-cpp (run: ros-noetic-example-interfaces)""#);
+        insta::assert_yaml_snapshot!(generate("noetic", Some(PackageNameMode::Both)).await, @r#"- "ros-noetic-demo-nodes-cpp (run: ros-noetic-example-interfaces; constrains: [])""#);
     }
 
     /// Helper to generate a recipe from a package.xml fixture.

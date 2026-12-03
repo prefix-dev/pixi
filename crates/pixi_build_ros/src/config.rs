@@ -62,7 +62,7 @@ pub enum PackageNameMode {
     /// Only `ros-<distro>-<name>`.
     Legacy,
     /// Both, as two packages with the same contents. They install the same
-    /// files, so an environment should only depend on one of them.
+    /// files, so each constrains the other away.
     #[default]
     Both,
 }
