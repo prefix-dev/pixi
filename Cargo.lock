@@ -6057,7 +6057,7 @@ dependencies = [
 
 [[package]]
 name = "pixi-build-cmake"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "async-trait",
  "fs-err",
@@ -6083,7 +6083,7 @@ dependencies = [
 
 [[package]]
 name = "pixi-build-mojo"
-version = "0.2.9"
+version = "0.2.10"
 dependencies = [
  "async-trait",
  "fs-err",
@@ -6107,7 +6107,7 @@ dependencies = [
 
 [[package]]
 name = "pixi-build-python"
-version = "0.8.8"
+version = "0.8.9"
 dependencies = [
  "async-trait",
  "fs-err",
@@ -6137,7 +6137,7 @@ dependencies = [
 
 [[package]]
 name = "pixi-build-r"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "async-trait",
  "fs-err",
@@ -6161,7 +6161,7 @@ dependencies = [
 
 [[package]]
 name = "pixi-build-rattler-build"
-version = "0.4.8"
+version = "0.4.9"
 dependencies = [
  "async-trait",
  "fs-err",
@@ -6185,7 +6185,7 @@ dependencies = [
 
 [[package]]
 name = "pixi-build-ros"
-version = "0.7.7"
+version = "0.8.0"
 dependencies = [
  "async-trait",
  "fs-err",
@@ -6217,7 +6217,7 @@ dependencies = [
 
 [[package]]
 name = "pixi-build-rust"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "async-trait",
  "cargo_toml",
