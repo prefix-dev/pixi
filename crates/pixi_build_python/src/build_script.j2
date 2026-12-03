@@ -3,7 +3,7 @@
     "--no-deps",
     "--no-build-isolation",
     "--no-index"
-] + extra_args + (["--editable"] if editable else [])
+] + (extra_args | map("quote_arg") | list) + (["--editable"] if editable else [])
 -%}
 
 {% if build_platform == "windows" -%}
@@ -13,11 +13,11 @@
 {% endif -%}
 
 {% if installer == "uv" -%}
-uv pip install --python "{{ PYTHON }}" --reinstall {{ OPTIONS }} "{{ manifest_root }}"
+uv pip install --python "{{ PYTHON }}" --reinstall {{ OPTIONS }} {{ manifest_root | quote_literal }}
 {% elif build_platform == "windows" -%}
-"{{ PYTHON }}" -m pip install --force-reinstall {{ OPTIONS }} "{{ manifest_root }}"
+"{{ PYTHON }}" -m pip install --force-reinstall {{ OPTIONS }} {{ manifest_root | quote_literal }}
 {% else %}
-"{{ PYTHON }}" -m pip install --force-reinstall {{ OPTIONS }} "{{ manifest_root }}"
+"{{ PYTHON }}" -m pip install --force-reinstall {{ OPTIONS }} {{ manifest_root | quote_literal }}
 {% endif -%}
 
 {% if build_platform == "windows" -%}

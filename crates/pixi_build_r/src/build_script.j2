@@ -19,7 +19,7 @@
 {%- set install_args = [
     "--library=" ~ LIBRARY_DIR,
     "--no-lock",
-] + extra_args
+] + (extra_args | map("quote_arg") | list)
 -%}
 
 {# Output version information for debugging #}
@@ -39,7 +39,7 @@ mkdir -p "{{ LIBRARY_DIR }}"
 {% endif %}
 
 {# Run R CMD INSTALL #}
-{{ R_CMD }} INSTALL {{ install_args | join(" " ~ LINE_CONT ~ "\n    ") }} "{{ source_dir }}"
+{{ R_CMD }} INSTALL {{ install_args | join(" " ~ LINE_CONT ~ "\n    ") }} {{ source_dir | quote_literal }}
 
 {# Check for errors #}
 {% if is_cmd_exe -%}

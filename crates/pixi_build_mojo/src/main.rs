@@ -289,6 +289,7 @@ mod tests {
     use crate::config::{MojoBinConfig, MojoPkgConfig};
     use fs_err as fs;
     use indexmap::IndexMap;
+    use pixi_build_backend::shell_quote::Shell;
     use rattler_build_recipe::stage0::Item;
 
     use super::*;
@@ -484,11 +485,11 @@ mod tests {
             "script should not change directory:\n{script}"
         );
         assert!(
-            script.contains(&format!("\"{bin_path}\"")),
+            script.contains(&Shell::Bash.quote_literal(&bin_path).unwrap()),
             "script should use absolute bin path:\n{script}"
         );
         assert!(
-            script.contains(&format!("\"{pkg_path}\"")),
+            script.contains(&Shell::Bash.quote_literal(&pkg_path).unwrap()),
             "script should use absolute pkg path:\n{script}"
         );
     }

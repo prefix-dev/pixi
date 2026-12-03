@@ -43,9 +43,9 @@ esac
 {% endif %}
 {% for bin in bins %}
 "$MOJO_COMPILER" build "${mojo_build_args[@]}" \
-    {{ bin.extra_args | join(" ") }} \
-    "{{ bin.path }}" \
-    -o "{{ library_prefix }}/bin/{{ bin.name }}"
+    {{ (bin.extra_args or []) | map("quote_arg") | join(" ") }} \
+    {{ bin.path | quote_literal }} \
+    -o "{{ library_prefix }}/bin/"{{ bin.name | quote_literal }}
 {% endfor %}
 {% endif %}
 
@@ -60,5 +60,5 @@ else
     MOJO_PKG_EXT=mojopkg
 fi
 mkdir -p {{ library_prefix }}/lib/mojo
-"$MOJO_COMPILER" $MOJO_PKG_CMD {{ pkg.extra_args | join(" ") }} "{{ pkg.path }}" -o {{ library_prefix }}/lib/mojo/{{ pkg.name }}.$MOJO_PKG_EXT
+"$MOJO_COMPILER" $MOJO_PKG_CMD {{ (pkg.extra_args or []) | map("quote_arg") | join(" ") }} {{ pkg.path | quote_literal }} -o "{{ library_prefix }}/lib/mojo/"{{ pkg.name | quote_literal }}".$MOJO_PKG_EXT"
 {% endif %}
