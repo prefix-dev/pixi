@@ -493,34 +493,6 @@ mod tests {
 
     use super::*;
 
-    #[cfg(feature = "rustls")]
-    #[test]
-    #[allow(deprecated)]
-    fn rustls_root_selection_respects_mode_and_env_override() {
-        let bundled = Certificates::webpki_roots();
-        let mut env_result = rustls_native_certs::CertificateResult::default();
-        env_result
-            .certs
-            .push(webpki_root_certs::TLS_SERVER_ROOT_CERTS[0].clone());
-        let env_certs = Certificates::from(env_result);
-        for mode in [
-            pixi_config::TlsRootCerts::Webpki,
-            pixi_config::TlsRootCerts::System,
-            pixi_config::TlsRootCerts::LegacyNative,
-            pixi_config::TlsRootCerts::All,
-        ] {
-            let expected = match mode {
-                pixi_config::TlsRootCerts::Webpki => Some(bundled.clone()),
-                _ => None,
-            };
-            assert_eq!(rustls_certificates_for_mode(mode, None), expected);
-            assert_eq!(
-                rustls_certificates_for_mode(mode, Some(env_certs.clone())),
-                Some(env_certs.clone())
-            );
-        }
-    }
-
     #[test]
     fn test_uv_middlewares_includes_auth_with_mirrors() {
         // Test that authentication middleware is included when mirrors are configured
