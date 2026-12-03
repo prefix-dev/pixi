@@ -1,3 +1,6 @@
+// Tests may use `miette::Report`.
+#![allow(clippy::disallowed_types, clippy::disallowed_macros)]
+
 use std::sync::Once;
 
 mod add_tests;

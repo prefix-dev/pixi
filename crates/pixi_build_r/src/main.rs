@@ -1,3 +1,6 @@
+// This crate is an edge of the error handling, where errors become `miette::Report`s.
+#![allow(clippy::disallowed_types, clippy::disallowed_macros)]
+
 mod build_script;
 mod config;
 mod metadata;
@@ -225,7 +228,8 @@ impl GenerateRecipe for RGenerator {
             extra_args: config.extra_args.clone(),
             has_native_code,
         }
-        .render();
+        .render()
+        .into_diagnostic()?;
 
         *generated_recipe
             .recipe

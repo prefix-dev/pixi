@@ -1368,7 +1368,7 @@ mod immutable_identifier_tests {
         );
 
         let mut alias = ChannelConfig::default_with_root_dir(PathBuf::from("/workspace"));
-        alias.channel_alias = Url::parse("https://mirror.invalid/").unwrap();
+        alias.channel_alias = Url::parse("https://mirror.invalid/").unwrap().into();
         assert_ne!(
             baseline,
             identifier_in(&spec(), &[], &alias),

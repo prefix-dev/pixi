@@ -19,6 +19,7 @@ offline) because `--locked` satisfiability is exactly what it verifies.
 from __future__ import annotations
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -1555,6 +1556,26 @@ def test_list_json(pixi: Path, tmp_pixi_workspace: Path) -> None:
     assert payload["platforms"][0].get("is_autodetected") is True
     names = [p["name"] for p in payload["platforms"][1:]]
     assert "linux-64" in names and "osx-arm64" in names
+
+
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+@pytest.mark.parametrize("flags", [[], ["--json"], ["--machine-readable"]])
+def test_list_reports_stdout_write_failures(
+    pixi: Path, tmp_pixi_workspace: Path, flags: list[str]
+) -> None:
+    """Unlike a closed pipe, a stdout that cannot be written to is an error."""
+    _seed_workspace(tmp_pixi_workspace)
+    with open("/dev/full", "w") as full:
+        result = subprocess.run(
+            [pixi, "workspace", "platform", "list", *flags],
+            check=False,
+            cwd=tmp_pixi_workspace,
+            stdout=full,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    assert result.returncode == ExitCode.FAILURE
+    assert "failed to write to stdout" in result.stderr
 
 
 def test_list_shows_platform_virtual_packages(pixi: Path, tmp_pixi_workspace: Path) -> None:

@@ -2,7 +2,6 @@ use std::{collections::HashSet, path::PathBuf};
 
 use clap::Parser;
 use itertools::Itertools;
-use miette::{Context, IntoDiagnostic};
 use pep508_rs::{ExtraName, PackageName};
 use pixi_core::workspace::Environment;
 use pixi_manifest::{
@@ -15,6 +14,7 @@ use rattler_conda_types::{
 };
 use rattler_lock::{CondaPackageData, LockFile, LockedPackage, PypiPackageData, UrlOrPath};
 
+use super::ExportError;
 use crate::cli_config::ScriptWorkspaceConfig;
 
 #[derive(Debug, Default, Parser)]
@@ -152,7 +152,7 @@ fn build_env_yaml(
     config: &ChannelConfig,
     name: String,
     include_pypi: bool,
-) -> miette::Result<EnvironmentYaml> {
+) -> Result<EnvironmentYaml, ExportError> {
     let channels =
         channels_with_nodefaults(environment.channels().into_iter().cloned().collect_vec());
     let mut env_yaml = rattler_conda_types::EnvironmentYaml {
@@ -170,7 +170,10 @@ fn build_env_yaml(
         if let Some(nameless_spec) = pixi_spec
             .clone()
             .try_into_nameless_match_spec(config)
-            .into_diagnostic()?
+            .map_err(|source| ExportError::DependencySpec {
+                name: name.as_source().to_string(),
+                source,
+            })?
         {
             let spec = MatchSpec::from_nameless(nameless_spec, name.clone().into());
             env_yaml
@@ -276,14 +279,11 @@ fn build_env_yaml_from_lock_file(
     lock_file: &LockFile,
     name: String,
     include_pypi: bool,
-) -> miette::Result<EnvironmentYaml> {
+) -> Result<EnvironmentYaml, ExportError> {
     let env_name = environment.name().as_str();
-    let lock_file_env = lock_file.environment(env_name).ok_or_else(|| {
-        miette::miette!(
-            help = "Run `pixi lock` (or another command that updates the lock file) first.",
-            "environment '{env_name}' not found in the lock file"
-        )
-    })?;
+    let lock_file_env = lock_file
+        .environment(env_name)
+        .ok_or_else(|| ExportError::EnvironmentNotLocked(environment.name().clone()))?;
 
     let channels =
         channels_with_nodefaults(environment.channels().into_iter().cloned().collect_vec());
@@ -297,21 +297,17 @@ fn build_env_yaml_from_lock_file(
     // handle that `Environment::packages` expects, by matching on the
     // workspace-side platform name.
     let platform_name = platform.name();
+    let not_locked = || ExportError::PlatformNotLocked {
+        platform: platform_name.to_string(),
+        environment: env_name.to_string(),
+    };
     let lock_platform = lock_file_env
         .platforms()
         .find(|p| p.name().as_str() == platform_name.as_str())
-        .ok_or_else(|| {
-            miette::miette!(
-                help = "Run `pixi lock` to update the lock file for this platform.",
-                "platform '{platform_name}' not found in the lock file for environment '{env_name}'"
-            )
-        })?;
-    let packages = lock_file_env.packages(lock_platform).ok_or_else(|| {
-        miette::miette!(
-            help = "Run `pixi lock` to update the lock file for this platform.",
-            "platform '{platform_name}' not found in the lock file for environment '{env_name}'"
-        )
-    })?;
+        .ok_or_else(not_locked)?;
+    let packages = lock_file_env
+        .packages(lock_platform)
+        .ok_or_else(not_locked)?;
 
     // Editable status is a manifest-level property: a pypi dependency is
     // editable when the workspace requests it (pixi.toml `editable = true`),
@@ -337,10 +333,12 @@ fn build_env_yaml_from_lock_file(
                     version = pr.version,
                     build = pr.build,
                 );
-                let spec = MatchSpec::from_str(&spec_str, ParseStrictness::Lenient)
-                    .into_diagnostic()
-                    .with_context(|| {
-                        format!("failed to build a match spec for locked package {spec_str}")
+                let spec =
+                    MatchSpec::from_str(&spec_str, ParseStrictness::Lenient).map_err(|source| {
+                        ExportError::LockedMatchSpec {
+                            spec: spec_str.clone(),
+                            source,
+                        }
                     })?;
                 env_yaml
                     .dependencies
@@ -438,18 +436,13 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let lock_file = if args.from_lock_file {
         let lock_file_path = workspace.lock_file_path();
         if !lock_file_path.is_file() {
-            miette::bail!(
-                help = "Run `pixi lock` (or another command that updates the lock file) first.",
-                "no lock file found at '{}'",
-                lock_file_path.display(),
-            );
+            return Err(ExportError::NoLockFile(lock_file_path).into());
         }
         Some(
-            LockFile::from_path(&lock_file_path)
-                .into_diagnostic()
-                .with_context(|| {
-                    format!("failed to read lock file at '{}'", lock_file_path.display())
-                })?,
+            LockFile::from_path(&lock_file_path).map_err(|source| ExportError::ReadLockFile {
+                path: lock_file_path.clone(),
+                source: Box::new(source),
+            })?,
         )
     } else {
         None
@@ -487,16 +480,18 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             .platforms
             .iter()
             .find(|p| p.subdir() == subdir)
-            .ok_or_else(|| {
-                miette::miette!("workspace does not define a platform with subdir '{subdir}'")
-            })?,
+            .ok_or(ExportError::UnknownSubdir(subdir))?,
         None => selection
             .as_ref()
             .map(|selection| selection.platform())
             .ok_or_else(|| {
-                miette::miette!(
-                    "no platform supported by environment '{}' matches the current system",
-                    environment.name()
+                // Rerun the selection to get its error, which explains the
+                // platforms the lock file rules out.
+                ExportError::UnsupportedPlatform(
+                    environment
+                        .select_platform(&environment.host(), selection_lock)
+                        .err()
+                        .unwrap_or_else(|| Box::new(environment.unsupported_platform_error())),
                 )
             })?,
     };
@@ -520,8 +515,10 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     if let Some(output_path) = args.output_path {
         env_yaml
             .to_path(output_path.as_path())
-            .into_diagnostic()
-            .with_context(|| "failed to write environment YAML")?;
+            .map_err(|source| ExportError::Write {
+                path: output_path.clone(),
+                source,
+            })?;
     } else {
         println!("{}", env_yaml.to_yaml_string());
     }
@@ -863,7 +860,10 @@ mod tests {
             environment.name().as_str().to_string(),
             true,
         );
-        assert!(result.is_err());
+        assert!(
+            matches!(result, Err(ExportError::PlatformNotLocked { .. })),
+            "{result:?}"
+        );
     }
 
     #[test]

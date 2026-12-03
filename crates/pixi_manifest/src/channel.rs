@@ -31,6 +31,33 @@ impl PrioritizedChannel {
             })
             .map(|prioritized_channel| &prioritized_channel.channel)
     }
+
+    /// Returns this channel with the metadata that `requested` specifies,
+    /// keeping the metadata that `requested` omits.
+    pub(crate) fn merge_metadata(&self, requested: &PrioritizedChannel) -> PrioritizedChannel {
+        PrioritizedChannel {
+            channel: self.channel.clone(),
+            priority: requested.priority.or(self.priority),
+            exclude_newer: requested.exclude_newer.or(self.exclude_newer),
+        }
+    }
+}
+
+/// The identity of a channel when editing a `channels` list: URLs compare
+/// without a trailing slash in their path, paths and names by equality.
+// TODO: move this into rattler_conda_types as a normalization on
+// `NamedChannelOrUrl`, whose `as_str` already ignores a trailing slash but
+// whose `Eq`/`Hash` do not.
+pub(crate) fn channel_identity(channel: &NamedChannelOrUrl) -> NamedChannelOrUrl {
+    match channel {
+        NamedChannelOrUrl::Url(url) => {
+            let mut url = url.clone();
+            let path = url.path().trim_end_matches('/').to_string();
+            url.set_path(&path);
+            NamedChannelOrUrl::Url(url)
+        }
+        _ => channel.clone(),
+    }
 }
 
 impl From<NamedChannelOrUrl> for PrioritizedChannel {

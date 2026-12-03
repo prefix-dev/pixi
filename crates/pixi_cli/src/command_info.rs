@@ -146,7 +146,7 @@ pub fn execute_external_command(args: Vec<String>) -> miette::Result<ExitCode> {
             .styles(styles)
             .error(clap::error::ErrorKind::InvalidSubcommand, message);
         let exit_code = process_exit::exit_code_from_code(error.exit_code());
-        pixi_utils::io::ignore_broken_pipe(error.print()).into_diagnostic()?;
+        crate::shared::stdout::ignore_broken_pipe(error.print()).into_diagnostic()?;
         Ok(exit_code)
     }
 }

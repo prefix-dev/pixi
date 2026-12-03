@@ -262,6 +262,7 @@ The path to the Mojo file that contains a `main` function. If not specified:
 - **Default**: `[]`
 
 Additional command-line arguments to pass to the Mojo compiler when building this binary.
+Each entry is quoted and passed to the Mojo compiler as a single argument, so write each flag as its own entry; environment variables such as `$PREFIX` are still expanded.
 
 ```toml
 [[package.build.config.bins]]
@@ -317,6 +318,7 @@ path = "greetings"
 - **Default**: `[]`
 
 Additional command-line arguments to pass to the Mojo compiler when building this package.
+Each entry is quoted and passed to the Mojo compiler as a single argument, so write each flag as its own entry; environment variables such as `$PREFIX` are still expanded.
 
 ```toml
 [package.build.config.pkg]

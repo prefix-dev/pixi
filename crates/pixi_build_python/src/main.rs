@@ -1,3 +1,6 @@
+// This crate is an edge of the error handling, where errors become `miette::Report`s.
+#![allow(clippy::disallowed_types, clippy::disallowed_macros)]
+
 mod build_script;
 mod config;
 mod metadata;
@@ -429,7 +432,8 @@ impl GenerateRecipe for PythonGenerator {
             manifest_root: manifest_root.clone(),
             verbosity_flag: pixi_build_backend::cli::build_tool_verbosity_flag(),
         }
-        .render();
+        .render()
+        .into_diagnostic()?;
 
         // Convert the is_noarch boolean to the NoArchType value
         let noarch_kind = if is_noarch {

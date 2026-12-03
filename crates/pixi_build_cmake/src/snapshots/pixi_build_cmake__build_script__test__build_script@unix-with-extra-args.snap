@@ -21,7 +21,7 @@ if [ ! -f "build.ninja" ]; then
         -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
         -DBUILD_SHARED_LIBS=ON \
         ${PYTHON_ARG:+"$PYTHON_ARG"} \
-        test-arg
+        "test-arg"
 fi
 
 cmake --build . --target install

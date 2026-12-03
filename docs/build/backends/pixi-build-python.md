@@ -255,6 +255,7 @@ installer = "pip"
 
 Extra arguments to pass to the selected installer (`uv` by default, or `pip` if selected).
 A use-case could be [`pip`'s `--config-settings` parameter](https://pip.pypa.io/en/stable/cli/pip_install/#cmdoption-C).
+Each entry is quoted and passed to the installer as a single argument, so write each flag as its own entry; environment variables such as `$PREFIX` (or `%PREFIX%` on Windows) are still expanded.
 
 ```toml
 [package.build.config]

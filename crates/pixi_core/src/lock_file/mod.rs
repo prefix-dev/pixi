@@ -16,7 +16,7 @@ pub use install_subset::{FilteredPackages, InstallSubset};
 pub use package_identifier::PypiPackageIdentifier;
 use pixi_install_pypi::LockedPypiRecord;
 use pixi_record::PixiRecord;
-pub use pixi_uv_context::UvResolutionContext;
+pub use pixi_uv_context::{UvResolutionContext, UvResolutionContextError};
 pub use rattler_lock::Verbatim;
 pub use records_by_name::{
     HasNameVersion, PixiRecordsByName, PypiRecordsByName, UnresolvedPixiRecordsByName,

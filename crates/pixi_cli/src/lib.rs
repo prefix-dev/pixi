@@ -7,6 +7,8 @@
 //! - The [`Command`] enum defines the top-level commands available.
 //! - The [`execute_command`] function matches on [`Command`] and calls the corresponding logic.
 #![deny(clippy::dbg_macro, clippy::unwrap_used)]
+// This crate is an edge of the error handling, where errors become `miette::Report`s.
+#![allow(clippy::disallowed_types, clippy::disallowed_macros)]
 
 use clap::builder::styling::{AnsiColor, Color, Style};
 use clap::{CommandFactory, Parser, ValueEnum};
@@ -258,7 +260,7 @@ pub async fn execute() -> miette::Result<ExitCode> {
         Err(error) => {
             set_console_colors(None);
             let exit_code = process_exit::exit_code_from_code(error.exit_code());
-            pixi_utils::io::ignore_broken_pipe(error.print()).into_diagnostic()?;
+            crate::shared::stdout::ignore_broken_pipe(error.print()).into_diagnostic()?;
             return Ok(exit_code);
         }
     };

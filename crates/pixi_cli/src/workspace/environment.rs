@@ -1,9 +1,6 @@
-use std::io::Write;
-
 use clap::Parser;
 use fancy_display::FancyDisplay;
 use itertools::Itertools;
-use miette::IntoDiagnostic;
 use pixi_consts::consts;
 use pixi_manifest::EnvironmentName;
 use pixi_manifest::HasFeaturesIter;
@@ -90,16 +87,10 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             let envs = workspace_ctx.list_environments().await;
             if list_args.machine_readable {
                 let names = envs.iter().map(|e| e.name().as_str()).join(" ");
-                pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{names}"))
-                    .into_diagnostic()?;
+                crate::shared::stdout::println(names)?;
                 return Ok(());
             }
-            pixi_utils::io::ignore_broken_pipe(writeln!(
-                std::io::stdout(),
-                "{}",
-                format_environment_list(&envs)
-            ))
-            .into_diagnostic()?;
+            crate::shared::stdout::println(format_environment_list(&envs))?;
         }
         Command::Add(args) => {
             workspace_ctx

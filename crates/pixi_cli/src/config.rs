@@ -11,7 +11,6 @@ use pixi_toml_edit::{insert_array_element, push_array_element, remove_entry, ups
 use rattler_conda_types::{ChannelUrl, NamedChannelOrUrl};
 use serde_json::Value as JsonValue;
 use std::{
-    io::Write,
     iter::once,
     path::{Path, PathBuf},
     str::FromStr,
@@ -248,8 +247,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             if out.is_empty() {
                 eprintln!("Configuration not set");
             }
-            pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{out}"))
-                .into_diagnostic()?;
+            crate::shared::stdout::println(out)?;
         }
         Subcommand::Prepend(args) => {
             alter_config(
@@ -346,7 +344,7 @@ fn global_source_contains_path(source: &GlobalConfigSource, path: &Path) -> bool
     match source {
         GlobalConfigSource::Search => pixi_config::config_search_locations()
             .iter()
-            .any(|location| same_config_path(&location.path, path)),
+            .any(|location| same_config_path(location.path.as_path(), path)),
         GlobalConfigSource::File(source_path) => same_config_path(source_path, path),
         GlobalConfigSource::None => false,
     }
@@ -397,7 +395,10 @@ async fn determine_config_write_destination(
     }
 
     if common_args.system {
-        return Ok((pixi_config::config_path_system(), None));
+        return Ok((
+            pixi_config::config_path_system().as_path().to_path_buf(),
+            None,
+        ));
     }
 
     if common_args.shared {

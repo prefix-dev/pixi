@@ -1,3 +1,6 @@
+// This crate is an edge of the error handling, where errors become `miette::Report`s.
+#![allow(clippy::disallowed_types, clippy::disallowed_macros)]
+
 mod build_script;
 mod config;
 mod metadata;
@@ -165,7 +168,8 @@ impl GenerateRecipe for RustGenerator {
             is_bash: !Subdir::current().unwrap_or(Subdir::NoArch).is_windows(),
             verbosity_flag: pixi_build_backend::cli::build_tool_verbosity_flag(),
         }
-        .render();
+        .render()
+        .into_diagnostic()?;
 
         sccache_secrets.extend(model.secrets.iter().cloned());
         let secrets = sccache_secrets.into_iter().collect();
@@ -288,7 +292,7 @@ mod tests {
             .cloned()
             .collect::<Vec<String>>()
             .join("\n");
-        assert!(content_str.contains("--bin rattler-build"));
+        assert!(content_str.contains(r#""--bin" "rattler-build""#));
     }
 
     #[test]

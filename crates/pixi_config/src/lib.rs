@@ -15,7 +15,8 @@ use rattler_conda_types::{
 };
 use rattler_config::config::{CommonConfig, ConfigBase};
 pub use rattler_config::locations::{
-    ConfigLayer, ConfigLocation, shared_system_config_path, shared_user_config_paths,
+    ConfigLayer, ConfigLocation, ConfigPath, SystemConfigError, SystemConfigPath,
+    shared_system_config_path, shared_user_config_paths,
 };
 
 mod detector_decisions;
@@ -155,18 +156,17 @@ static NETFS_REDIRECT_WARNED: LazyLock<Mutex<HashSet<CacheKind>>> =
 static GLOBAL_CACHE_CONFIG: LazyLock<CacheConfig> = LazyLock::new(|| Config::load_global().cache);
 
 /// Merges the config files at `locations`, lowest precedence first, skipping
-/// missing ones. A file that fails to load is an error, or, if `lenient`, is
-/// logged and skipped.
+/// missing ones and untrusted system-wide ones. A file that fails to load is
+/// an error, or, if `lenient`, is logged and skipped.
 fn merge_locations(locations: Vec<ConfigLocation>, lenient: bool) -> Result<Config, ConfigError> {
     let mut config = Config::default();
     for location in locations {
-        let loaded = match location.layer {
-            ConfigLayer::Shared => Config::from_shared_path(&location.path),
-            ConfigLayer::Tool => Config::from_path(&location.path),
-        };
-        match loaded {
+        match Config::from_location(&location) {
             Ok(c) => config = config.merge_config(c),
             Err(ConfigError::FileNotFound(_)) => (),
+            // Anyone who can plant an untrusted file must not be able to stop
+            // pixi from running for everybody else.
+            Err(e @ ConfigError::Untrusted(_)) => log_skipped(e),
             Err(e) if lenient => log_skipped(e),
             Err(e) => return Err(e),
         }
@@ -986,6 +986,10 @@ impl DetachedEnvironments {
     // enabled via a boolean), so workspace-level `[cache.detached-environments]`
     // overrides are honored. Callers should use
     // [`Config::detached_environments_dir`] rather than calling this directly.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "typed together with the config refactor, see #6707"
+    )]
     fn path(&self, cache: &CacheConfig) -> miette::Result<Option<PathBuf>> {
         let resolved_self = self.resolve_path()?;
         match resolved_self {
@@ -1767,6 +1771,9 @@ pub enum ConfigError {
     FileNotFound(PathBuf),
     #[error("failed to read config file")]
     ReadError(#[source] std::io::Error),
+    #[error("ignoring system-wide config file")]
+    #[diagnostic(help("only an administrator may create or modify a system-wide config file"))]
+    Untrusted(#[source] SystemConfigError),
     #[error("failed to parse config file '{}'", .1.display())]
     #[diagnostic(help("{FIX_CONFIG_HELP}"))]
     ParseError(#[source] ParseConfigError, PathBuf),
@@ -1868,7 +1875,7 @@ impl Config {
     pub fn for_tests() -> Self {
         let mut config = Config::default();
         // Use prefix.dev as the default channel alias
-        config.channel_config.channel_alias = Url::parse("https://prefix.dev").unwrap();
+        config.channel_config.channel_alias = Url::parse("https://prefix.dev").unwrap().into();
 
         // Use conda-forge as the default channel
         config.default_channels = vec![NamedChannelOrUrl::Name("conda-forge".into())];
@@ -1957,19 +1964,46 @@ impl Config {
     ///
     /// I/O errors or parsing errors
     pub fn from_path(path: &Path) -> Result<Config, ConfigError> {
-        tracing::debug!("Loading config from {}", path.display());
-        let s = match fs_err::read_to_string(path) {
-            Ok(content) => content,
-            Err(e)
-                if e.kind() == std::io::ErrorKind::NotFound
-                    || e.kind() == std::io::ErrorKind::NotADirectory =>
-            {
-                return Err(ConfigError::FileNotFound(path.to_path_buf()));
-            }
-            Err(e) => return Err(ConfigError::ReadError(e)),
-        };
+        Self::from_location(&ConfigLocation {
+            path: ConfigPath::User(path.to_path_buf()),
+            layer: ConfigLayer::Tool,
+        })
+    }
 
-        let (mut config, unused_keys) = Config::from_toml(&s, Some(path))
+    /// Load the configuration file at `location`, parsed according to its
+    /// layer.
+    ///
+    /// # Errors
+    ///
+    /// I/O errors, parsing errors, or [`ConfigError::Untrusted`] for a
+    /// system-wide file that other users than administrators can modify
+    fn from_location(location: &ConfigLocation) -> Result<Config, ConfigError> {
+        let path = location.path.as_path();
+        tracing::debug!("Loading config from {}", path.display());
+        let content = match &location.path {
+            ConfigPath::User(user) => fs_err::read_to_string(user),
+            ConfigPath::System(system) => match system.read_trusted() {
+                Ok(content) => Ok(content),
+                Err(SystemConfigError::Io(error)) => Err(error),
+                Err(error @ SystemConfigError::Untrusted { .. }) => {
+                    return Err(ConfigError::Untrusted(error));
+                }
+            },
+        };
+        let content = content.map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
+                ConfigError::FileNotFound(path.to_path_buf())
+            }
+            _ => ConfigError::ReadError(error),
+        })?;
+        match location.layer {
+            ConfigLayer::Shared => Self::parse_shared(&content, path),
+            ConfigLayer::Tool => Self::parse_tool(&content, path),
+        }
+    }
+
+    fn parse_tool(s: &str, path: &Path) -> Result<Config, ConfigError> {
+        let (mut config, unused_keys) = Config::from_toml(s, Some(path))
             .map_err(|e| ConfigError::ParseError(e, path.to_path_buf()))?;
 
         if !unused_keys.is_empty() {
@@ -2014,19 +2048,14 @@ impl Config {
     ///
     /// I/O errors or parsing errors
     pub fn from_shared_path(path: &Path) -> Result<Config, ConfigError> {
-        tracing::debug!("Loading shared config from {}", path.display());
-        let s = match fs_err::read_to_string(path) {
-            Ok(content) => content,
-            Err(e)
-                if e.kind() == std::io::ErrorKind::NotFound
-                    || e.kind() == std::io::ErrorKind::NotADirectory =>
-            {
-                return Err(ConfigError::FileNotFound(path.to_path_buf()));
-            }
-            Err(e) => return Err(ConfigError::ReadError(e)),
-        };
+        Self::from_location(&ConfigLocation {
+            path: ConfigPath::User(path.to_path_buf()),
+            layer: ConfigLayer::Shared,
+        })
+    }
 
-        let (base, unused_keys) = ConfigBase::<Config>::from_toml_str_shared(&s)
+    fn parse_shared(s: &str, path: &Path) -> Result<Config, ConfigError> {
+        let (base, unused_keys) = ConfigBase::<Config>::from_toml_str_shared(s)
             .map_err(|e| ConfigError::ParseError(e.into(), path.to_path_buf()))?;
 
         // `rattler_config` folds the deprecated `tls-root-certs` spellings
@@ -2079,7 +2108,10 @@ impl Config {
     ///
     /// I/O errors or parsing errors
     pub fn try_load_system() -> Result<Config, ConfigError> {
-        Self::from_path(&config_path_system())
+        Self::from_location(&ConfigLocation {
+            path: ConfigPath::System(config_path_system()),
+            layer: ConfigLayer::Tool,
+        })
     }
 
     /// Load the system-wide config layer: the shared file with the pixi file
@@ -2438,6 +2470,10 @@ impl Config {
     /// Resolve the detached-environments directory for this config, honoring
     /// this config's `[cache]` settings when the directory has to be derived.
     /// Returns `None` when detached-environments is disabled.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "typed together with the config refactor, see #6707"
+    )]
     pub fn detached_environments_dir(&self) -> miette::Result<Option<PathBuf>> {
         self.detached_environments().path(&self.cache)
     }
@@ -3042,15 +3078,9 @@ impl Config {
     /// The configuration shared with other rattler-based tools alone: the
     /// shared system file with the shared user files on top.
     pub fn load_shared() -> Config {
-        let mut config = Config::default();
-        for path in std::iter::once(shared_system_config_path()).chain(shared_user_config_paths()) {
-            match Config::from_shared_path(&path) {
-                Ok(loaded) => config = config.merge_config(loaded),
-                Err(ConfigError::FileNotFound(_)) => (),
-                Err(e) => log_skipped(e),
-            }
-        }
-        config
+        let mut shared = vec![ConfigPath::System(shared_system_config_path())];
+        shared.extend(user_paths(shared_user_config_paths()));
+        merge_locations(layer_locations(shared, Vec::new()), true).unwrap_or_default()
     }
 
     /// Save the config to the given path.
@@ -3113,7 +3143,7 @@ impl Config {
 }
 
 /// Returns the path to the system-level pixi config file.
-pub fn config_path_system() -> PathBuf {
+pub fn config_path_system() -> SystemConfigPath {
     // TODO: the base_path for Windows is currently hardcoded, it should be
     // determined via the system API to support general volume label
     #[cfg(target_os = "windows")]
@@ -3121,7 +3151,7 @@ pub fn config_path_system() -> PathBuf {
     #[cfg(not(target_os = "windows"))]
     let base_path = PathBuf::from("/etc");
 
-    base_path.join(consts::CONFIG_DIR).join(consts::CONFIG_FILE)
+    SystemConfigPath::new(base_path.join(consts::CONFIG_DIR).join(consts::CONFIG_FILE))
 }
 
 /// Returns the path(s) to the global pixi config file.
@@ -3183,8 +3213,8 @@ fn user_config_write_path_from(
 pub fn config_search_locations() -> Vec<ConfigLocation> {
     let mut locations = system_config_locations();
     locations.extend(layer_locations(
-        shared_user_config_paths(),
-        config_path_global(),
+        user_paths(shared_user_config_paths()),
+        user_paths(config_path_global()),
     ));
     locations
 }
@@ -3194,16 +3224,20 @@ pub fn config_search_locations() -> Vec<ConfigLocation> {
 /// ([`config_path_system`]) on top.
 pub fn system_config_locations() -> Vec<ConfigLocation> {
     layer_locations(
-        vec![shared_system_config_path()],
-        vec![config_path_system()],
+        vec![ConfigPath::System(shared_system_config_path())],
+        vec![ConfigPath::System(config_path_system())],
     )
+}
+
+fn user_paths(paths: Vec<PathBuf>) -> Vec<ConfigPath> {
+    paths.into_iter().map(ConfigPath::User).collect()
 }
 
 /// Pair up the shared and pixi files of one level, shared first so that the
 /// pixi file wins. A path in both is only visited as a pixi file, which
 /// accepts a superset of the shared keys.
-fn layer_locations(shared: Vec<PathBuf>, tool: Vec<PathBuf>) -> Vec<ConfigLocation> {
-    let shared: Vec<PathBuf> = shared
+fn layer_locations(shared: Vec<ConfigPath>, tool: Vec<ConfigPath>) -> Vec<ConfigLocation> {
+    let shared: Vec<ConfigPath> = shared
         .into_iter()
         .filter(|path| !tool.contains(path))
         .collect();
@@ -4133,8 +4167,8 @@ UNUSED = "unused"
             .filter(|location| location.layer == ConfigLayer::Tool)
             .map(|location| location.path.clone())
             .collect();
-        let expected: Vec<_> = std::iter::once(config_path_system())
-            .chain(config_path_global())
+        let expected: Vec<_> = std::iter::once(ConfigPath::System(config_path_system()))
+            .chain(user_paths(config_path_global()))
             .collect();
         assert_eq!(pixi_paths, expected);
 
@@ -4143,8 +4177,11 @@ UNUSED = "unused"
         let layers: Vec<_> = locations.iter().map(|location| location.layer).collect();
         assert_eq!(layers[0], ConfigLayer::Shared);
         assert_eq!(layers[1], ConfigLayer::Tool);
-        assert_eq!(locations[0].path, shared_system_config_path());
-        assert_eq!(locations[1].path, config_path_system());
+        assert_eq!(
+            locations[0].path,
+            ConfigPath::System(shared_system_config_path())
+        );
+        assert_eq!(locations[1].path, ConfigPath::System(config_path_system()));
 
         let user_layers = &layers[2..];
         let first_pixi = user_layers
@@ -4187,16 +4224,12 @@ UNUSED = "unused"
         fs_err::write(&selected, "tls-no-verify = false\n").unwrap();
 
         let locations = match layer {
-            ConfigLayer::Shared => layer_locations(candidates, Vec::new()),
-            ConfigLayer::Tool => layer_locations(Vec::new(), candidates),
+            ConfigLayer::Shared => layer_locations(user_paths(candidates), Vec::new()),
+            ConfigLayer::Tool => layer_locations(Vec::new(), user_paths(candidates)),
         };
         let mut config = Config::default();
         for location in locations {
-            let loaded = match location.layer {
-                ConfigLayer::Shared => Config::from_shared_path(&location.path),
-                ConfigLayer::Tool => Config::from_path(&location.path),
-            };
-            match loaded {
+            match Config::from_location(&location) {
                 Ok(loaded) => config = config.merge_config(loaded),
                 Err(ConfigError::FileNotFound(_)) => {}
                 Err(error) => panic!("{error}"),
