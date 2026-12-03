@@ -9923,7 +9923,8 @@ Build on a machine matching the package's target platform.</p>
 <li><strong>Type</strong>: <code>Array&lt;String&gt;</code></li>
 <li><strong>Default</strong>: <code>[]</code></li>
 </ul>
-<p>Additional command-line arguments to pass to the Mojo compiler when building this binary.</p>
+<p>Additional command-line arguments to pass to the Mojo compiler when building this binary.
+Each entry is quoted and passed to the Mojo compiler as a single argument, so write each flag as its own entry; environment variables such as <code>$PREFIX</code> are still expanded.</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="k">[[package.build.config.bins]]</span>
 </span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="n">extra-args</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"-I"</span><span class="p">,</span><span class="w"> </span><span class="s2">"special-thing"</span><span class="p">]</span>
 </span></code></pre></div>
@@ -9970,7 +9971,8 @@ command. If not specified, the name defaults to the project name.</p>
 <li><strong>Type</strong>: <code>Array&lt;String&gt;</code></li>
 <li><strong>Default</strong>: <code>[]</code></li>
 </ul>
-<p>Additional command-line arguments to pass to the Mojo compiler when building this package.</p>
+<p>Additional command-line arguments to pass to the Mojo compiler when building this package.
+Each entry is quoted and passed to the Mojo compiler as a single argument, so write each flag as its own entry; environment variables such as <code>$PREFIX</code> are still expanded.</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="k">[package.build.config.pkg]</span>
 </span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="n">extra-args</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"-I"</span><span class="p">,</span><span class="w"> </span><span class="s2">"special-thing"</span><span class="p">]</span>
 </span></code></pre></div>

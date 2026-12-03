@@ -10147,7 +10147,8 @@ Adding <code>pip</code> to the dependencies no longer has this effect; set <code
 <li><strong>Target Merge Behavior</strong>: <code>Overwrite</code> - Platform-specific globs completely replace base globs</li>
 </ul>
 <p>Extra arguments to pass to the selected installer (<code>uv</code> by default, or <code>pip</code> if selected).
-A use-case could be <a href="https://pip.pypa.io/en/stable/cli/pip_install/#cmdoption-C"><code>pip</code>'s <code>--config-settings</code> parameter</a>.</p>
+A use-case could be <a href="https://pip.pypa.io/en/stable/cli/pip_install/#cmdoption-C"><code>pip</code>'s <code>--config-settings</code> parameter</a>.
+Each entry is quoted and passed to the installer as a single argument, so write each flag as its own entry; environment variables such as <code>$PREFIX</code> (or <code>%PREFIX%</code> on Windows) are still expanded.</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="k">[package.build.config]</span>
 </span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="n">extra-args</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"-Cbuilddir=mybuilddir"</span><span class="p">]</span>
 </span></code></pre></div>

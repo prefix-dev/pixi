@@ -9801,7 +9801,8 @@ This is the tracking issue to fix this in <a href="https://github.com/prefix-dev
 <li><strong>Default</strong>: <code>[]</code></li>
 <li><strong>Target Merge Behavior</strong>: <code>Overwrite</code> - Platform-specific arguments completely replace base arguments</li>
 </ul>
-<p>Additional command-line arguments to pass to the <code>cargo install</code> command. These arguments are appended to the cargo command that builds and installs your project.</p>
+<p>Additional command-line arguments to pass to the <code>cargo install</code> command. These arguments are appended to the cargo command that builds and installs your project.
+Each entry is quoted and passed to <code>cargo install</code> as a single argument, so write each flag as its own entry; environment variables such as <code>$PREFIX</code> (or <code>%PREFIX%</code> on Windows) are still expanded.</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">[package.build.config]</span>
 </span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">extra-args</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span>
 </span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">    </span><span class="s2">"--features"</span><span class="p">,</span><span class="w"> </span><span class="s2">"serde,tokio"</span><span class="p">,</span>
