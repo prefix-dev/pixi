@@ -78,7 +78,12 @@ Note that you need to specify the `ros2-` prefix (`ros-<distro>-` for ROS 1) whe
     A dependency in a package's `pixi.toml` under either name replaces the `package.xml` dependency under the other, in both packages.
     [`package-name-mode`](#package-name-mode) selects which names are built.
     New entries should use `ros2-<name>`, e.g. `ros2-my-ros-package` instead of `ros-jazzy-my-ros-package`.
-    RoboStack builds its ROS 2 packages for macOS 14 or newer, so on macOS add `[system-requirements]` with `macos = "14.0"` to your workspace.
+    RoboStack builds its ROS 2 packages for macOS 14 or newer, so declare `macos = "14.0"` on your workspace's macOS [platforms](../../workspace/multi_platform_configuration.md#declared-detected-and-required-virtual-packages):
+
+    ```toml
+    [workspace]
+    platforms = ["linux-64", { subdir = "osx-arm64", macos = "14.0" }]
+    ```
 
 
 ### Automatic Metadata Detection
