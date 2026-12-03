@@ -60,6 +60,49 @@ def test_pixi_broken_output_pipe(pixi: Path) -> None:
     assert error_result.returncode == ExitCode.INCORRECT_USAGE
 
 
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--list"],
+        ["completion", "--shell", "bash"],
+        ["workspace", "requires-pixi", "get"],
+        ["workspace", "channel", "list"],
+        ["workspace", "activation", "list"],
+    ],
+)
+def test_stdout_write_failures(pixi: Path, tmp_pixi_workspace: Path, args: list[str]) -> None:
+    """A closed pipe ends the output quietly; any other write failure is an error."""
+    tmp_pixi_workspace.joinpath("pixi.toml").write_text(EMPTY_BOILERPLATE_PROJECT)
+
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    try:
+        closed = subprocess.run(
+            [pixi, *args],
+            cwd=tmp_pixi_workspace,
+            stdout=write_fd,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+    finally:
+        os.close(write_fd)
+    assert closed.returncode == ExitCode.SUCCESS, closed.stderr
+
+    with open("/dev/full", "w") as full:
+        result = subprocess.run(
+            [pixi, *args],
+            cwd=tmp_pixi_workspace,
+            stdout=full,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+    assert result.returncode == ExitCode.FAILURE
+    assert "failed to write to stdout" in result.stderr
+
+
 @pytest.mark.slow
 def test_project_commands(pixi: Path, tmp_pixi_workspace: Path) -> None:
     manifest_path = tmp_pixi_workspace / "pixi.toml"

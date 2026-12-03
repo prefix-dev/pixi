@@ -1,5 +1,3 @@
-use std::io::Write;
-
 use clap::Parser;
 use fancy_display::FancyDisplay;
 use miette::IntoDiagnostic;
@@ -188,16 +186,14 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         Command::List(args) => {
             let environments = workspace_ctx.list_channel().await;
             for (env_name, channels) in environments {
-                let _ = crate::shared::stdout::ignore_broken_pipe(writeln!(
-                    std::io::stdout(),
+                crate::shared::stdout::println(format_args!(
                     "{} {}",
                     console::style("Environment:").bold().bright(),
                     env_name.fancy_display()
-                ));
+                ))?;
 
                 for channel in channels {
-                    let _ = crate::shared::stdout::ignore_broken_pipe(writeln!(
-                        std::io::stdout(),
+                    crate::shared::stdout::println(format_args!(
                         "- {}",
                         if args.urls {
                             channel
@@ -208,7 +204,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                         } else {
                             channel.to_string()
                         }
-                    ));
+                    ))?;
                 }
             }
             Ok(())
