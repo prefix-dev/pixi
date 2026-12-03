@@ -28,15 +28,26 @@ def _prepare_ros_workspace(build_data: Path, tmp_pixi_workspace: Path) -> Path:
     return tmp_pixi_workspace
 
 
+def _ros2_artifact(output_dir: Path) -> Path:
+    """The single `ros2-<name>` artifact of a published ROS 2 package.
+
+    The workspace's packages set `package-name-mode = "new"`, so each builds
+    one package.
+    """
+    built_packages = list(output_dir.glob("*.conda"))
+    assert len(built_packages) == 1 and built_packages[0].name.startswith("ros2-"), (
+        f"expected a single ros2- artifact, got {built_packages}"
+    )
+    return built_packages[0]
+
+
 def _publish(pixi: Path, manifest_path: Path, output_dir: Path) -> Path:
-    """Publish the package and return its single artifact."""
+    """Publish the package and return its `ros2-<name>` artifact."""
     output_dir.mkdir(parents=True, exist_ok=True)
     verify_cli_command(
         [pixi, "publish", "--target-dir", str(output_dir), "--path", manifest_path],
     )
-    built_packages = list(output_dir.glob("*.conda"))
-    assert len(built_packages) == 1, f"expected a single artifact, got {built_packages}"
-    return built_packages[0]
+    return _ros2_artifact(output_dir)
 
 
 @pytest.mark.slow
@@ -65,14 +76,14 @@ def test_ros_packages_build(
             if CURRENT_PLATFORM == "win-64"
             else "lib/navigator_py/navigator"
         )
-        assert entrypoint in package_files(built_packages[0])
+        assert entrypoint in package_files(_ros2_artifact(output_dir))
     if package_dir == "plain_cmake":
         executable = (
             "Library/lib/plain_cmake/plain_cmake.exe"
             if CURRENT_PLATFORM == "win-64"
             else "lib/plain_cmake/plain_cmake"
         )
-        assert executable in package_files(built_packages[0])
+        assert executable in package_files(_ros2_artifact(output_dir))
 
 
 @pytest.mark.slow
@@ -113,8 +124,10 @@ def test_ros_packages_build_point_to_package_xml_in_the_same_dir(
         cwd=manifest_path,
     )
 
-    built_packages = list(output_dir.glob("*.conda"))
-    assert built_packages, "no package artifacts produced"
+    # Without a pixi.toml the package uses the default `package-name-mode`,
+    # `both`: the same package under both of RoboStack's names.
+    built_names = sorted(p.name.split("-0.0.0-")[0] for p in output_dir.glob("*.conda"))
+    assert built_names == ["ros-humble-navigator-implicit", "ros2-navigator-implicit"], built_names
 
 
 @pytest.mark.slow
@@ -220,7 +233,7 @@ def test_ros_python_package_cross_compiles(
         ],
     )
 
-    [package] = output_dir.glob("*.conda")
+    package = _ros2_artifact(output_dir)
     with tempfile.TemporaryDirectory() as temp_dir:
         extract(package, Path(temp_dir))
         index = json.loads(Path(temp_dir, "info", "index.json").read_text())

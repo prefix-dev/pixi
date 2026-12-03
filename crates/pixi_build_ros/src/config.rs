@@ -44,6 +44,27 @@ pub struct RosBackendConfig {
     /// iterating on the rest of the workspace.
     #[serde(default)]
     pub ignore_workspace_sources: bool,
+
+    /// Which names ROS 2 packages are built under, as RoboStack's
+    /// `package_name_mode` in `vinca.yaml`. Defaults to
+    /// [`PackageNameMode::Both`].
+    #[serde(default, alias = "package_name_mode")]
+    pub package_name_mode: Option<PackageNameMode>,
+}
+
+/// Which names ROS 2 packages are built under. ROS 1 packages are always
+/// named `ros-<distro>-<name>`.
+#[derive(Debug, Default, Deserialize, Serialize, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PackageNameMode {
+    /// Only `ros2-<name>`.
+    New,
+    /// Only `ros-<distro>-<name>`.
+    Legacy,
+    /// Both, as two packages with the same contents. They install the same
+    /// files, so each constrains the other away.
+    #[default]
+    Both,
 }
 
 impl RosBackendConfig {
@@ -90,6 +111,7 @@ impl BackendConfig for RosBackendConfig {
             },
             ignore_workspace_sources: target_config.ignore_workspace_sources
                 || self.ignore_workspace_sources,
+            package_name_mode: target_config.package_name_mode.or(self.package_name_mode),
         })
     }
 }
