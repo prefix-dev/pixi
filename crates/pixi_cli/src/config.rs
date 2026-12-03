@@ -11,7 +11,6 @@ use pixi_toml_edit::{insert_array_element, push_array_element, remove_entry, ups
 use rattler_conda_types::{ChannelUrl, NamedChannelOrUrl};
 use serde_json::Value as JsonValue;
 use std::{
-    io::Write,
     iter::once,
     path::{Path, PathBuf},
     str::FromStr,
@@ -248,8 +247,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             if out.is_empty() {
                 eprintln!("Configuration not set");
             }
-            pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{out}"))
-                .into_diagnostic()?;
+            crate::shared::stdout::println(out)?;
         }
         Subcommand::Prepend(args) => {
             alter_config(

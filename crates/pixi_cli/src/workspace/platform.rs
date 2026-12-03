@@ -1,6 +1,5 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::io::Write;
 use std::str::FromStr;
 
 use clap::Parser;
@@ -26,6 +25,7 @@ use rattler_conda_types::{
 use crate::{
     cli_config::{ScriptWorkspaceConfig, script_lock_file_usage},
     cli_interface::{CliInterface, cli_workspace_context},
+    shared::stdout::{self, StdoutError},
 };
 
 /// An error from a `pixi workspace platform` subcommand.
@@ -133,8 +133,9 @@ pub enum PlatformCommandError {
     #[error("failed to serialize the platforms as JSON")]
     Json(#[source] serde_json::Error),
 
-    #[error("failed to write the platform list")]
-    Write(#[source] std::io::Error),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Stdout(#[from] StdoutError),
 }
 
 impl From<PlatformError> for PlatformCommandError {
@@ -914,9 +915,7 @@ async fn execute_list(
             .map(|p| p.name().as_str())
             .collect::<Vec<_>>()
             .join(" ");
-        pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{names}"))
-            .map_err(PlatformCommandError::Write)?;
-        return Ok(());
+        return Ok(stdout::println(names)?);
     }
 
     let host = workspace.detect_host_with_all_detectors().await?;
@@ -944,27 +943,19 @@ async fn execute_list(
             "current_subdir": machine.subdir.as_str(),
             "platforms": platforms,
         });
-        let _ = writeln!(
-            std::io::stdout(),
-            "{}",
-            serde_json::to_string_pretty(&value).map_err(PlatformCommandError::Json)?
-        );
-        return Ok(());
+        let json = serde_json::to_string_pretty(&value).map_err(PlatformCommandError::Json)?;
+        return Ok(stdout::println(json)?);
     }
 
-    let mut stdout = std::io::stdout();
-    print_autodetected_host(&mut stdout, &machine);
-
+    let mut output = format_autodetected_host(&machine);
     if !workspace_platforms.is_empty() {
-        let _ = writeln!(stdout, "\n{}", console::style("Platforms:").bold().bright());
+        output.push_str(&format!(
+            "\n{}\n",
+            console::style("Platforms:").bold().bright()
+        ));
     }
-    let _ = write!(
-        stdout,
-        "{}",
-        format_workspace_platform_rows(workspace, &machine)
-    );
-
-    Ok(())
+    output.push_str(&format_workspace_platform_rows(workspace, &machine));
+    Ok(stdout::print(&output)?)
 }
 
 /// Renders the rows under the `Platforms:` header: every workspace platform
@@ -1018,13 +1009,11 @@ async fn execute_remove(
 
 /// Pretty-print rattler's host detection as a "diagnostic" header rather
 /// than another `<name>:` row.
-fn print_autodetected_host(stdout: &mut std::io::Stdout, machine: &HostMachine<'_>) {
-    let _ = writeln!(stdout, "Your current machine was detected as:");
-    let _ = writeln!(
-        stdout,
-        "    {}",
+fn format_autodetected_host(machine: &HostMachine<'_>) -> String {
+    format!(
+        "Your current machine was detected as:\n    {}\n",
         inline_entry_body(machine.subdir, &machine.detected)
-    );
+    )
 }
 
 /// Walk all environments + features in the workspace and collect the names of
@@ -1327,7 +1316,7 @@ fn show_to_json(
     })
 }
 
-/// JSON counterpart to [`print_autodetected_host`]. Carries the same data
+/// JSON counterpart to [`format_autodetected_host`]. Carries the same data
 /// shape as a real platform entry plus an `is_autodetected: true` marker so
 /// downstream tooling can tell synthetic rows apart from declared ones.
 fn autodetected_to_json(machine: &HostMachine<'_>) -> serde_json::Value {

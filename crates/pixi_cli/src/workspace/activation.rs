@@ -384,7 +384,7 @@ async fn list(
         output.push_str(&format!("No {what} found {scope}.\n"));
     }
 
-    let _ = pixi_utils::io::ignore_broken_pipe(write!(std::io::stdout(), "{output}"));
+    let _ = crate::shared::stdout::ignore_broken_pipe(write!(std::io::stdout(), "{output}"));
 
     Ok(())
 }

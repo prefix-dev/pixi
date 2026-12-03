@@ -1,7 +1,4 @@
-use std::io::Write;
-
 use clap::Parser;
-use miette::IntoDiagnostic;
 
 use crate::{cli_config::WorkspaceConfig, cli_interface::cli_workspace_context};
 
@@ -53,8 +50,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         Command::Get => {
             // Print the description if it exists
             if let Some(description) = workspace_ctx.description().await {
-                pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{description}"))
-                    .into_diagnostic()?;
+                crate::shared::stdout::println(description)?;
             }
         }
         Command::Set(args) => workspace_ctx.set_description(&args.description).await?,

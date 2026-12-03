@@ -1,4 +1,3 @@
-use std::io::Write;
 use std::path::PathBuf;
 
 use crate::cli_config::WorkspaceConfig;
@@ -72,8 +71,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             } else {
                 toml_edit::ser::to_string_pretty(&workspaces).into_diagnostic()?
             };
-            pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{out}"))
-                .into_diagnostic()?;
+            crate::shared::stdout::println(out)?;
         }
         Some(Command::Remove(remove_args)) => {
             let mut workspace_registry = WorkspaceRegistry::load()?;
