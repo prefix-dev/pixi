@@ -1268,17 +1268,6 @@ impl WorkspaceManifestMut<'_> {
         // replace the entry at its existing index to keep the set order.
         let new_name = updated.name().clone();
 
-        let name_was_modified = &new_name != name;
-        if name_was_modified
-            && self
-                .workspace
-                .workspace
-                .platforms
-                .iter()
-                .any(|p| p.name() == &new_name)
-        {
-            return Err(PlatformEditError::DuplicateName(new_name));
-        }
         self.workspace.workspace.platforms.shift_remove_index(index);
         self.workspace
             .workspace
@@ -2499,9 +2488,6 @@ pub enum PlatformEditError {
         feature_name: FeatureName,
         missing: Vec<PixiPlatformName>,
     },
-
-    #[error("a platform named '{0}' already exists")]
-    DuplicateName(PixiPlatformName),
 
     #[error(transparent)]
     InvalidEdit(#[from] PixiPlatformError),
@@ -4262,7 +4248,7 @@ platforms = [
                 },
             )
             .unwrap_err();
-        assert_matches::assert_matches!(&err, PlatformEditError::DuplicateName(name) if name.as_str() == "linux-64-cuda-12-0");
+        assert_matches::assert_matches!(&err, PlatformEditError::EditRenamesOntoExisting{name, renamed} if name.as_str() == "linux-64-cuda-13-0" && renamed.as_str() == "linux-64-cuda-12-0");
 
         assert_eq!(
             platform_order(&editable),
