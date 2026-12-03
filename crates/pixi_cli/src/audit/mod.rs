@@ -159,7 +159,7 @@ impl RemovedArgs {
         } else {
             return Ok(());
         };
-        miette::bail!("{message}")
+        miette::bail!("{message}");
     }
 }
 
@@ -244,11 +244,13 @@ impl Auditor<'_> {
 fn read_lock_file(path: &std::path::Path) -> miette::Result<(String, LockFile)> {
     let contents = match fs_err::read_to_string(path) {
         Ok(contents) => contents,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => miette::bail!(
-            help = "run `pixi lock` first",
-            "the workspace has no lock file at '{}'",
-            path.display()
-        ),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            miette::bail!(
+                help = "run `pixi lock` first",
+                "the workspace has no lock file at '{}'",
+                path.display()
+            );
+        }
         Err(source) => {
             return Err(AuditCommandError::Read {
                 path: path.to_path_buf(),

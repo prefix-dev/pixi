@@ -1,9 +1,9 @@
 [package]
 name = "osv_protocol"
-description = "Serde types for the OSV vulnerability-database wire format"
 version = "0.1.0"
 authors.workspace = true
 edition.workspace = true
+description = "Serde types for the OSV vulnerability-database wire format"
 readme.workspace = true
 homepage.workspace = true
 repository.workspace = true

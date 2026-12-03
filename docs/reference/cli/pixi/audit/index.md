@@ -16,6 +16,8 @@ pixi audit [OPTIONS] [COMMAND]
 ## Subcommands
 | Command | Description |
 |---------|-------------|
+| [`explain`](explain.md) | Explain how to read and act on `pixi audit` reports |
+| [`fix`](fix.md) | Update the lock file to fixed releases of vulnerable packages |
 | [`ignore`](ignore.md) | Record ignore rules in the `[workspace.audit]` table of the manifest |
 
 
@@ -32,31 +34,20 @@ pixi audit [OPTIONS] [COMMAND]
 - <a id="arg---ignore-until-fixed" href="#arg---ignore-until-fixed">`--ignore-until-fixed <ID>`</a>
 :  Ignore this advisory id or alias while no fixed release newer than the locked version is reported in the package's own ecosystem (repeatable)
 <br>May be provided more than once.
-- <a id="arg---fail-on" href="#arg---fail-on">`--fail-on <SEVERITY>`</a>
-:  Fail only for vulnerability matches at or above this severity. Matches with unknown severity always fail. Overrides `fail-on` of `[workspace.audit]`
+- <a id="arg---fail-on-percentile" href="#arg---fail-on-percentile">`--fail-on-percentile <PERCENTILE>`</a>
+:  Fail for vulnerabilities at or above this EPSS percentile (0-100). Known exploited vulnerabilities fail regardless. Overrides `fail-on-percentile` of `[workspace.audit]`; the default is 90
 - <a id="arg---warn-only-ecosystem" href="#arg---warn-only-ecosystem">`--warn-only-ecosystem <ECOSYSTEM>`</a>
-:  Report vulnerability matches in this ecosystem without failing the audit (repeatable)
+:  Report vulnerabilities in this ecosystem without failing the audit (repeatable)
 <br>May be provided more than once.
 <br>**options**: `conda-forge`, `pypi`
-- <a id="arg---fix" href="#arg---fix">`--fix`</a>
-:  Update the lock file so that every vulnerability match passes the policy
+- <a id="arg---all" href="#arg---all">`--all`</a>
+:  Show every vulnerability and every affected package in the table. JSON and SARIF reports are always complete
 - <a id="arg---json" href="#arg---json">`--json`</a>
 :  Print the report as JSON (same as `--format json`)
 - <a id="arg---format" href="#arg---format">`--format <FORMAT>`</a>
 :  The format of the report on stdout
 <br>**default**: `table`
-<br>**options**: `table`, `by-package`, `json`, `sarif`
-- <a id="arg---explain" href="#arg---explain">`--explain`</a>
-:  Explain the terms and scoring of human-readable reports
-- <a id="arg---sort-by" href="#arg---sort-by">`--sort-by <COLUMN>`</a>
-:  The column to sort table rows by. Risk, severity, EPSS, and KEV sort highest first; other columns ascend
-<br>**default**: `risk`
-<br>**options**: `name`, `version`, `fixed-in`, `kind`, `source`, `vulnerability`, `severity`, `epss`, `risk`, `kev`, `environments`, `aliases`, `summary`, `url`, `ignored`, `confidence`
-- <a id="arg---columns" href="#arg---columns">`--columns <COLUMNS>`</a>
-:  The columns of the table, in order (comma-separated)
-<br>May be provided more than once.
-<br>**default**: `name, version, fixed-in, vulnerability, severity, epss, risk, environments`
-<br>**options**: `name`, `version`, `fixed-in`, `kind`, `source`, `vulnerability`, `severity`, `epss`, `risk`, `kev`, `environments`, `aliases`, `summary`, `url`, `ignored`, `confidence`
+<br>**options**: `table`, `json`, `sarif`
 
 ## Config Options
 - <a id="arg---no-config" href="#arg---no-config">`--no-config`</a>
@@ -110,9 +101,9 @@ pixi audit [OPTIONS] [COMMAND]
 ## Description
 Audit the lock file of the workspace for known vulnerabilities.
 
-Checks conda-forge packages with Basilisk and PyPI packages with OSV. Packages from other channels, private indexes, Git, or paths are listed as not audited. The audit never solves or installs; `--fix` solves once with temporary constraints and replaces the lock file only when every finding of the result passes the policy.
+Checks conda-forge packages with Basilisk and PyPI packages with OSV, and ranks the vulnerabilities by their EPSS percentile and CISA's catalog of known exploited vulnerabilities. Packages from other channels, private indexes, Git, or paths are listed as not audited. The audit never solves or installs.
 
-Exits with 1 when a vulnerability match fails the policy or the audit cannot complete.
+Exits with 1 when a vulnerability fails the policy, or when the audit is incomplete or cannot run. Run `pixi audit explain` to learn how to read the report.
 
 
 --8<-- "docs/reference/cli/pixi/audit_extender:example"
