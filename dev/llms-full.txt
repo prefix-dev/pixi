@@ -10113,7 +10113,7 @@ It also makes use of `pixi shell-hook` to not rely on Pixi being installed in th
     For more examples, take a look at [pavelzw/pixi-docker-example](https://github.com/pavelzw/pixi-docker-example).
 
 ```Dockerfile
-FROM ghcr.io/prefix-dev/pixi:0.85.0 AS build
+FROM ghcr.io/prefix-dev/pixi:0.86.0 AS build
 
 # copy source code, pixi.toml and pixi.lock to the container
 WORKDIR /app
@@ -10807,7 +10807,7 @@ We created [prefix-dev/setup-pixi](https://github.com/prefix-dev/setup-pixi) to 
 ```yaml
 - uses: prefix-dev/setup-pixi@v0.11.3
   with:
-    pixi-version: v0.85.0
+    pixi-version: v0.86.0
     cache: true
     auth-host: prefix.dev
     auth-token: ${{ secrets.PREFIX_DEV_TOKEN }}
@@ -11807,7 +11807,7 @@ Then, create the following two files in the `.devcontainer` directory:
 ```dockerfile title=".devcontainer/Dockerfile"
 FROM mcr.microsoft.com/devcontainers/base:jammy
 
-ARG PIXI_VERSION=v0.85.0
+ARG PIXI_VERSION=v0.86.0
 
 RUN curl -L -o /usr/local/bin/pixi -fsSL --compressed "https://github.com/prefix-dev/pixi/releases/download/${PIXI_VERSION}/pixi-$(uname -m)-unknown-linux-musl" \
     && chmod +x /usr/local/bin/pixi \
@@ -16214,6 +16214,74 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+### [0.86.0] - 2026-12-03
+
+#### 🔒 Security
+
+This release includes a fix to address a vulnerability on Windows where Pixi would read system configuration owned by a non-administrator.
+All users working on Windows systems where standard users can write to the system configuration while being untrusted by other users
+are encouraged to upgrade immediately.
+
+#### ✨ Highlights
+
+`pixi lock` has gained a new `--with-constraint` option, allowing you to enforce certain constraints while making only minimal
+changes to the lock file. https://pixi.prefix.dev/dev/security/#3-respond-to-advisories-with-constraints-and-overrides describes
+how this can be useful for responding to known vulnerabilities in specific dependency versions. 
+A corresponding `--with-pypi-constraint` option has also been added.
+
+`pixi workspace channel` has gained a new `prepend` subcommand, addressing the common use-case of adding a channel which should
+have top priority.
+
+#### ⚠️ Breaking changes
+
+Entries for the `--extra-args` configuration option of the pixi-build backends are now quoted and passed to the underlying build tool
+as single arguments, to avoid classes of unintended behaviour where one entry is interpreted as multiple arguments (or a new command entirely).
+You may need to rewrite existing `--extra-args` entries to match this format.
+
+#### Features
+
+- pixi-build-ros: RoboStack's rosdep mappings per distribution, one lookup shared with RoboStack by @Tobias-Fischer in [#7533](https://github.com/prefix-dev/pixi/pull/7533)
+- cli: Add `--with-constraint` option to `pixi lock` by @pavelzw in [#7464](https://github.com/prefix-dev/pixi/pull/7464)
+- Add PyPI constraints to the manifest and `pixi lock` by @pavelzw in [#7494](https://github.com/prefix-dev/pixi/pull/7494)
+- pixi-build-ros: Build with RoboStack's build scripts by @Tobias-Fischer in [#7540](https://github.com/prefix-dev/pixi/pull/7540)
+- Add `pixi workspace channel prepend` by @Hofer-Julian in [#7575](https://github.com/prefix-dev/pixi/pull/7575)
+- pixi-build-ros: Make requirements by RoboStack's rules by @Tobias-Fischer in [#7541](https://github.com/prefix-dev/pixi/pull/7541)
+- pixi-build-ros: Also build RoboStack's `ros-<distro>-` compatibility alias by @ruben-arts in [#7610](https://github.com/prefix-dev/pixi/pull/7610)
+
+
+#### Fixes
+
+- Support Linux ARM64 PGO training by @Hofer-Julian in [#7613](https://github.com/prefix-dev/pixi/pull/7613)
+- build: Treat same-source outputs a dev output depends on as dev by @EzraBrooks in [#7401](https://github.com/prefix-dev/pixi/pull/7401)
+- installation: Retry transient download failures by @pavelzw in [#7617](https://github.com/prefix-dev/pixi/pull/7617)
+- cli: Reject platforms the environment lacks in list and tree by @lucascolley in [#7631](https://github.com/prefix-dev/pixi/pull/7631)
+- tls: Don't warn about an empty `SSL_CERT_DIR` by @lucascolley in [#7636](https://github.com/prefix-dev/pixi/pull/7636)
+- cli: Report stdout write failures from `pixi workspace platform list` by @lucascolley in [#7648](https://github.com/prefix-dev/pixi/pull/7648)
+- manifest: Reject platform edits that rename onto a declared platform by @lucascolley in [#7647](https://github.com/prefix-dev/pixi/pull/7647)
+- build: Quote paths and extra arguments in generated build scripts by @baszalmstra in [#7654](https://github.com/prefix-dev/pixi/pull/7654)
+
+
+#### Documentation
+
+- Describe on-the-fly installation for cluster systems by @johanneskoester in [#7571](https://github.com/prefix-dev/pixi/pull/7571)
+- cli: Improve subcommand descriptions by @timhoffm in [#7618](https://github.com/prefix-dev/pixi/pull/7618)
+
+
+#### Maintenance
+
+- Bump rust to 1.100.0 by @lucascolley in [#7621](https://github.com/prefix-dev/pixi/pull/7621)
+- api: Type the list, search and reinstall errors by @lucascolley in [#7620](https://github.com/prefix-dev/pixi/pull/7620)
+- Forbid building reports in library crates by @lucascolley in [#7622](https://github.com/prefix-dev/pixi/pull/7622)
+- workspace export: Type the errors by @lucascolley in [#7633](https://github.com/prefix-dev/pixi/pull/7633)
+- cli: Type the `tree` and `list` errors by @lucascolley in [#7632](https://github.com/prefix-dev/pixi/pull/7632)
+- workspace platform: Type the errors by @lucascolley in [#7634](https://github.com/prefix-dev/pixi/pull/7634)
+- Mint the Pixi upgrade token with octo-sts by @pavelzw in [#7649](https://github.com/prefix-dev/pixi/pull/7649)
+- Bump rattler and rattler-build crates by @baszalmstra in [#7652](https://github.com/prefix-dev/pixi/pull/7652)
+
+
+#### New Contributors
+* @johanneskoester made their first contribution in [#7571](https://github.com/prefix-dev/pixi/pull/7571)
 
 ### [0.85.0] - 2026-11-24
 #### ✨ Highlights
