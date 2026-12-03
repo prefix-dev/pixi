@@ -266,7 +266,7 @@ Which names ROS 2 packages are built under, like `package_name_mode` in RoboStac
 
 - `new`: only `ros2-<name>`.
 - `legacy`: only `ros-<distro>-<name>`.
-- `both`: two packages with the same contents, `ros2-<name>` and `ros-<distro>-<name>`. Each depends on ROS packages under its own naming, and neither depends on the other. They install the same files, so each constrains the other away, and an environment can only have one of them.
+- `both`: two packages with the same contents, `ros2-<name>` and `ros-<distro>-<name>`. Each depends on ROS packages under its own naming, and neither depends on the other. They install the same files, so each constrains the other away, and an environment can only have one of them. If the `ros-<distro>-<name>` package can't be generated, the backend warns and builds only `ros2-<name>`.
 
 ROS 1 packages are always named `ros-<distro>-<name>`.
 

@@ -182,11 +182,8 @@ impl RosGenerator {
             &model_requirements.host,
             &distro,
         );
-        package_requirements.run = without_declared_twins(
-            &package_requirements.run,
-            &model_requirements.run,
-            &distro,
-        );
+        package_requirements.run =
+            without_declared_twins(&package_requirements.run, &model_requirements.run, &distro);
 
         // Discover sibling ROS packages in the workspace and rewrite any
         // package.xml deps that match a sibling into source dependencies, so
@@ -345,50 +342,39 @@ impl GenerateRecipe for RosGenerator {
         workspace_directory: Option<PathBuf>,
         checkout_root: Option<PathBuf>,
     ) -> miette::Result<GeneratedRecipe<Recipe>> {
-        let names = |names: PackageNameMode| RosBackendConfig {
-            package_name_mode: Some(names),
-            ..config.clone()
-        };
-        let (new_config, legacy_config) =
-            (names(PackageNameMode::New), names(PackageNameMode::Legacy));
-        let configs: &[&RosBackendConfig] = match config.package_name_mode.unwrap_or_default() {
-            PackageNameMode::New => &[&new_config],
-            PackageNameMode::Legacy => &[&legacy_config],
-            PackageNameMode::Both => &[&new_config, &legacy_config],
+        let generate = async |names: PackageNameMode| {
+            let config = RosBackendConfig {
+                package_name_mode: Some(names),
+                ..config.clone()
+            };
+            self.generate_package_recipe(
+                model,
+                &config,
+                manifest_path.clone(),
+                host_platform,
+                python_params.clone(),
+                variants,
+                channels.clone(),
+                cache_dir.clone(),
+                workspace_scratch_directory.clone(),
+                workspace_directory.clone(),
+                checkout_root.clone(),
+            )
+            .await
         };
 
-        let mut generated = Vec::new();
-        for config in configs {
-            generated.push(
-                self.generate_package_recipe(
-                    model,
-                    config,
-                    manifest_path.clone(),
-                    host_platform,
-                    python_params.clone(),
-                    variants,
-                    channels.clone(),
-                    cache_dir.clone(),
-                    workspace_scratch_directory.clone(),
-                    workspace_directory.clone(),
-                    checkout_root.clone(),
-                )
-                .await?,
-            );
-        }
-
-        let mut generated = generated.into_iter();
-        let Some(primary) = generated.next() else {
-            miette::bail!("no package names selected");
-        };
-        // ROS 1 packages, and packages whose name is set in the manifest, get
-        // the same name either way, so they are built once.
-        let legacy = generated
-            .next()
-            .filter(|legacy| legacy.recipe.package.name != primary.recipe.package.name);
-        Ok(match legacy {
-            Some(legacy) => primary.map_recipe(|recipe| with_legacy_name(recipe, legacy.recipe)),
-            None => primary.map_recipe(IntoRecipe::into_recipe),
+        Ok(match config.package_name_mode.unwrap_or_default() {
+            PackageNameMode::New => generate(PackageNameMode::New)
+                .await?
+                .map_recipe(IntoRecipe::into_recipe),
+            PackageNameMode::Legacy => generate(PackageNameMode::Legacy)
+                .await?
+                .map_recipe(IntoRecipe::into_recipe),
+            PackageNameMode::Both => {
+                let primary = generate(PackageNameMode::New).await?;
+                let legacy = generate(PackageNameMode::Legacy).await;
+                with_legacy_name_if_generated(primary, legacy)
+            }
         })
     }
 
@@ -459,6 +445,41 @@ fn resolve_distro(config: &RosBackendConfig, channels: &[ChannelUrl]) -> miette:
         PackageNameMode::Legacy => PackageNames::Legacy,
     };
     Ok(Distro::new(distro_name).with_names(names))
+}
+
+/// `primary`, with its `ros-<distro>-<name>` output from `legacy` when there is
+/// one.
+///
+/// The legacy name is only for compatibility, so when its recipe fails to
+/// generate the package is built under its `ros2-<name>` name alone, with a
+/// warning, rather than failing the build. ROS 1 packages, and packages whose
+/// name is set in the manifest, get the same name either way, so they are
+/// built once.
+fn with_legacy_name_if_generated(
+    primary: GeneratedRecipe<SingleOutputRecipe>,
+    legacy: miette::Result<GeneratedRecipe<SingleOutputRecipe>>,
+) -> GeneratedRecipe<Recipe> {
+    let legacy = match legacy {
+        Ok(legacy) => Some(legacy),
+        Err(err) => {
+            let name = primary
+                .recipe
+                .package
+                .name
+                .as_concrete()
+                .map_or_else(|| "the package".to_string(), ToString::to_string);
+            let causes = err.chain().map(ToString::to_string).collect::<Vec<_>>();
+            tracing::warn!(
+                "building {name} without its `ros-<distro>-` name, whose recipe failed: {}",
+                causes.join(": ")
+            );
+            None
+        }
+    };
+    match legacy.filter(|legacy| legacy.recipe.package.name != primary.recipe.package.name) {
+        Some(legacy) => primary.map_recipe(|recipe| with_legacy_name(recipe, legacy.recipe)),
+        None => primary.map_recipe(IntoRecipe::into_recipe),
+    }
 }
 
 /// Combines the recipes of a ROS 2 package under its `ros2-<name>` and
@@ -982,6 +1003,26 @@ mod tests {
         - "ros2-demo-nodes-cpp: ros2-example-interfaces"
         - "ros-humble-demo-nodes-cpp: ros2-example-interfaces"
         "#);
+    }
+
+    /// In `both` mode, a failure to generate the `ros-<distro>-` recipe builds
+    /// the package under its `ros2-` name alone instead of failing.
+    #[tokio::test]
+    async fn test_package_name_mode_both_falls_back_to_new() {
+        let model = project_fixture!({ "targets": { "defaultTarget": {} } });
+        let primary =
+            generate_recipe_for_fixture("demo_nodes_cpp.xml", "humble", &model, vec![]).await;
+
+        let recipe = with_legacy_name_if_generated(
+            primary,
+            Err(miette::miette!("no mapping for the legacy name")),
+        )
+        .recipe;
+
+        let Recipe::SingleOutput(recipe) = recipe else {
+            panic!("expected only the `ros2-` output");
+        };
+        insta::assert_snapshot!(recipe.package.name.as_concrete().unwrap(), @"ros2-demo-nodes-cpp");
     }
 
     /// Helper to generate a recipe from a package.xml fixture.
