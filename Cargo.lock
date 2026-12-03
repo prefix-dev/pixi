@@ -8152,9 +8152,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_build_core"
-version = "0.2.27"
+version = "0.2.28"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d797ad22ea3961d8bc50ebf25ffae3234e6504724757c3ccba9fe80e8752590f"
+checksum = "8d4e3c3ce76079b28264eeb9495f51253d0659eac0ea783efdf4b1932044bf6d"
 dependencies = [
  "anyhow",
  "arwen-codesign",
