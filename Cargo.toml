@@ -46,9 +46,9 @@ comfy-table = "8.0.0"
 console = "0.16.1"
 console-subscriber = "0.5.0"
 crossbeam-channel = "0.5.14"
-cvss = "2.0"
 csv = "1.3.1"
 ctrlc = "3.4.5"
+cvss = "2.0"
 dashmap = "6.1.0"
 deno_task_shell = "0.33.0"
 derive_more = "2.0.1"
@@ -88,10 +88,10 @@ miette = { version = "7.6.0" }
 minijinja = { version = "3.0.5", features = ["serde"] }
 nanoid = "0.5.0"
 nix = { version = "0.32.0", default-features = false }
-osv_client = { path = "crates/osv_client" }
-osv_protocol = { path = "crates/osv_protocol" }
 once_cell = "1.20.3"
 ordermap = "1.0.0"
+osv_client = { path = "crates/osv_client" }
+osv_protocol = { path = "crates/osv_protocol" }
 parking_lot = "0.13.0"
 pathdiff = "0.2.3"
 pep440_rs = "0.7.3"

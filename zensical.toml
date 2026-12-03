@@ -152,18 +152,7 @@ nav = [
       },
     ]
   },
-  {
-    "Advanced" = [
-      { "Security" = "security.md" },
-      { "Channel Logic" = "advanced/channel_logic.md" },
-      { "Info Command" = "advanced/explain_info_command.md" },
-      { "Dependency Overrides" = "advanced/override.md" },
-      { "Shebang" = "advanced/shebang.md" },
-      { "Shell" = "advanced/pixi_shell.md" },
-      { "Virtual Package Detectors" = "advanced/virtual_package_detectors.md" },
-      { "Installation on distributed clusters" = "advanced/distributed_clusters.md" }
-    ]
-  },
+  { "Advanced" = [{ "Security" = "security.md" }, { "Channel Logic" = "advanced/channel_logic.md" }, { "Info Command" = "advanced/explain_info_command.md" }, { "Dependency Overrides" = "advanced/override.md" }, { "Shebang" = "advanced/shebang.md" }, { "Shell" = "advanced/pixi_shell.md" }, { "Virtual Package Detectors" = "advanced/virtual_package_detectors.md" }, { "Installation on distributed clusters" = "advanced/distributed_clusters.md" }] },
   {
     "Reference" = [
       { "Pixi Manifest" = "reference/pixi_manifest.md" },
@@ -176,6 +165,8 @@ nav = [
           {
             "audit" = [
               "reference/cli/pixi/audit/index.md",
+              { "explain" = "reference/cli/pixi/audit/explain.md" },
+              { "fix" = "reference/cli/pixi/audit/fix.md" },
               { "ignore" = "reference/cli/pixi/audit/ignore.md" },
             ]
           },
