@@ -1632,6 +1632,7 @@ async fn upload_to_s3(
         ChannelMetadata, IndexS3Config, ensure_channel_initialized_s3,
         index_s3_with_channel_metadata,
     };
+    use rattler_upload::upload::opt::{ForceOverwrite, S3Data, SkipExisting};
     use rattler_upload::upload::upload_package_to_s3;
     use std::collections::HashSet;
 
@@ -1684,7 +1685,17 @@ async fn upload_to_s3(
         subdirs.insert(subdir);
     }
 
-    upload_package_to_s3(url.clone(), credentials.clone(), package_paths, ctx.force).await?;
+    upload_package_to_s3(
+        credentials.clone(),
+        package_paths,
+        S3Data::new(
+            url.clone(),
+            None,
+            ForceOverwrite(ctx.force),
+            SkipExisting(false),
+        ),
+    )
+    .await?;
 
     tracing::info!("Successfully uploaded packages to S3, running indexing...");
 

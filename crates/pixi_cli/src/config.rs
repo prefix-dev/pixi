@@ -344,7 +344,7 @@ fn global_source_contains_path(source: &GlobalConfigSource, path: &Path) -> bool
     match source {
         GlobalConfigSource::Search => pixi_config::config_search_locations()
             .iter()
-            .any(|location| same_config_path(&location.path, path)),
+            .any(|location| same_config_path(location.path.as_path(), path)),
         GlobalConfigSource::File(source_path) => same_config_path(source_path, path),
         GlobalConfigSource::None => false,
     }
@@ -395,7 +395,10 @@ async fn determine_config_write_destination(
     }
 
     if common_args.system {
-        return Ok((pixi_config::config_path_system(), None));
+        return Ok((
+            pixi_config::config_path_system().as_path().to_path_buf(),
+            None,
+        ));
     }
 
     if common_args.shared {

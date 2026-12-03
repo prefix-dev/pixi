@@ -951,7 +951,7 @@ mod tests {
     #[test]
     fn test_channel_url_to_prioritized_channel() {
         let channel_config = ChannelConfig {
-            channel_alias: Url::from_str("https://conda.anaconda.org").unwrap(),
+            channel_alias: Url::from_str("https://conda.anaconda.org").unwrap().into(),
             root_dir: PathBuf::from("/tmp"),
         };
         // Same host as alias
