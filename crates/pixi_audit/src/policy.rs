@@ -162,7 +162,16 @@ impl Policy {
     /// package that no ignore rule covers outside the warning-only
     /// ecosystems.
     pub fn fails(&self, vulnerability: &Vulnerability<'_>) -> bool {
-        vulnerability.active.iter().any(|m| self.eligible(m))
+        vulnerability
+            .active
+            .iter()
+            .any(|m| self.fails_entry(vulnerability, m))
+    }
+
+    /// Evaluate this vulnerability for one of its active package entries.
+    /// A match may name several CVEs with different threat data.
+    pub fn fails_entry(&self, vulnerability: &Vulnerability<'_>, active: &Match) -> bool {
+        self.eligible(active)
             && self.severe(vulnerability.percentile(), vulnerability.known_exploited())
     }
 

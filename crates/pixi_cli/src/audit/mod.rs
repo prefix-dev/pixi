@@ -13,11 +13,11 @@ use rattler_lock::{LockFile, ParseCondaLockError};
 use crate::cli_config::WorkspaceConfig;
 use error::AuditCommandError;
 
+mod accept;
 mod clients;
 mod error;
 mod explain;
 mod fix;
-mod ignore;
 mod policy;
 mod render;
 
@@ -64,25 +64,11 @@ pub struct Args {
 
     #[clap(flatten)]
     pub output: OutputArgs,
-
-    #[clap(flatten)]
-    removed: RemovedArgs,
 }
 
 /// Options that decide which vulnerabilities fail.
 #[derive(Debug, Clone, Default, clap::Args)]
 pub struct PolicyArgs {
-    /// Ignore this advisory id or alias, case-insensitively (repeatable).
-    /// Added to the ignore rules of `[workspace.audit]`.
-    #[arg(long, value_name = "ID")]
-    pub ignore: Vec<String>,
-
-    /// Ignore this advisory id or alias while no fixed release newer than the
-    /// locked version is reported in the package's own ecosystem
-    /// (repeatable).
-    #[arg(long, value_name = "ID")]
-    pub ignore_until_fixed: Vec<String>,
-
     /// Fail for vulnerabilities at or above this EPSS percentile (0-100).
     /// Known exploited vulnerabilities fail regardless. Overrides
     /// `fail-on-percentile` of `[workspace.audit]`; the default is 90.
@@ -97,10 +83,7 @@ pub struct PolicyArgs {
 
 impl PolicyArgs {
     fn is_empty(&self) -> bool {
-        self.ignore.is_empty()
-            && self.ignore_until_fixed.is_empty()
-            && self.fail_on_percentile.is_none()
-            && self.warn_only_ecosystem.is_empty()
+        self.fail_on_percentile.is_none() && self.warn_only_ecosystem.is_empty()
     }
 }
 
@@ -131,43 +114,11 @@ impl OutputArgs {
     }
 }
 
-/// Flags of earlier versions, rejected with a pointer to their replacement.
-#[derive(Debug, Clone, Default, clap::Args)]
-pub(super) struct RemovedArgs {
-    #[arg(long = "fix", hide = true)]
-    fix: bool,
-    #[arg(long = "explain", hide = true)]
-    explain: bool,
-    #[arg(long = "fail-on", hide = true)]
-    fail_on: Option<String>,
-    #[arg(long = "sort-by", hide = true)]
-    sort_by: Option<String>,
-    #[arg(long = "columns", hide = true)]
-    columns: Option<String>,
-}
-
-impl RemovedArgs {
-    pub(super) fn check(&self) -> miette::Result<()> {
-        let message = if self.fix {
-            "`--fix` was replaced by `pixi audit fix`"
-        } else if self.explain {
-            "`--explain` was replaced by `pixi audit explain`"
-        } else if self.fail_on.is_some() {
-            "`--fail-on` was replaced by `--fail-on-percentile`, which takes an EPSS percentile from 0 to 100"
-        } else if self.sort_by.is_some() || self.columns.is_some() {
-            "`--sort-by` and `--columns` were removed: the table always lists known exploited vulnerabilities first, then by EPSS percentile. Use `--json` for every field"
-        } else {
-            return Ok(());
-        };
-        miette::bail!("{message}");
-    }
-}
-
 #[derive(Debug, Subcommand)]
 enum Command {
     Explain(explain::Args),
     Fix(fix::Args),
-    Ignore(ignore::Args),
+    Accept(accept::Args),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
@@ -301,8 +252,6 @@ impl Session {
         let policy = policy::resolve(
             &workspace.workspace.value.workspace.audit,
             &policy::CliPolicy {
-                ignore: args.ignore.clone(),
-                ignore_until_fixed: args.ignore_until_fixed.clone(),
                 fail_on_percentile: args.fail_on_percentile,
                 warn_only: args
                     .warn_only_ecosystem
@@ -314,7 +263,7 @@ impl Session {
         )?;
         for expired in &policy.expired {
             tracing::warn!(
-                "the ignore rule {} expired on {} and no longer applies",
+                "the acceptance rule {} expired on {} and no longer applies",
                 expired.rule,
                 expired.expired_at
             );
@@ -343,7 +292,6 @@ fn write_stdout(text: &str) -> std::io::Result<()> {
 }
 
 pub async fn execute(args: Args) -> miette::Result<ExitCode> {
-    args.removed.check()?;
     let audit_options_given = !args.environments.is_empty()
         || !args.platforms.is_empty()
         || !args.policy.is_empty()
@@ -354,7 +302,7 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
         let name = match command {
             Command::Explain(_) => "explain",
             Command::Fix(_) => "fix",
-            Command::Ignore(_) => "ignore",
+            Command::Accept(_) => "accept",
         };
         miette::bail!(
             help = "`pixi audit fix` takes its policy and output options after `fix`, and always covers every environment and platform",
@@ -372,12 +320,11 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
                 .map_err(|err| miette::miette!("failed to write the explanation: {err}"))?;
             Ok(ExitCode::SUCCESS)
         }
-        Some(Command::Ignore(ignore_args)) => {
-            ignore::execute(ignore_args, locator).await?;
+        Some(Command::Accept(args)) => {
+            accept::execute(args, locator).await?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Fix(fix_args)) => {
-            fix_args.removed.check()?;
             let session = Session::open(locator, &fix_args.policy).await?;
             fix::execute(session, fix_args).await
         }
@@ -403,6 +350,13 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
                 after_fix: false,
             };
             output.write(&report, &session.policy.policy)?;
+            if args.output.format() == Format::Table {
+                return Ok(if session.policy.policy.evaluate(&report).passes() {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                });
+            }
             verdict(&session.policy.policy, &report, None)
         }
     }
@@ -487,7 +441,7 @@ impl Output<'_> {
             );
         }
         for rule in &report.unused_ignores {
-            tracing::warn!("the ignore rule {rule} matched no vulnerability");
+            tracing::warn!("the acceptance rule {rule} matched no vulnerability");
         }
         if annotations::on_github_actions() {
             eprint!("{}", annotations::github_annotations(report, policy));

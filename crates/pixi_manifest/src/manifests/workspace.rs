@@ -6920,7 +6920,7 @@ full = ["extra"]
             platforms = []
 
             [workspace.audit]
-            ignore = ["CVE-1"]
+            accept-even-if-fixed = ["CVE-1"]
             "#,
         );
         let scoped = AuditIgnoreRule {
@@ -6954,7 +6954,7 @@ full = ["extra"]
         platforms = []
 
         [workspace.audit]
-        ignore = ["CVE-1", { id = "CVE-2", package = "openssl", ecosystem = "conda-forge", reason = "not reachable" }]
+        accept-even-if-fixed = ["CVE-1", { id = "CVE-2", package = "openssl", ecosystem = "conda-forge", reason = "not reachable" }]
         "#);
 
         let err = pixi
@@ -6967,7 +6967,7 @@ full = ["extra"]
                 }],
             )
             .unwrap_err();
-        assert_snapshot!(err, @"an `ignore-until-fixed` rule needs an advisory `id`");
+        assert_snapshot!(err, @"an `accept-until-fixed` rule needs an advisory `id`");
 
         let mut pyproject = parse_pyproject_toml(PYPROJECT_BOILERPLATE);
         pyproject
@@ -6993,7 +6993,7 @@ full = ["extra"]
         platforms = ["linux-64"]
 
         [tool.pixi.project.audit]
-        ignore-until-fixed = ["CVE-3"]
+        accept-until-fixed = ["CVE-3"]
 
         [tool.pixi.tasks]
         start = "python -m flask run --port=5050"

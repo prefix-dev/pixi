@@ -30,13 +30,13 @@ Known exploited
 
 Order and limits
   Known exploited vulnerabilities come first, then the highest percentile;
-  Unknown comes last. The report shows 10 vulnerabilities with up to 2
-  affected packages each, and states how many are hidden. `pixi audit --all`
+  Unknown comes last. Every failing vulnerability and package is shown. Other
+  findings fill the preview to ten, and non-failing packages may be collapsed. `pixi audit --all`
   shows everything. Hidden rows count toward the result like shown ones.
 
 Colors and links
-  Percentiles at or above the failure threshold are amber. Where the
-  terminal supports links, click an underlined ID to open its advisory;
+  Percentiles above 95 are red; 90 through 95 are amber. Where the
+  terminal supports links, use its link shortcut on an underlined ID;
   otherwise the report prints the links. Basilisk and the linked advisories
   describe a vulnerability in general. `pixi audit --all` and the JSON and
   SARIF formats show which packages, versions, and environments of this
@@ -62,12 +62,11 @@ Policy and exit status
   Threat feeds are cached according to their HTTP caching rules; the
   vulnerability databases are queried on every run.
 
-Ignoring vulnerabilities
-  `pixi audit ignore <ID>` records an accepted risk in the manifest,
-  optionally for one package or version. A CVE id ignores only that CVE;
-  an advisory id ignores every CVE the advisory names. With `--until-fixed`, the rule
-  ends once a newer fixed release is reported in the package's own
-  ecosystem, even if the workspace's requirements do not allow it yet.
+Accepting risks
+  `pixi audit accept` reviews policy failures without a known fix. Accepted
+  entries remain visible but no longer fail policy. Temporary acceptance
+  ends once a newer fixed release is reported in the package's ecosystem.
+  Rules accepting a finding even when fixed must be written in the manifest.
 
 Fixing vulnerabilities
   `pixi audit fix` updates the lock file to fixed releases where possible,

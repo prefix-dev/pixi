@@ -1,5 +1,5 @@
 //! End-to-end scenarios for `pixi audit`, `pixi audit --fix`, and
-//! `pixi audit ignore`, run against a mock conda-forge mirror and mock
+//! `pixi audit accept`, run against a mock conda-forge mirror and mock
 //! vulnerability services served over local HTTP.
 //!
 //! Every failing run checks that the manifest and lock file keep their exact
@@ -441,18 +441,6 @@ async fn audit(
     audit_as(pixi, &Endpoints::single(services), None, args).await
 }
 
-async fn audit_ignore(pixi: &PixiControl, args: &[&str]) -> miette::Result<()> {
-    let mut argv = vec!["audit".to_string(), "ignore".to_string()];
-    argv.extend(args.iter().map(|arg| arg.to_string()));
-    argv.push("--manifest-path".to_string());
-    argv.push(pixi.manifest_path().display().to_string());
-    let mut args = pixi_cli::audit::Args::try_parse_from(argv)
-        .map_err(|err| miette::miette!("invalid arguments: {err}"))?;
-    args.config_source = isolated_config_source();
-    args.config = pixi.config_cli();
-    pixi_cli::audit::execute(args).await.map(|_| ())
-}
-
 /// The bytes of the manifest and lock file.
 fn snapshot(pixi: &PixiControl) -> (Vec<u8>, Vec<u8>) {
     (
@@ -886,7 +874,7 @@ async fn the_token_is_sent_only_to_the_basilisk_origin() {
         &workspace.pixi,
         &Endpoints { basilisk, others },
         Some(TOKEN),
-        &[],
+        &["--json"],
     )
     .await
     .expect_err("the advisory fails the audit");
@@ -1011,12 +999,12 @@ async fn basilisk_redirects_are_not_followed() {
 }
 
 // ---------------------------------------------------------------------------
-// `[workspace.audit]` and `pixi audit ignore`
+// `[workspace.audit]` and `pixi audit accept`
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
 #[cfg_attr(not(feature = "online_tests"), ignore)]
-async fn rules_recorded_by_ignore_are_honoured_by_the_audit() {
+async fn acceptance_is_scoped_idempotent_and_requires_an_unfixed_failure() {
     let workspace = workspace(
         "[dependencies]\nopenssl = \"*\"\nzlib = \"*\"\n",
         &["openssl=3.1.0", "zlib=1.3"],
@@ -1034,51 +1022,56 @@ async fn rules_recorded_by_ignore_are_honoured_by_the_audit() {
         ],
     )
     .await;
-    let err = audit(&workspace.pixi, &url, &[])
+    let before = snapshot(&workspace.pixi);
+    let mut args = [
+        "accept",
+        "CVE-BSLK-SSL",
+        "--package",
+        "openssl",
+        "--non-interactive",
+        "--reason",
+        "offline test fixture",
+    ];
+    audit(&workspace.pixi, &url, &args)
         .await
-        .expect_err("both advisories fail");
-    assert_eq!(err.to_string(), "2 vulnerabilities fail the audit policy");
-
-    // An until-fixed rule for an advisory with a fix does not apply.
-    audit_ignore(&workspace.pixi, &["bslk-ssl", "--until-fixed"])
+        .expect_err("already fixable");
+    assert_untouched(&workspace.pixi, &before);
+    args[1] = "CVE-BSLK-ZLIB";
+    args[3] = "zlib";
+    audit(&workspace.pixi, &url, &args).await.unwrap();
+    let accepted = snapshot(&workspace.pixi);
+    assert_eq!(accepted.1, before.1);
+    let text = std::str::from_utf8(&accepted.0).unwrap();
+    assert!(text.contains("accept-until-fixed"));
+    assert!(text.contains("offline test fixture"));
+    audit(&workspace.pixi, &url, &args)
         .await
-        .unwrap();
-    audit_ignore(&workspace.pixi, &["BSLK-ZLIB", "--until-fixed"])
+        .expect("identical retry");
+    args[6] = "different reason";
+    audit(&workspace.pixi, &url, &args)
         .await
-        .unwrap();
-    let err = audit(&workspace.pixi, &url, &[])
+        .expect_err("conflicting decision");
+    assert_untouched(&workspace.pixi, &accepted);
+    let err = audit(&workspace.pixi, &url, &["--json"])
         .await
-        .expect_err("the fixed advisory still fails");
+        .expect_err("the fixable finding still fails");
     assert_eq!(err.to_string(), "1 vulnerability fails the audit policy");
 
-    // A version-scoped rule that does not cover the locked version.
-    audit_ignore(
-        &workspace.pixi,
-        &["BSLK-SSL", "--package", "openssl", "--version", "3.0.0"],
+    let updated = services(
+        lookup(&[("zlib==1.3", &["BSLK-ZLIB"])]),
+        vec![fixed_in("BSLK-ZLIB", "zlib", Some("1.4"))],
     )
-    .await
-    .unwrap();
-    audit(&workspace.pixi, &url, &[])
+    .await;
+    assert_eq!(
+        audit(&workspace.pixi, &updated, &[]).await.unwrap(),
+        std::process::ExitCode::FAILURE,
+        "the accepted finding fails again when a fix appears"
+    );
+    args[6] = "offline test fixture";
+    audit(&workspace.pixi, &updated, &args)
         .await
-        .expect_err("the rule does not cover 3.1.0");
-
-    audit_ignore(
-        &workspace.pixi,
-        &[
-            "BSLK-SSL",
-            "--package",
-            "openssl",
-            "--up-to-version",
-            "3.1.0",
-        ],
-    )
-    .await
-    .unwrap();
-    let before = snapshot(&workspace.pixi);
-    audit(&workspace.pixi, &url, &["fix"])
-        .await
-        .expect("every match is ignored, so `pixi audit fix` has nothing to do");
-    assert_untouched(&workspace.pixi, &before);
+        .expect_err("the stale rule no longer accepts this risk");
+    assert_untouched(&workspace.pixi, &accepted);
 }
 
 #[tokio::test]

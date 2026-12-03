@@ -41,7 +41,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 use super::{
-    Auditor, Format, Output, OutputArgs, PolicyArgs, RemovedArgs, Session,
+    Auditor, Format, Output, OutputArgs, PolicyArgs, Session,
     render::{count, text::sanitize},
     verdict,
 };
@@ -78,9 +78,6 @@ pub struct Args {
 
     #[clap(flatten)]
     pub output: OutputArgs,
-
-    #[clap(flatten)]
-    pub(super) removed: RemovedArgs,
 }
 
 /// The bytes of the files `--fix` depends on, captured before solving so
@@ -107,7 +104,7 @@ impl InputSnapshot {
             .map(Self)
     }
 
-    fn changed_paths(&self) -> std::io::Result<Vec<PathBuf>> {
+    pub(super) fn changed_paths(&self) -> std::io::Result<Vec<PathBuf>> {
         let current = Self::capture(self.0.iter().map(|(path, _)| path.clone()))?;
         Ok(self
             .0
@@ -133,7 +130,7 @@ pub(super) enum FixRejected {
         .0.iter().map(|blocker| format!("  - {}", sanitize(&blocker.to_string()))).join("\n")
     )]
     #[diagnostic(help(
-        "update or replace the affected dependencies by hand, or record an accepted risk with `pixi audit ignore`"
+        "update or replace the affected dependencies by hand, or review eligible risks with `pixi audit accept`"
     ))]
     Blocked(Vec<PlanBlocker>),
 

@@ -285,7 +285,7 @@ pixi audit --format sarif > pixi-audit.sarif
 pixi audit explain
 ```
 
-The table lists one row per vulnerability: a CVE, or an advisory ID when there is no CVE, with the affected packages, the [EPSS](https://www.first.org/epss/) percentile, and whether fixed releases exist. Known exploited vulnerabilities according to the [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) catalog come first, then the highest percentiles. It shows ten vulnerabilities with two packages each; `--all` shows everything. JSON and SARIF reports are complete and keep every match per package, with severity and the other advisory details. Diagnostics and progress go to stderr; on GitHub Actions, findings are also printed there as workflow annotations.
+The table lists one row per vulnerability: a CVE, or an advisory ID when there is no CVE, with the affected packages, the [EPSS](https://www.first.org/epss/) percentile, and whether fixed releases exist. Known exploited vulnerabilities according to the [CISA KEV](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) catalog come first, then the highest percentiles. It shows every failing vulnerability and package entry, filling the overview to ten vulnerabilities when available; `--all` shows everything. JSON and SARIF reports are complete and keep every match per package, with severity and the other advisory details. Diagnostics and progress go to stderr; on GitHub Actions, findings are also printed there as workflow annotations.
 
 The EPSS percentile ranks a CVE's predicted probability of exploitation among all scored CVEs. It is neither the impact of the vulnerability nor the probability that your project is exploited, and a low percentile does not mean safe.
 
@@ -305,21 +305,21 @@ The policy lives in `[workspace.audit]` of `pixi.toml`, or `[tool.pixi.workspace
 ```toml
 [workspace.audit]
 fail-on-percentile = 95
-ignore = [
+accept-even-if-fixed = [
   "CVE-2023-0464",
   { id = "CVE-2026-1234", package = "openssl", reason = "not reachable", expired-at = "2026-12-01" },
   { package = "vendored-thing", reason = "only used for its data files" },
 ]
-ignore-until-fixed = ["CVE-2026-7777"]
+accept-until-fixed = ["CVE-2026-7777"]
 ```
 
 - `fail-on-percentile` fails the audit for vulnerabilities at or above this EPSS percentile, from 0 to 100 (default 90). The default favors broader review; it is not a proven safety boundary. Known exploited vulnerabilities fail whatever the threshold, and vulnerabilities without a percentile only warn.
-- `ignore` entries name an advisory id or alias, optionally limited by `package`, `ecosystem` (`conda-forge` or `PyPI`), `version`, or `up-to-version`, or name a `package` alone to ignore all of its advisories.
+- `accept-even-if-fixed` entries name an advisory id or alias, optionally limited by `package`, `ecosystem` (`conda-forge` or `PyPI`), `version`, or `up-to-version`, or name a `package` alone to ignore all of its advisories.
 - A CVE id ignores only that CVE, even when an advisory names several; an advisory id ignores every CVE it names.
-- `ignore-until-fixed` entries must name an advisory. They stop applying as soon as a fixed release newer than the locked version is reported in the package's own ecosystem; a release only upstream, in another ecosystem, or on an older release branch does not end them.
+- `accept-until-fixed` entries must name an advisory. They stop applying as soon as a fixed release newer than the locked version is reported in the package's own ecosystem; a release only upstream, in another ecosystem, or on an older release branch does not end them.
 - `expired-at` is the last day, in UTC, on which a rule applies. Expired rules and rules that match nothing produce warnings.
 
-Record rules with [`pixi audit ignore`](reference/cli/pixi/audit/ignore.md). On the command line, `--ignore` and `--ignore-until-fixed` add to the manifest's rules, `--fail-on-percentile` replaces its threshold, and `--warn-only-ecosystem` reports an ecosystem without failing on it.
+Review failures without a known fix with [`pixi audit accept`](reference/cli/pixi/audit/accept.md). Select package entries, give a reason, and confirm the manifest change. Accepted entries stay visible in the overview. For scripts, specify a CVE, `--package`, `--reason`, and `--non-interactive`; add `--ecosystem` if needed. The command writes only `accept-until-fixed`. Edit the manifest directly to accept a risk even when a fix exists.
 
 ### Fixing vulnerabilities
 
@@ -353,7 +353,7 @@ EPSS and KEV responses are cached in the [`audit` cache](reference/pixi_configur
 `pixi audit` replaces the standalone `pixi-audit` extension. Remove the extension, for example with `pixi global uninstall pixi-audit`, and adjust the following:
 
 - Move `[tool.pixi-audit]` to `[workspace.audit]`. Unknown keys are rejected.
-- `ignore-unfixed` and `--ignore-unfixed` are gone. List each accepted advisory in `ignore-until-fixed` instead; package-only until-fixed rules are not supported.
+- `ignore-unfixed` and `--ignore-unfixed` are gone. List each accepted advisory in `accept-until-fixed` instead; package-only until-fixed rules are not supported.
 - Until-fixed rules now only end when a fixed release newer than the locked version is reported in the package's own ecosystem.
 - `pixi audit` audits the workspace lock file; it no longer accepts a lock file path. Select the workspace with `--manifest-path`.
 - `fail-on` and `--fail-on` are replaced by `fail-on-percentile` and `--fail-on-percentile`, which take an EPSS percentile instead of a severity rating.

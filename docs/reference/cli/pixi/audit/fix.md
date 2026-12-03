@@ -18,12 +18,6 @@ pixi audit fix [OPTIONS]
 :  Only fix vulnerabilities at or above this EPSS percentile (0-100), and known exploited ones. Vulnerabilities without a percentile are then skipped
 - <a id="arg---succeed-on-update" href="#arg---succeed-on-update">`--succeed-on-update`</a>
 :  Exit with 0 when the lock file was updated, even if vulnerabilities still fail the policy, for example to open a pull request from CI
-- <a id="arg---ignore" href="#arg---ignore">`--ignore <ID>`</a>
-:  Ignore this advisory id or alias, case-insensitively (repeatable). Added to the ignore rules of `[workspace.audit]`
-<br>May be provided more than once.
-- <a id="arg---ignore-until-fixed" href="#arg---ignore-until-fixed">`--ignore-until-fixed <ID>`</a>
-:  Ignore this advisory id or alias while no fixed release newer than the locked version is reported in the package's own ecosystem (repeatable)
-<br>May be provided more than once.
 - <a id="arg---fail-on-percentile" href="#arg---fail-on-percentile">`--fail-on-percentile <PERCENTILE>`</a>
 :  Fail for vulnerabilities at or above this EPSS percentile (0-100). Known exploited vulnerabilities fail regardless. Overrides `fail-on-percentile` of `[workspace.audit]`; the default is 90
 - <a id="arg---warn-only-ecosystem" href="#arg---warn-only-ecosystem">`--warn-only-ecosystem <ECOSYSTEM>`</a>
