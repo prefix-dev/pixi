@@ -631,6 +631,30 @@ fn merge_specs(
     })
 }
 
+/// `package` without the packages that `model` declares under their other
+/// RoboStack name: a manifest entry for `ros2-<name>` stands for the
+/// package.xml's `ros-<distro>-<name>`, and the reverse, so the package
+/// doesn't depend on both.
+pub fn without_declared_twins(
+    package: &ConditionalList<SerializableMatchSpec>,
+    model: &ConditionalList<SerializableMatchSpec>,
+    distro: &Distro,
+) -> ConditionalList<SerializableMatchSpec> {
+    let declared: std::collections::HashSet<String> =
+        model.iter().filter_map(item_package_name).collect();
+    ConditionalList::new(
+        package
+            .iter()
+            .filter(|item| {
+                !item_package_name(item)
+                    .and_then(|name| distro.twin_name(&name))
+                    .is_some_and(|twin| declared.contains(&twin))
+            })
+            .cloned()
+            .collect(),
+    )
+}
+
 /// Merge two ConditionalLists, deduplicating by package name and merging
 /// version specs.
 pub fn merge_conditional_lists(

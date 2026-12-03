@@ -122,6 +122,24 @@ impl Distro {
         format!("{}-{}", self.package_prefix(), ros_name.replace('_', "-"))
     }
 
+    /// The name the ROS 2 package `conda_name` has under RoboStack's other
+    /// naming: `ros-<distro>-<name>` for `ros2-<name>` and the reverse. `None`
+    /// for ROS 1 distributions, which only have one naming, and for names with
+    /// neither prefix.
+    pub fn twin_name(&self, conda_name: &str) -> Option<String> {
+        if self.version != RosVersion::Ros2 {
+            return None;
+        }
+        let legacy_prefix = format!("ros-{}-", self.name);
+        if let Some(name) = conda_name.strip_prefix(&legacy_prefix) {
+            Some(format!("ros2-{name}"))
+        } else {
+            conda_name
+                .strip_prefix("ros2-")
+                .map(|name| format!("{legacy_prefix}{name}"))
+        }
+    }
+
     /// The distro mutex pinned to this distribution: RoboStack builds the mutex
     /// of a distribution with the build string `<distribution>_<build number>`.
     pub fn mutex_spec(&self) -> String {
@@ -198,6 +216,17 @@ mod tests {
                 .conda_name("demo_nodes_cpp"),
             "ros-humble-demo-nodes-cpp"
         );
+        assert_eq!(
+            Distro::new("humble").twin_name("ros2-demo-nodes-cpp"),
+            Some("ros-humble-demo-nodes-cpp".to_string())
+        );
+        assert_eq!(
+            Distro::new("humble").twin_name("ros-humble-demo-nodes-cpp"),
+            Some("ros2-demo-nodes-cpp".to_string())
+        );
+        assert_eq!(Distro::new("humble").twin_name("ros-jazzy-rclcpp"), None);
+        assert_eq!(Distro::new("humble").twin_name("cmake"), None);
+        assert_eq!(Distro::new("noetic").twin_name("ros-noetic-roscpp"), None);
         assert_eq!(
             Distro::new("jazzy").mutex_spec(),
             "ros2-distro-mutex * jazzy_*"

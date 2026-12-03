@@ -75,6 +75,7 @@ Note that you need to specify the `ros2-` prefix (`ros-<distro>-` for ROS 1) whe
     Earlier versions of the backend named ROS 2 packages `ros-<distro>-<name>`.
     By default the backend also builds each ROS 2 package as `ros-<distro>-<name>`, with the same contents as `ros2-<name>`, so such entries in your `pixi.toml` keep working.
     Both packages install the same files, so they conflict: an environment that asks for both names fails to solve.
+    A dependency in a package's `pixi.toml` under either name replaces the `package.xml` dependency under the other, in both packages.
     [`package-name-mode`](#package-name-mode) selects which names are built.
     New entries should use `ros2-<name>`, e.g. `ros2-my-ros-package` instead of `ros-jazzy-my-ros-package`.
     RoboStack builds its ROS 2 packages for macOS 14 or newer, so on macOS add `[system-requirements]` with `macos = "14.0"` to your workspace.

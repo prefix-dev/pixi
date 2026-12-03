@@ -35,6 +35,7 @@ use pixi_build_ros::distro::{Distro, PackageNames};
 use pixi_build_ros::metadata::parse_and_render;
 use pixi_build_ros::package_map::{
     load_package_map_data, merge_conditional_lists, package_xml_to_conda_requirements,
+    without_declared_twins,
 };
 use pixi_build_ros::package_xml::PackageXml;
 use pixi_build_ros::requirements::Rules;
@@ -165,6 +166,27 @@ impl RosGenerator {
         };
         let mut package_requirements =
             package_xml_to_conda_requirements(&package_xml, build_type, &rules, &package_map_data)?;
+
+        // The manifest may declare a ROS package under the other RoboStack
+        // name than this recipe uses (`ros2-<name>` while building
+        // `ros-<distro>-<name>`, or the reverse). Its entry wins, as for the
+        // same name, so the package doesn't depend on both names.
+        let model_requirements = &generated_recipe.recipe.requirements;
+        package_requirements.build = without_declared_twins(
+            &package_requirements.build,
+            &model_requirements.build,
+            &distro,
+        );
+        package_requirements.host = without_declared_twins(
+            &package_requirements.host,
+            &model_requirements.host,
+            &distro,
+        );
+        package_requirements.run = without_declared_twins(
+            &package_requirements.run,
+            &model_requirements.run,
+            &distro,
+        );
 
         // Discover sibling ROS packages in the workspace and rewrite any
         // package.xml deps that match a sibling into source dependencies, so
@@ -891,6 +913,75 @@ mod tests {
         insta::assert_yaml_snapshot!(generate("humble", Some(PackageNameMode::Legacy)).await, @r#"- "ros-humble-demo-nodes-cpp (run: ros-humble-example-interfaces; constrains: [])""#);
         // ROS 1 packages only have `ros-<distro>-<name>`.
         insta::assert_yaml_snapshot!(generate("noetic", Some(PackageNameMode::Both)).await, @r#"- "ros-noetic-demo-nodes-cpp (run: ros-noetic-example-interfaces; constrains: [])""#);
+    }
+
+    /// A manifest entry under one RoboStack name stands for the package.xml's
+    /// dependency under the other, so neither output depends on both names.
+    #[tokio::test]
+    async fn test_package_name_mode_both_keeps_manifest_name() {
+        let temp_dir = tempfile::tempdir().unwrap();
+        fs::copy(
+            package_xmls_dir().join("demo_nodes_cpp.xml"),
+            temp_dir.path().join("package.xml"),
+        )
+        .unwrap();
+        let model = project_fixture!({
+            "targets": {
+                "defaultTarget": {
+                    "runDependencies": {
+                        "ros2-example-interfaces": { "binary": {} }
+                    }
+                }
+            }
+        });
+        let config = RosBackendConfig {
+            distro: Some("humble".to_string()),
+            package_name_mode: Some(PackageNameMode::Both),
+            ..Default::default()
+        };
+        let recipe = RosGenerator::default()
+            .generate_recipe(
+                &model,
+                &config,
+                temp_dir.path().to_path_buf(),
+                Subdir::Linux64,
+                None,
+                &HashSet::new(),
+                vec![],
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .unwrap()
+            .recipe;
+        let Recipe::MultiOutput(recipe) = recipe else {
+            panic!("expected one output per name");
+        };
+        let example_interfaces: Vec<String> = recipe
+            .outputs
+            .iter()
+            .map(|output| {
+                let Output::Package(output) = output else {
+                    panic!("unexpected staging output");
+                };
+                let run = output
+                    .requirements
+                    .run
+                    .iter()
+                    .map(|item| serde_yaml::to_string(item).unwrap().trim().to_string())
+                    .filter(|spec| spec.contains("example-interfaces"))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                format!("{}: {run}", output.package.name.as_concrete().unwrap())
+            })
+            .collect();
+
+        insta::assert_yaml_snapshot!(example_interfaces, @r#"
+        - "ros2-demo-nodes-cpp: ros2-example-interfaces"
+        - "ros-humble-demo-nodes-cpp: ros2-example-interfaces"
+        "#);
     }
 
     /// Helper to generate a recipe from a package.xml fixture.
