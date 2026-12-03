@@ -1747,9 +1747,9 @@ dependencies = [
 
 [[package]]
 name = "coalesced_map"
-version = "0.1.4"
+version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dae1159673deb7e62cf1be84e4cda5dfc584fac013123096a2e720d777694ecd"
+checksum = "7999d9182e4af02cb588d06d30c69bb0c2630ad34e93da34181fc0037fcc55b4"
 dependencies = [
  "dashmap",
  "tokio",
@@ -4414,28 +4414,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "json-patch"
-version = "4.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7421438de105a0827e44fadd05377727847d717c80ce29a229f85fd04c427b72"
-dependencies = [
- "jsonptr",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "jsonptr"
-version = "0.7.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a5a3cc660ba5d72bce0b3bb295bf20847ccbb40fd423f3f05b61273672e561fe"
-dependencies = [
- "serde",
- "serde_json",
-]
-
-[[package]]
 name = "jsonrpc-core"
 version = "18.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5213,15 +5191,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "nom-language"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2de2bc5b451bfedaef92c90b8939a8fff5770bdcc1fafd6239d086aab8fa6b29"
-dependencies = [
- "nom 8.0.0",
-]
-
-[[package]]
 name = "ntapi"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5837,9 +5806,9 @@ checksum = "1e91099d4268b0e11973f036e885d652fb0b21fedcf69738c627f94db6a44f42"
 
 [[package]]
 name = "path_resolver"
-version = "0.2.15"
+version = "0.2.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b07f72cd3f3afe10504bf8ce34ea48cbfd73a91a1570ac4ff7e8c4bd4a55f4d"
+checksum = "79a5e814975ff5e6dc8dcebf46eeb352d69d110b46b36bb098ac46ed5da950aa"
 dependencies = [
  "ahash",
  "fs-err",
@@ -6555,7 +6524,7 @@ dependencies = [
  "rattler_s3",
  "rattler_shell",
  "rattler_solve",
- "rattler_upload 0.16.0",
+ "rattler_upload",
  "rattler_virtual_package_detectors",
  "regex",
  "reqwest",
@@ -8118,9 +8087,9 @@ dependencies = [
 
 [[package]]
 name = "rattler"
-version = "0.55.9"
+version = "0.55.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5afdc545d15b277210e30d2b9b2f20dad70909d505adef126756d1a0ae50e92b"
+checksum = "790c05f33231751fb8142643548da178a1078825745c6f8beafba7e090a60a2d"
 dependencies = [
  "anyhow",
  "astral-reqwest-middleware",
@@ -8128,7 +8097,6 @@ dependencies = [
  "clap",
  "console",
  "digest 0.11.3",
- "dirs 7.0.0",
  "filetime",
  "fs-err",
  "futures",
@@ -8152,6 +8120,7 @@ dependencies = [
  "rattler_menuinst",
  "rattler_networking",
  "rattler_package_streaming",
+ "rattler_redaction",
  "rattler_shell",
  "rattler_sigstore",
  "rayon",
@@ -8172,9 +8141,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_boot_id"
-version = "0.1.0"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2a7e4e17fb150867ca378028ee8a5c4ff5faafd83f57b408280e6b92d02a0f4b"
+checksum = "cbaf21eb65f21f82dea6979b8be79b2dd81ea878caa97d56948d95ee3348c791"
 dependencies = [
  "libc",
  "serde",
@@ -8183,9 +8152,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_build_core"
-version = "0.2.26"
+version = "0.2.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "252a83e9a4a7bda8024165e98783123d315063c9501f554de3a90d00593a15e3"
+checksum = "d797ad22ea3961d8bc50ebf25ffae3234e6504724757c3ccba9fe80e8752590f"
 dependencies = [
  "anyhow",
  "arwen-codesign",
@@ -8237,7 +8206,7 @@ dependencies = [
  "rattler_s3",
  "rattler_shell",
  "rattler_solve",
- "rattler_upload 0.15.6",
+ "rattler_upload",
  "rattler_virtual_packages",
  "rayon",
  "reflink-copy",
@@ -8268,9 +8237,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_build_jinja"
-version = "0.1.26"
+version = "0.1.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1eaf9dbb6524c8a1349a3f2a5ac8549443d129e8440643d83c8f0d974d071ecf"
+checksum = "667b489ee2f4216da1fd67f09a7a04f2c70c399d731f40fb49e7821064f64b37"
 dependencies = [
  "fs-err",
  "indexmap 2.14.2",
@@ -8291,9 +8260,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_build_networking"
-version = "0.1.22"
+version = "0.1.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c51db47db3fa65baebac3c6a699f015b764fc3a31f0c3b92f2a22e9774e06b5b"
+checksum = "db28aa69dd6470478e7b2e9e08b0c329cda90470e46a434b2bc48e96b3f8a4a3"
 dependencies = [
  "astral-reqwest-middleware",
  "astral-reqwest-retry",
@@ -8304,9 +8273,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_build_recipe"
-version = "0.1.26"
+version = "0.1.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8c16a95f1aef78edd2db7a4735e2c1b69e273c1ff4fdb58fda052ff72ce9920d"
+checksum = "28b415e4c7ff50bb4be2ecd8c6475689cb39d2620b2870e3c84ea5351af9f665"
 dependencies = [
  "fs-err",
  "globset",
@@ -8339,9 +8308,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_build_script"
-version = "0.2.21"
+version = "0.2.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "987600eb1ea38d9a815ef3816bdb82b9794dfc541babb0bb436e1130d9230d15"
+checksum = "bebd05e3a8744ca60bb8484062c9badb72c6f5e41be76cd24d952eda392af454"
 dependencies = [
  "async-trait",
  "clap",
@@ -8365,9 +8334,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_build_source_cache"
-version = "0.1.24"
+version = "0.1.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "205584b48ef4224b4eb247e620ff16df336be8f087b861a5350bfb34ec72b184"
+checksum = "5d4663ea09671cbceb3e56201487e4fbdeb434f081f9e6e0cc5381260a125b0d"
 dependencies = [
  "astral-reqwest-middleware",
  "astral-reqwest-retry",
@@ -8390,7 +8359,7 @@ dependencies = [
  "serde_json",
  "sevenz-rust2",
  "sha2 0.11.0",
- "sigstore-verify 0.16.0",
+ "sigstore-verify",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -8404,9 +8373,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_build_types"
-version = "0.1.24"
+version = "0.1.25"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "13079631ce186e564ddfff428be20fbdea4f79ce240e862598d2cfbbb62b62c9"
+checksum = "4d3e04598c0ee5f103743913afea273971f7b342f720bce3d2bfb670d09d0aae"
 dependencies = [
  "globset",
  "itertools 0.15.0",
@@ -8420,9 +8389,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_build_variant_config"
-version = "0.1.26"
+version = "0.1.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6881bcdaff320ac34c59bcf241e2ba7a546c43150c412b4b39715c133a66db66"
+checksum = "a5deb3701990dd3a7298fbc20e91e92ddec49a5c629722c40a57ccc7efe579c4"
 dependencies = [
  "fs-err",
  "marked-yaml",
@@ -8441,9 +8410,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_build_yaml_parser"
-version = "0.1.26"
+version = "0.1.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ac9fc6ddd55dd5b2f77a61e0d5190d65b784878609bedc96332f8994854d7ea2"
+checksum = "2c185d6303e4aed70e8f66091eb5ad25332e682ef5c962f69193efa3e80924b5"
 dependencies = [
  "marked-yaml",
  "miette 7.6.0",
@@ -8454,15 +8423,13 @@ dependencies = [
 
 [[package]]
 name = "rattler_cache"
-version = "0.12.4"
+version = "0.12.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "9e817a60cc0580c3448eb0cc0d02ff3379e0286931b54cac46f5da93dd56536d"
+checksum = "0c418d502814f62d7ab37c36331ecebdb30007659953f3f9d2b7c451e03cd074"
 dependencies = [
- "ahash",
  "anyhow",
  "astral-reqwest-middleware",
  "dashmap",
- "digest 0.11.3",
  "dirs 7.0.0",
  "fs-err",
  "fs4",
@@ -8489,9 +8456,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_conda_types"
-version = "0.58.4"
+version = "0.59.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8f3c6b82b2e642bbf3dc78206129e4f4fb226c1f8a7c74a40a4ed2748ada96a6"
+checksum = "2ef4f430a53eaff9c94b0f31e5cf297f19923c1dae8d36bebb3b9b2e3f3109a5"
 dependencies = [
  "ahash",
  "core-foundation 0.10.1",
@@ -8507,14 +8474,13 @@ dependencies = [
  "lazy-regex",
  "memmap2 0.9.12",
  "nom 8.0.0",
- "nom-language",
+ "percent-encoding",
  "purl",
  "rattler_conda_version",
  "rattler_digest",
  "rattler_macros",
  "rattler_redaction",
  "rayon",
- "regex",
  "serde",
  "serde-untagged",
  "serde_json",
@@ -8533,9 +8499,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_conda_version"
-version = "0.2.1"
+version = "0.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7f8c034dd32a85f9edcc1aac1434b6ec026c3a67a93de11456c7d81e210201a"
+checksum = "2bf1f70c84553751f1f2f0d04cc0bdefcdf3a5235042c704c616e6d368484210"
 dependencies = [
  "itertools 0.15.0",
  "nom 8.0.0",
@@ -8546,9 +8512,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_config"
-version = "0.12.3"
+version = "0.13.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7c7664a9fb1fc398c19c66849b385e21acad17dbf41653b87d3be8ef7e79fb3b"
+checksum = "227d0e2cc2696196b8747c3c12d53ae536e9d607be9195ae008e4847eace5447"
 dependencies = [
  "dirs 7.0.0",
  "fs-err",
@@ -8556,6 +8522,7 @@ dependencies = [
  "humantime",
  "indexmap 2.14.2",
  "jiff 0.2.46",
+ "known-folders",
  "rattler_conda_types",
  "rattler_digest",
  "rattler_solve",
@@ -8567,13 +8534,14 @@ dependencies = [
  "toml_edit",
  "tracing",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
 name = "rattler_digest"
-version = "2.1.0"
+version = "2.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5bda554663860e074665f838a4d9a89fbf671f576eaf288d29525114b345adc9"
+checksum = "44b93cf312d8ce4590e034da050a87799f9d51ca8b7589ed048e41a94cfe3010"
 dependencies = [
  "blake2",
  "digest 0.11.3",
@@ -8590,9 +8558,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_environment_digest"
-version = "0.1.8"
+version = "0.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cd142f9a08e6985d5065039ef1d33b577f8d722a8860a2daa4e873a1bc3ca1de"
+checksum = "e5ec1882f52a6390a8823648b146f472efa7fea79bfd136a6ffcdac27c292e4b"
 dependencies = [
  "hex",
  "rattler_conda_types",
@@ -8601,9 +8569,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_git"
-version = "0.3.21"
+version = "0.3.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "42e9d8ead35af437d7aeaf3a3b9744f394c00948ec6b56f30a1d9e316b22e191"
+checksum = "c0c6da909d39031d4111dbb5c4b3cb3b9b883eb3540f8564b8af79b18bd6aa20"
 dependencies = [
  "astral-reqwest-middleware",
  "dashmap",
@@ -8624,9 +8592,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_index"
-version = "0.34.9"
+version = "0.34.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1954a0287b28bcff5d68d5ec0b31a2d859f7fedce191087d275bb34d1ff81dfb"
+checksum = "1e7d2d4bac20a44363f9e6d1106d958f32821f9cfa2496346e363e2d4d266014"
 dependencies = [
  "ahash",
  "anyhow",
@@ -8664,9 +8632,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_lock"
-version = "0.34.15"
+version = "0.34.16"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "598b2b27b27f0739b87083ceba987e35b009ca10bb011244a582c0da84cc66ae"
+checksum = "bef8dc5a6ceda29424dcf469be94adfe6ebf8e7b19d3994126f059bd4671bcd2"
 dependencies = [
  "ahash",
  "file_url",
@@ -8680,7 +8648,6 @@ dependencies = [
  "rattler_digest",
  "rattler_solve",
  "serde",
- "serde-untagged",
  "serde-value",
  "serde_repr",
  "serde_with",
@@ -8694,9 +8661,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_macros"
-version = "1.3.1"
+version = "1.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a42690ed14c8b9d610aafc0f2eb715b85c05f3d3a2a307896e4f8d820aaa284f"
+checksum = "28b3ff5660b908583f382d3cce4afb6377958950d422fd486c572c5c4fe50dd6"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -8704,9 +8671,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_menuinst"
-version = "0.5.1"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6216a9092638469f80e77f15ed83a2a172a99ffa9c3fedf9862e802b6fca586b"
+checksum = "33803a9c9d9b7f0cc9308e6e299a72358988526689f03295fb06d70af52f0309"
 dependencies = [
  "configparser",
  "dirs 7.0.0",
@@ -8735,9 +8702,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_networking"
-version = "0.34.9"
+version = "0.34.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b37923570a68c0ac8726ca8951caa8ad78118cb7b1ae5d1a367eb1b135dd48d8"
+checksum = "4b6de05107903fd018781ae2400ebfa498b860dfa2476dcaa9ecf61a3aeca739"
 dependencies = [
  "ambient-id",
  "apple-native-keyring-store",
@@ -8776,9 +8743,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_package_streaming"
-version = "0.28.6"
+version = "0.28.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0f0e3871a15a17fc56a5a192c86ab9eab2622455bdd5b6856206827c4973eb5c"
+checksum = "a4f785dee4c1ca5efc124f8278ecbb5a84f8e66bac302b1e0467026ea9a8441d"
 dependencies = [
  "astral-reqwest-middleware",
  "astral-tokio-tar",
@@ -8789,7 +8756,6 @@ dependencies = [
  "bytes",
  "bzip2 0.6.1",
  "csv",
- "filetime",
  "fs-err",
  "futures",
  "futures-util",
@@ -8833,21 +8799,21 @@ dependencies = [
 
 [[package]]
 name = "rattler_pty"
-version = "0.2.18"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "792b59e1d2abe542f2ba9b10e9b19d46953e7b1dc7113897178074c6f1c04fe2"
+checksum = "3de76a4e1de579a741557e4e2baede7dec76c43c3fcb8c7b72e3ef9d19e77ad1"
 dependencies = [
  "libc",
- "nix 0.31.3",
+ "nix 0.32.0",
  "signal-hook",
  "tokio",
 ]
 
 [[package]]
 name = "rattler_redaction"
-version = "0.2.7"
+version = "0.2.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67b5ee47d0375643b037205a4fe238b90c518ca3fc83c7c240d82c49ba87d61c"
+checksum = "84dc8e8ab76666ff99d2cf1a547b281da09a4fd3b228f12605fe9acc0b8b67ce"
 dependencies = [
  "astral-reqwest-middleware",
  "reqwest",
@@ -8856,9 +8822,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_repodata_gateway"
-version = "0.38.5"
+version = "0.38.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "209cefde9eb9ff2598777b466b5013d81f9a8206c8fae4bf6a618e5751a61329"
+checksum = "2886a17b77bb203b864a547b6b69bcf093f9bdc359150c452be1b5ed591130ae"
 dependencies = [
  "ahash",
  "anyhow",
@@ -8886,7 +8852,6 @@ dependencies = [
  "itertools 0.15.0",
  "jiff 0.2.46",
  "js-sys",
- "json-patch",
  "libc",
  "memmap2 0.9.12",
  "parking_lot 0.13.0",
@@ -8904,7 +8869,6 @@ dependencies = [
  "send_wrapper 0.6.0",
  "serde",
  "serde_json",
- "serde_with",
  "simple_spawn_blocking",
  "strum",
  "superslice",
@@ -8924,9 +8888,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_s3"
-version = "0.4.7"
+version = "0.4.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b3e05594489facadae8a60af3cebbe7da0eb52b7b401b6d5bfee81a43b3bf86f"
+checksum = "253ad314b1cf606b0e6350759ca89bd60a08b6c699d0645e0470c1f99259e1af"
 dependencies = [
  "aws-config",
  "aws-credential-types",
@@ -8944,9 +8908,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_shell"
-version = "0.29.11"
+version = "0.29.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0dfdb4ffabc93b98f96a987ac28ea1f02ee351e57b583b6b88e16ba1eca3544f"
+checksum = "c560b3c9089afa482c1b8ff9d64da72573d25d036fb62f9f945d67ad91489d90"
 dependencies = [
  "anyhow",
  "enum_dispatch",
@@ -8968,9 +8932,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_sigstore"
-version = "0.3.5"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "99988170cb46ea64bd0a193143c13f066f1aeb4ea325019482518a70a756f28a"
+checksum = "2fa4c184ed0c7ac225aaf9d66114b4653ff66a330d21e745d12da778d1f6bfce"
 dependencies = [
  "astral-reqwest-middleware",
  "futures",
@@ -8982,8 +8946,8 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "sigstore-types 0.15.1",
- "sigstore-verify 0.15.1",
+ "sigstore-types",
+ "sigstore-verify",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -8992,16 +8956,15 @@ dependencies = [
 
 [[package]]
 name = "rattler_solve"
-version = "13.0.1"
+version = "13.0.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd9e3e60336e4ba8789b01fe9f35ffdb321735ff9fa244eef9a3207c67854d03"
+checksum = "20c631537aa33e285f5f56d74bfe90e273f19969c2474800d8169d901482c84f"
 dependencies = [
  "futures",
  "hex",
  "itertools 0.15.0",
  "jiff 0.2.46",
  "rattler_conda_types",
- "rattler_digest",
  "resolvo",
  "serde",
  "tempfile",
@@ -9012,9 +8975,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_upload"
-version = "0.15.6"
+version = "0.17.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cacbc65d766a91f742eae456452c8e781c12efa8c4756e59743673ecf7ed2fb5"
+checksum = "b024cad87b29b42ad22d44fb6c0f4d2676f3e259d1198e6fb65298ceb492f67a"
 dependencies = [
  "astral-reqwest-middleware",
  "astral-reqwest-retry",
@@ -9027,58 +8990,18 @@ dependencies = [
  "miette 7.6.0",
  "opendal",
  "rattler_conda_types",
- "rattler_config",
  "rattler_digest",
  "rattler_networking",
  "rattler_package_streaming",
  "rattler_redaction",
  "rattler_s3",
- "rattler_solve",
  "reqwest",
  "serde",
  "serde_json",
  "serde_yaml",
  "sha2 0.11.0",
  "sigstore-sign",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util 0.7.20",
- "tracing",
- "url",
-]
-
-[[package]]
-name = "rattler_upload"
-version = "0.16.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a82b5f7c870349c473d75ab33833cc46ad8a160616af4644ee6e4a13990aaff4"
-dependencies = [
- "astral-reqwest-middleware",
- "astral-reqwest-retry",
- "base64 0.23.1",
- "clap",
- "fs-err",
- "futures",
- "hex",
- "indicatif",
- "miette 7.6.0",
- "opendal",
- "rattler_conda_types",
- "rattler_config",
- "rattler_digest",
- "rattler_networking",
- "rattler_package_streaming",
- "rattler_redaction",
- "rattler_s3",
- "rattler_solve",
- "reqwest",
- "serde",
- "serde_json",
- "serde_yaml",
- "sha2 0.11.0",
- "sigstore-sign",
- "sigstore-trust-root 0.15.1",
+ "sigstore-trust-root",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -9089,9 +9012,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_virtual_package_detectors"
-version = "0.3.9"
+version = "0.3.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "313a953b16f01528a0b5adc0cabc554d44f8d71d5b328c6567e50d9427ada378"
+checksum = "d0bb4cc935a79c7ed1859bb749913b141c5e9ab9fa62a1571dde5ab7d74265e3"
 dependencies = [
  "async-trait",
  "fs-err",
@@ -9121,9 +9044,9 @@ dependencies = [
 
 [[package]]
 name = "rattler_virtual_packages"
-version = "8.1.8"
+version = "8.1.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f1a67392f05f2ef648eb339ec930cc2baa6dcbefef93808d14a36f538a126b7c"
+checksum = "d01d38f518797aeba40d0cc4c4b3b977172fd933fff6e5290bc5046ae4617041"
 dependencies = [
  "archspec",
  "libloading",
@@ -9231,14 +9154,14 @@ dependencies = [
 
 [[package]]
 name = "reflink-copy"
-version = "0.1.32"
+version = "0.1.33"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ad64f61357bcf16105a0f353f9783733409c8bd889bc326ad857959605ea927"
+checksum = "20d23b61573e4e96a48e3196327eedc4d50e30ba1ea1eae3f08187b44542e642"
 dependencies = [
  "cfg-if 1.0.4",
  "libc",
  "rustix 1.1.4",
- "windows 0.62.2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10479,42 +10402,13 @@ dependencies = [
 
 [[package]]
 name = "sigstore-bundle"
-version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "442bc4f672eef040397e65d4ae34ca1b1dc8140b1a35b1246e0b219ce5f4e571"
-dependencies = [
- "jiff 0.2.46",
- "sigstore-types 0.15.1",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "sigstore-bundle"
 version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "98819125d96663ca27bc1b4fa06673da03de760f6b4d24596efd175e66ac3857"
 dependencies = [
  "jiff 0.2.46",
- "sigstore-types 0.16.0",
+ "sigstore-types",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "sigstore-crypto"
-version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "045039ae523e86a8b856470a6fc8e9a4567bb61e723ec08a4d23fa8ce40167e9"
-dependencies = [
- "aws-lc-rs",
- "const-oid 0.9.6",
- "der 0.7.10",
- "futures-io",
- "jiff 0.2.46",
- "rustls-pki-types",
- "sigstore-types 0.15.1",
- "spki 0.7.3",
- "thiserror 2.0.21",
- "x509-cert",
 ]
 
 [[package]]
@@ -10523,12 +10417,13 @@ version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1c6164a3fe384de936dbf73c7141f56c017a3fe02ec7107e67297e61b235fdd9"
 dependencies = [
+ "aws-lc-rs",
  "const-oid 0.9.6",
  "der 0.7.10",
  "futures-io",
  "jiff 0.2.46",
  "rustls-pki-types",
- "sigstore-types 0.16.0",
+ "sigstore-types",
  "spki 0.7.3",
  "thiserror 2.0.21",
  "x509-cert",
@@ -10536,27 +10431,16 @@ dependencies = [
 
 [[package]]
 name = "sigstore-fulcio"
-version = "0.15.1"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1bd4f6a3e1419dcceeac5f24e4601d7a0b5cac639a96b52029bef92070872cb3"
+checksum = "317feb3906c5dd80a3fae3e44f30e3cb7838f845a26d307e9663c898dd633a8d"
 dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "sigstore-crypto 0.15.1",
+ "sigstore-crypto",
  "sigstore-oidc",
- "sigstore-types 0.15.1",
- "thiserror 2.0.21",
-]
-
-[[package]]
-name = "sigstore-merkle"
-version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "22923d7f1a03e21a3313a4a2e6a6485959327a2a084df09b4fff45810e46f08a"
-dependencies = [
- "sigstore-crypto 0.15.1",
- "sigstore-types 0.15.1",
+ "sigstore-types",
  "thiserror 2.0.21",
 ]
 
@@ -10566,16 +10450,16 @@ version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "90821ce3bed8dec1862a4283848b724aba892b5af02155f1c0d8052c925726e1"
 dependencies = [
- "sigstore-crypto 0.16.0",
- "sigstore-types 0.16.0",
+ "sigstore-crypto",
+ "sigstore-types",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "sigstore-oidc"
-version = "0.15.1"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ab524c65ae617b89a9252e53aec91104a9ddbb28de11f47800c241d7ae5397f"
+checksum = "a423ecc09a05563ec31dadfba42a42346b537e04cbaee782c9de0bb4f1715f5b"
 dependencies = [
  "ambient-id",
  "base64 0.23.1",
@@ -10584,29 +10468,12 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "sigstore-crypto 0.15.1",
- "sigstore-types 0.15.1",
+ "sigstore-crypto",
+ "sigstore-types",
  "thiserror 2.0.21",
  "tokio",
  "url",
  "zeroize",
-]
-
-[[package]]
-name = "sigstore-rekor"
-version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a46ca1954e5e92b8a35eeefb745f55a1eff2d82c6b80f946e733671b33508540"
-dependencies = [
- "base64 0.23.1",
- "hex",
- "jiff 0.2.46",
- "reqwest",
- "serde",
- "serde_json",
- "sigstore-merkle 0.15.1",
- "sigstore-types 0.15.1",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -10618,47 +10485,31 @@ dependencies = [
  "base64 0.23.1",
  "hex",
  "jiff 0.2.46",
+ "reqwest",
  "serde",
  "serde_json",
- "sigstore-merkle 0.16.0",
- "sigstore-types 0.16.0",
+ "sigstore-merkle",
+ "sigstore-types",
  "thiserror 2.0.21",
 ]
 
 [[package]]
 name = "sigstore-sign"
-version = "0.15.1"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8252e823efe7552ffb47fde9b593aea9d5f00bd624e522db2b428990b2260c59"
+checksum = "f472ae1bba1099b6272b9cbb8220ed8a82cf1db2ba7318fd6e36ba5b5768df64"
 dependencies = [
  "futures-io",
  "serde_json",
- "sigstore-bundle 0.15.1",
- "sigstore-crypto 0.15.1",
+ "sigstore-bundle",
+ "sigstore-crypto",
  "sigstore-fulcio",
  "sigstore-oidc",
- "sigstore-rekor 0.15.1",
- "sigstore-trust-root 0.15.1",
- "sigstore-tsa 0.15.1",
- "sigstore-types 0.15.1",
+ "sigstore-rekor",
+ "sigstore-trust-root",
+ "sigstore-tsa",
+ "sigstore-types",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "sigstore-trust-root"
-version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9a49e390a5f52e0b05f1a17820be5ac747a3890bb9f54156d8a1147508420a7"
-dependencies = [
- "directories",
- "jiff 0.2.46",
- "serde",
- "serde_json",
- "sigstore-crypto 0.15.1",
- "sigstore-tuf 0.15.1",
- "sigstore-types 0.15.1",
- "thiserror 2.0.21",
- "tokio",
 ]
 
 [[package]]
@@ -10667,35 +10518,15 @@ version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6111e00e097bb764b6fe9e6205bce3d582c3594512450ee69837753f759c55e2"
 dependencies = [
+ "directories",
  "jiff 0.2.46",
  "serde",
  "serde_json",
- "sigstore-crypto 0.16.0",
- "sigstore-tuf 0.16.0",
- "sigstore-types 0.16.0",
+ "sigstore-crypto",
+ "sigstore-tuf",
+ "sigstore-types",
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "sigstore-tsa"
-version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "36aa9c47f3480420ccb90753c5f3aae07823c489ab20762f0c96070ba35cd5cb"
-dependencies = [
- "cms",
- "const-oid 0.9.6",
- "der 0.7.10",
- "hex",
- "jiff 0.2.46",
- "rand 0.10.3",
- "reqwest",
- "rustls-pki-types",
- "rustls-webpki",
- "sigstore-crypto 0.15.1",
- "sigstore-types 0.15.1",
- "thiserror 2.0.21",
- "tracing",
- "x509-cert",
+ "tokio",
 ]
 
 [[package]]
@@ -10709,33 +10540,15 @@ dependencies = [
  "der 0.7.10",
  "hex",
  "jiff 0.2.46",
+ "rand 0.10.3",
+ "reqwest",
  "rustls-pki-types",
  "rustls-webpki",
- "sigstore-crypto 0.16.0",
- "sigstore-types 0.16.0",
+ "sigstore-crypto",
+ "sigstore-types",
  "thiserror 2.0.21",
  "tracing",
  "x509-cert",
-]
-
-[[package]]
-name = "sigstore-tuf"
-version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fb4ea7f5d83c3d2d06397d153de059ff5b6f594fb04c3d8dc1912d127cf105db"
-dependencies = [
- "glob",
- "hex",
- "jiff 0.2.46",
- "reqwest",
- "serde",
- "serde_json",
- "sigstore-crypto 0.15.1",
- "sigstore-types 0.15.1",
- "tempfile",
- "thiserror 2.0.21",
- "tracing",
- "url",
 ]
 
 [[package]]
@@ -10750,27 +10563,12 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "sigstore-crypto 0.16.0",
- "sigstore-types 0.16.0",
+ "sigstore-crypto",
+ "sigstore-types",
  "tempfile",
  "thiserror 2.0.21",
  "tracing",
  "url",
-]
-
-[[package]]
-name = "sigstore-types"
-version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eec330f1cdb4c7ec6628ef43165c42978480d4213af70567e67e2891ec9072d8"
-dependencies = [
- "base64 0.23.1",
- "hex",
- "jiff 0.2.46",
- "pem 4.0.0",
- "serde",
- "serde_json",
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -10790,35 +10588,6 @@ dependencies = [
 
 [[package]]
 name = "sigstore-verify"
-version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "465f37d73c80fc6a2fa519d1337befab2026fce47f490181f72842aa56d401e1"
-dependencies = [
- "base64 0.23.1",
- "const-oid 0.9.6",
- "futures-io",
- "hex",
- "jiff 0.2.46",
- "rustls-pki-types",
- "rustls-webpki",
- "serde",
- "serde_json",
- "serde_json_canonicalizer",
- "sigstore-bundle 0.15.1",
- "sigstore-crypto 0.15.1",
- "sigstore-merkle 0.15.1",
- "sigstore-rekor 0.15.1",
- "sigstore-trust-root 0.15.1",
- "sigstore-tsa 0.15.1",
- "sigstore-types 0.15.1",
- "thiserror 2.0.21",
- "tls_codec",
- "tracing",
- "x509-cert",
-]
-
-[[package]]
-name = "sigstore-verify"
 version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cea78eadb03e9ddb079e6af3d464f2e0a98a84fa2b6fa5522bc1e5da88f688b2"
@@ -10833,13 +10602,13 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_json_canonicalizer",
- "sigstore-bundle 0.16.0",
- "sigstore-crypto 0.16.0",
- "sigstore-merkle 0.16.0",
- "sigstore-rekor 0.16.0",
- "sigstore-trust-root 0.16.0",
- "sigstore-tsa 0.16.0",
- "sigstore-types 0.16.0",
+ "sigstore-bundle",
+ "sigstore-crypto",
+ "sigstore-merkle",
+ "sigstore-rekor",
+ "sigstore-trust-root",
+ "sigstore-tsa",
+ "sigstore-types",
  "thiserror 2.0.21",
  "tls_codec",
  "tracing",
@@ -10921,9 +10690,9 @@ dependencies = [
 
 [[package]]
 name = "simple_spawn_blocking"
-version = "1.1.1"
+version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83a7b2679ee03cca581f57e5a4fecac405aa6b5d5174abe65b4b41fa181d8438"
+checksum = "f453784f5f7e50b62a48c5a6fdc14de6bdcaaeeed6523d1e27e2037151e65b66"
 dependencies = [
  "tokio",
 ]
