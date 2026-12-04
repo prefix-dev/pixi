@@ -169,3 +169,9 @@ change-ps1 = false
 force-activate = true
 source-completion-scripts = false
 # --8<-- [end:shell]
+
+# --8<-- [start:build]
+[build]
+# package format and compression level rattler-build writes
+package-format = "conda:max"
+# --8<-- [end:build]
