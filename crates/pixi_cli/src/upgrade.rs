@@ -357,7 +357,8 @@ fn collect_specs_by_target(
     // Parse each declared target's own specs and filter out default-owned names
     let mut per_target: IndexMap<TargetSelector, (MatchSpecs, PypiDeps)> = IndexMap::new();
     for (selector, target) in feature.targets.user_defined_targets() {
-        let (all_ms, all_py) = parse_specs_for_target(feature, args, workspace, selector, target)?;
+        let (all_ms, all_py) =
+            parse_specs_for_target(feature, &args.specs, workspace, Some(selector), target)?;
 
         let target_match_specs: MatchSpecs = all_ms
             .into_iter()
@@ -420,7 +421,7 @@ pub fn parse_specs_for_platform(
     parse_specs(
         match_spec_iter,
         pypi_deps_iter,
-        args,
+        &args.specs,
         workspace,
         feature,
         target.as_ref(),
@@ -429,11 +430,11 @@ pub fn parse_specs_for_platform(
 
 /// Parses the upgradable specs declared directly on a target table, so the
 /// upgraded specs are written back to the same selector.
-fn parse_specs_for_target(
+pub(crate) fn parse_specs_for_target(
     feature: &pixi_manifest::Feature,
-    args: &Args,
+    args: &UpgradeSpecsArgs,
     workspace: &WorkspaceMut,
-    selector: &TargetSelector,
+    selector: Option<&TargetSelector>,
     target: &WorkspaceTarget,
 ) -> miette::Result<(MatchSpecs, PypiDeps)> {
     let match_spec_iter = target
@@ -452,7 +453,7 @@ fn parse_specs_for_target(
         args,
         workspace,
         feature,
-        Some(selector),
+        selector,
     )
 }
 
@@ -461,7 +462,7 @@ fn parse_specs_for_target(
 fn parse_specs(
     match_spec_iter: impl Iterator<Item = (PackageName, PixiSpec)>,
     pypi_deps_iter: impl Iterator<Item = (PypiPackageName, PixiPypiSpec)>,
-    args: &Args,
+    args: &UpgradeSpecsArgs,
     workspace: &WorkspaceMut,
     feature: &pixi_manifest::Feature,
     target: Option<&TargetSelector>,
@@ -470,13 +471,13 @@ fn parse_specs(
     // Note: package existence is validated across all targets in `execute`.
     let match_specs = match_spec_iter
         // Don't upgrade excluded packages
-        .filter(|(name, _)| match &args.specs.exclude {
+        .filter(|(name, _)| match &args.exclude {
             None => true,
             Some(exclude) if exclude.contains(&name.as_normalized().to_string()) => false,
             _ => true,
         })
         // If specific packages have been requested, only upgrade those
-        .filter(|(name, _)| match &args.specs.packages {
+        .filter(|(name, _)| match &args.packages {
             None => true,
             Some(packages) if packages.contains(&name.as_normalized().to_string()) => true,
             _ => false,
@@ -496,7 +497,7 @@ fn parse_specs(
                 nameless_match_spec.version = None;
 
                 // If the package as specifically requested, unset more fields
-                if let Some(packages) = &args.specs.packages
+                if let Some(packages) = &args.packages
                     && packages.contains(&name.as_normalized().to_string())
                 {
                     // If the build contains a wildcard, keep it
@@ -545,13 +546,13 @@ fn parse_specs(
         .collect();
     let pypi_deps = pypi_deps_iter
         // Don't upgrade excluded packages
-        .filter(|(name, _)| match &args.specs.exclude {
+        .filter(|(name, _)| match &args.exclude {
             None => true,
             Some(exclude) if exclude.contains(&name.as_normalized().to_string()) => false,
             _ => true,
         })
         // If specific packages have been requested, only upgrade those
-        .filter(|(name, _)| match &args.specs.packages {
+        .filter(|(name, _)| match &args.packages {
             None => true,
             Some(packages) if packages.contains(&name.as_normalized().to_string()) => true,
             _ => false,

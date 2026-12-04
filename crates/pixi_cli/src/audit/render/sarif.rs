@@ -313,11 +313,11 @@ fn result(vuln_match: &Match, policy: &Policy, uri: &str, lock_file_contents: &s
     let suppressions = match vuln_match.ignore_mode {
         Some(IgnoreMode::Permanent) => vec![Suppression {
             kind: "external",
-            justification: "ignored by an audit ignore rule".to_string(),
+            justification: "risk accepted even if fixed".to_string(),
         }],
         Some(IgnoreMode::UntilFixed) => vec![Suppression {
             kind: "external",
-            justification: "ignored until a fix is released".to_string(),
+            justification: "risk accepted until fixed".to_string(),
         }],
         None => Vec::new(),
     };

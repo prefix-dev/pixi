@@ -1115,7 +1115,11 @@ impl<'de> toml_span::Deserialize<'de> for TomlManifest {
         // Parse the tool section by ignoring it.
         if let Some(mut tool) = th.table.remove("tool") {
             match tool.take() {
-                ValueInner::Table(_) => {}
+                ValueInner::Table(table) => {
+                    if let Some(legacy) = table.get("pixi-audit") {
+                        return Err(super::legacy_audit_table(legacy.span, "workspace.audit"));
+                    }
+                }
                 other => {
                     return Err(expected("a table", other, tool.span).into());
                 }

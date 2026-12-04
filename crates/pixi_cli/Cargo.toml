@@ -29,6 +29,7 @@ slow_integration_tests = []
 tokio-console = ["console-subscriber", "tokio/tracing"]
 
 [dependencies]
+similar = "2.7"
 ahash = { workspace = true }
 async-trait = { workspace = true }
 chrono = { workspace = true }

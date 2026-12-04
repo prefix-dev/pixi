@@ -18,7 +18,7 @@ pixi audit [OPTIONS] [COMMAND]
 |---------|-------------|
 | [`explain`](explain.md) | Explain how to read and act on `pixi audit` reports |
 | [`fix`](fix.md) | Update the lock file to fixed releases of vulnerable packages |
-| [`ignore`](ignore.md) | Record ignore rules in the `[workspace.audit]` table of the manifest |
+| [`accept`](accept.md) | Review failing findings with no known fix and record the selected risks in the manifest |
 
 
 ## Options
@@ -27,12 +27,6 @@ pixi audit [OPTIONS] [COMMAND]
 <br>May be provided more than once.
 - <a id="arg---platform" href="#arg---platform">`--platform (-p) <PLATFORM>`</a>
 :  Audit only this platform (repeatable)
-<br>May be provided more than once.
-- <a id="arg---ignore" href="#arg---ignore">`--ignore <ID>`</a>
-:  Ignore this advisory id or alias, case-insensitively (repeatable). Added to the ignore rules of `[workspace.audit]`
-<br>May be provided more than once.
-- <a id="arg---ignore-until-fixed" href="#arg---ignore-until-fixed">`--ignore-until-fixed <ID>`</a>
-:  Ignore this advisory id or alias while no fixed release newer than the locked version is reported in the package's own ecosystem (repeatable)
 <br>May be provided more than once.
 - <a id="arg---fail-on-percentile" href="#arg---fail-on-percentile">`--fail-on-percentile <PERCENTILE>`</a>
 :  Fail for vulnerabilities at or above this EPSS percentile (0-100). Known exploited vulnerabilities fail regardless. Overrides `fail-on-percentile` of `[workspace.audit]`; the default is 90

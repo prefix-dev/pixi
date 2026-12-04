@@ -286,7 +286,11 @@ async fn audit_reports_without_writing_solving_or_installing() {
     )
     .await;
 
-    for format in ["table", "json", "sarif"] {
+    assert_eq!(
+        audit(&workspace.pixi, &services.url, &[]).await.unwrap(),
+        std::process::ExitCode::FAILURE
+    );
+    for format in ["json", "sarif"] {
         let err = audit(&workspace.pixi, &services.url, &["--format", format])
             .await
             .expect_err("the vulnerable package fails the audit");
@@ -304,10 +308,6 @@ async fn audit_reports_without_writing_solving_or_installing() {
     )
     .await
     .expect("the percentile is below the threshold");
-    audit(&workspace.pixi, &services.url, &["--ignore", "bslk-1"])
-        .await
-        .expect("ignored on the command line");
-
     // Unscored vulnerabilities only warn, but missing scores leave the
     // audit incomplete.
     let unscored = audit_services(
@@ -358,8 +358,8 @@ async fn manifest_exceptions_and_expiry() {
         openssl = "*"
 
         [workspace.audit]
-        ignore = [{ id = "CVE-2026-1", package = "openssl", expired-at = "2000-01-01" }]
-        ignore-until-fixed = ["BSLK-NOFIX"]
+        accept-even-if-fixed = [{ id = "CVE-2026-1", package = "openssl", expired-at = "2000-01-01" }]
+        accept-until-fixed = ["BSLK-NOFIX"]
         "#,
         &[("openssl", "3.1.0")],
     )
@@ -379,7 +379,7 @@ async fn manifest_exceptions_and_expiry() {
         vec![advisory("BSLK-NOFIX", "openssl", Some("3.1.1"))],
     )
     .await;
-    audit(&workspace.pixi, &fixed.url, &[])
+    audit(&workspace.pixi, &fixed.url, &["--json"])
         .await
         .expect_err("a fix in conda-forge ends the exception");
 }
@@ -642,7 +642,7 @@ async fn pyproject_workspaces_audit_offline_without_requests_when_nothing_needs_
 
         [tool.pixi.workspace.audit]
         fail-on-percentile = 99
-        ignore = [{ package = "samtools", reason = "never audited anyway" }]
+        accept-even-if-fixed = [{ package = "samtools", reason = "never audited anyway" }]
         "#,
     )
     .expect("valid manifest");
@@ -699,7 +699,7 @@ async fn missing_lock_files_and_filters_of_fix_are_rejected() {
             "audit",
             "--manifest-path",
             "pixi.toml",
-            "ignore",
+            "accept",
             "CVE-1"
         ])
         .is_ok()
@@ -752,27 +752,16 @@ async fn removed_flags_are_rejected() {
     assert!(pixi_cli::audit::Args::try_parse_from(["audit", "pixi.lock"]).is_err());
     assert!(pixi_cli::audit::Args::try_parse_from(["audit", "--format", "by-package"]).is_err());
 
-    // Flags replaced by subcommands or other options point to them, before
-    // any workspace is located.
-    let pixi = PixiControl::new().expect("workspace");
-    let services = Url::parse("http://127.0.0.1:9/").expect("valid URL");
-    for (args, message) in [
-        (&["--fix"][..], "`--fix` was replaced by `pixi audit fix`"),
-        (
-            &["--explain"][..],
-            "`--explain` was replaced by `pixi audit explain`",
-        ),
-        (
-            &["--fail-on", "high"][..],
-            "`--fail-on` was replaced by `--fail-on-percentile`, which takes an EPSS percentile from 0 to 100",
-        ),
-        (
-            &["--sort-by", "risk"][..],
-            "`--sort-by` and `--columns` were removed: the table always lists known exploited vulnerabilities first, then by EPSS percentile. Use `--json` for every field",
-        ),
+    for flag in [
+        "--fix",
+        "--explain",
+        "--ignore",
+        "--ignore-until-fixed",
+        "--sort-by",
+        "--columns",
+        "--fail-on",
     ] {
-        let err = audit(&pixi, &services, args).await.expect_err("removed");
-        assert_eq!(err.to_string(), message);
+        assert!(pixi_cli::audit::Args::try_parse_from(["audit", flag, "value"]).is_err());
     }
     let err = pixi_cli::audit::Args::try_parse_from(["audit", "--fail-on-percentile", "101"])
         .expect_err("out of range");

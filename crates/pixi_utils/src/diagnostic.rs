@@ -21,6 +21,11 @@ use miette::{Diagnostic, LabeledSpan, Severity, SourceCode};
 pub struct Cause<E>(Box<E>);
 
 impl<E> Cause<E> {
+    /// Inspect the typed cause without losing its diagnostic context.
+    pub fn inner(&self) -> &E {
+        &self.0
+    }
+
     pub fn new(error: E) -> Self {
         Self(Box::new(error))
     }

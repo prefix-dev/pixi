@@ -3,12 +3,12 @@
 //! ```toml
 //! [workspace.audit]
 //! fail-on-percentile = 95
-//! ignore = [
+//! accept-even-if-fixed = [
 //!   "CVE-2023-0464",
 //!   { id = "CVE-2026-1234", reason = "Not reachable", expired-at = "2026-12-01" },
 //!   { package = "vendored-thing", reason = "Only used for its data files" },
 //! ]
-//! ignore-until-fixed = ["CVE-2026-7777"]
+//! accept-until-fixed = ["CVE-2026-7777"]
 //! ```
 
 use std::{fmt, str::FromStr};
@@ -72,8 +72,8 @@ pub enum AuditIgnoreList {
 impl AuditIgnoreList {
     pub fn key(self) -> &'static str {
         match self {
-            AuditIgnoreList::Ignore => "ignore",
-            AuditIgnoreList::IgnoreUntilFixed => "ignore-until-fixed",
+            AuditIgnoreList::Ignore => "accept-even-if-fixed",
+            AuditIgnoreList::IgnoreUntilFixed => "accept-until-fixed",
         }
     }
 }
@@ -99,7 +99,7 @@ pub struct AuditIgnoreRule {
 pub enum InvalidAuditIgnoreRule {
     #[error("an ignore rule needs an `id` or a `package`")]
     MissingTarget,
-    #[error("an `ignore-until-fixed` rule needs an advisory `id`")]
+    #[error("an `accept-until-fixed` rule needs an advisory `id`")]
     UntilFixedWithoutId,
     #[error("'{0}' is not a valid version for the selected ecosystem")]
     InvalidVersion(String),
@@ -147,16 +147,27 @@ impl AuditIgnoreRule {
             (None, None) => true,
             _ => false,
         };
-        // PyPI spells one name several ways; `-`, `_`, and `.` are equal.
-        let package = |name: &Option<String>| {
-            name.as_ref()
-                .map(|name| name.to_ascii_lowercase().replace(['_', '.'], "-"))
-        };
         same(&self.id, &other.id)
-            && same(&package(&self.package), &package(&other.package))
+            && match (&self.package, &other.package) {
+                (Some(_), Some(name)) => self.matches_package(name),
+                (None, None) => true,
+                _ => false,
+            }
             && self.ecosystem == other.ecosystem
             && self.version == other.version
             && self.up_to_version == other.up_to_version
+    }
+
+    /// Compare a scoped name using the package ecosystem's spelling rules.
+    pub fn matches_package(&self, name: &str) -> bool {
+        self.package.as_ref().is_some_and(|package| {
+            package.eq_ignore_ascii_case(name)
+                || (self.ecosystem == Some(AuditEcosystem::Pypi)
+                    && pep508_rs::PackageName::from_str(package)
+                        .ok()
+                        .zip(pep508_rs::PackageName::from_str(name).ok())
+                        .is_some_and(|(a, b)| a == b))
+        })
     }
 
     /// The rule as written in a manifest: a bare id when there is nothing
@@ -394,12 +405,12 @@ mod tests {
         let policy = parse(
             r#"
             fail-on-percentile = 95.5
-            ignore = [
+            accept-even-if-fixed = [
               "CVE-2023-0464",
               { id = "CVE-2026-1234", package = "openssl", ecosystem = "conda-forge", up-to-version = "3.1.0", reason = "not reachable", expired-at = "2026-12-01" },
               { package = "vendored" },
             ]
-            ignore-until-fixed = [{ id = "CVE-2026-7777", package = "Requests", ecosystem = "pypi" }]
+            accept-until-fixed = [{ id = "CVE-2026-7777", package = "Requests", ecosystem = "pypi" }]
             "#,
         )
         .unwrap();
@@ -422,20 +433,20 @@ mod tests {
     #[test]
     fn rejects_unknown_and_removed_keys() {
         assert_snapshot!(parse("ignore-unfixed = true").unwrap_err(), @"
-         × Unexpected keys, expected only 'fail-on-percentile', 'ignore', 'ignore-until-fixed'
+         × Unexpected keys, expected only 'fail-on-percentile', 'accept-even-if-fixed', 'accept-until-fixed'
           ╭─[pixi.toml:1:1]
         1 │ ignore-unfixed = true
           · ───────┬──────
           ·        ╰── 'ignore-unfixed' was not expected here
           ╰────
-         help: Did you mean 'ignore-until-fixed'?
+         help: Did you mean 'accept-until-fixed'?
         ");
-        assert_snapshot!(parse(r#"ignore = [{ id = "CVE-1", expires = "2026-01-01" }]"#).unwrap_err(), @r#"
+        assert_snapshot!(parse(r#"accept-even-if-fixed = [{ id = "CVE-1", expires = "2026-01-01" }]"#).unwrap_err(), @r#"
          × Unexpected keys, expected only 'id', 'package', 'ecosystem', 'version', 'up-to-version', 'reason', 'expired-at'
-          ╭─[pixi.toml:1:27]
-        1 │ ignore = [{ id = "CVE-1", expires = "2026-01-01" }]
-          ·                           ───┬───
-          ·                              ╰── 'expires' was not expected here
+          ╭─[pixi.toml:1:41]
+        1 │ accept-even-if-fixed = [{ id = "CVE-1", expires = "2026-01-01" }]
+          ·                                         ───┬───
+          ·                                            ╰── 'expires' was not expected here
           ╰────
          help: Did you mean 'expired-at'?
         "#);
@@ -443,18 +454,18 @@ mod tests {
 
     #[test]
     fn rejects_invalid_rules() {
-        assert_snapshot!(parse(r#"ignore-until-fixed = [{ package = "openssl" }]"#).unwrap_err(), @r#"
-         × an `ignore-until-fixed` rule needs an advisory `id`
+        assert_snapshot!(parse(r#"accept-until-fixed = [{ package = "openssl" }]"#).unwrap_err(), @r#"
+         × an `accept-until-fixed` rule needs an advisory `id`
           ╭─[pixi.toml:1:23]
-        1 │ ignore-until-fixed = [{ package = "openssl" }]
+        1 │ accept-until-fixed = [{ package = "openssl" }]
           ·                       ───────────────────────
           ╰────
         "#);
-        assert_snapshot!(parse(r#"ignore = [{ reason = "everything" }]"#).unwrap_err(), @r#"
+        assert_snapshot!(parse(r#"accept-even-if-fixed = [{ reason = "everything" }]"#).unwrap_err(), @r#"
          × an ignore rule needs an `id` or a `package`
-          ╭─[pixi.toml:1:11]
-        1 │ ignore = [{ reason = "everything" }]
-          ·           ─────────────────────────
+          ╭─[pixi.toml:1:25]
+        1 │ accept-even-if-fixed = [{ reason = "everything" }]
+          ·                         ─────────────────────────
           ╰────
         "#);
         assert_snapshot!(parse(r#"fail-on = "high""#).unwrap_err(), @r#"
@@ -478,25 +489,25 @@ mod tests {
           ·                       ──
           ╰────
         "#);
-        assert_snapshot!(parse(r#"ignore = [{ id = "CVE-1", ecosystem = "npm" }]"#).unwrap_err(), @r#"
+        assert_snapshot!(parse(r#"accept-even-if-fixed = [{ id = "CVE-1", ecosystem = "npm" }]"#).unwrap_err(), @r#"
          × unsupported ecosystem 'npm' (expected conda-forge or PyPI)
-          ╭─[pixi.toml:1:40]
-        1 │ ignore = [{ id = "CVE-1", ecosystem = "npm" }]
-          ·                                        ───
+          ╭─[pixi.toml:1:54]
+        1 │ accept-even-if-fixed = [{ id = "CVE-1", ecosystem = "npm" }]
+          ·                                                      ───
           ╰────
         "#);
-        assert_snapshot!(parse(r#"ignore = [{ id = "CVE-1", ecosystem = "pypi", version = "not/a/version" }]"#).unwrap_err(), @r#"
+        assert_snapshot!(parse(r#"accept-even-if-fixed = [{ id = "CVE-1", ecosystem = "pypi", version = "not/a/version" }]"#).unwrap_err(), @r#"
          × 'not/a/version' is not a valid version for the selected ecosystem
-          ╭─[pixi.toml:1:11]
-        1 │ ignore = [{ id = "CVE-1", ecosystem = "pypi", version = "not/a/version" }]
-          ·           ───────────────────────────────────────────────────────────────
+          ╭─[pixi.toml:1:25]
+        1 │ accept-even-if-fixed = [{ id = "CVE-1", ecosystem = "pypi", version = "not/a/version" }]
+          ·                         ───────────────────────────────────────────────────────────────
           ╰────
         "#);
-        assert_snapshot!(parse(r#"ignore = [{ id = "CVE-1", expired-at = "December" }]"#).unwrap_err(), @r#"
+        assert_snapshot!(parse(r#"accept-even-if-fixed = [{ id = "CVE-1", expired-at = "December" }]"#).unwrap_err(), @r#"
          × 'December' is not a date (expected YYYY-MM-DD): input contains invalid characters
-          ╭─[pixi.toml:1:41]
-        1 │ ignore = [{ id = "CVE-1", expired-at = "December" }]
-          ·                                         ────────
+          ╭─[pixi.toml:1:55]
+        1 │ accept-even-if-fixed = [{ id = "CVE-1", expired-at = "December" }]
+          ·                                                       ────────
           ╰────
         "#);
     }
