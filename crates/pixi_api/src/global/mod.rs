@@ -18,8 +18,4 @@ pub(crate) mod utils;
 pub use utils::{eventual_environment_channels, revert_environment_after_error};
 
 // Reexport for pixi_api consumers
-pub use pixi_global::{
-    EnvironmentName, Mapping, Project, StateChange, StateChanges,
-    common::{EnvironmentUpdate, InstallChange},
-    project::GlobalSpec,
-};
+pub use pixi_global::{EnvironmentName, Mapping, Project, StateChanges, project::GlobalSpec};

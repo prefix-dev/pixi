@@ -1,7 +1,7 @@
 use crate::global::revert_environment_after_error;
 use fancy_display::FancyDisplay;
 use indexmap::IndexMap;
-use pixi_global::common::check_all_exposed;
+use pixi_global::common::{InstallChange, check_all_exposed};
 use pixi_global::completions::CompletionsError;
 use pixi_global::project::{
     EnvironmentInSyncError, ExposeError, ExposedType, InstallEnvironmentError, ManifestError,
@@ -59,6 +59,51 @@ pub struct UpdateResult {
     /// The outcome of each updated environment, in the requested order. A
     /// failed environment has already been reverted.
     pub environments: Vec<(EnvironmentName, Result<StateChanges, UpdateError>)>,
+}
+
+impl UpdateResult {
+    pub fn into_upgraded_packages(
+        self,
+    ) -> Vec<(EnvironmentName, Result<Vec<PackageUpdate>, UpdateError>)> {
+        self.environments
+            .into_iter()
+            .map(|(env_name, outcome)| {
+                let packages = outcome.map(|state_changes| {
+                    let mut packages: Vec<PackageUpdate> = state_changes
+                        .changes()
+                        .remove(&env_name)
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|change| match change {
+                            StateChange::UpdatedEnvironment(update) => Some(update),
+                            _ => None,
+                        })
+                        .flat_map(|update| {
+                            update
+                                .changes()
+                                .iter()
+                                .filter_map(|(name, change)| match change {
+                                    InstallChange::Upgraded(old, new)
+                                        if update.current_packages().contains(name) =>
+                                    {
+                                        Some(PackageUpdate {
+                                            name: name.as_normalized().to_string(),
+                                            installed: old.to_string(),
+                                            latest: new.to_string(),
+                                        })
+                                    }
+                                    _ => None,
+                                })
+                                .collect::<Vec<_>>()
+                        })
+                        .collect();
+                    packages.sort_by(|a, b| a.name.cmp(&b.name));
+                    packages
+                });
+                (env_name, packages)
+            })
+            .collect()
+    }
 }
 
 /// A direct dependency for which a newer version is available.
