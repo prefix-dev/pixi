@@ -16,7 +16,10 @@ use pixi_pypi_spec::{PixiPypiSpec, PypiPackageName};
 use pixi_spec::PixiSpec;
 use rattler_conda_types::{Channel, MatchSpec, NamedChannelOrUrl, PackageName, Subdir};
 
-use crate::global::{GlobalEnvironment, InstallError, InstallOptions, ListError, UninstallError};
+use crate::global::{
+    EnvironmentUpdates, GlobalEnvironment, InstallError, InstallOptions, ListError, UninstallError,
+    UpdateError, UpdateResult,
+};
 use crate::interface::Interface;
 use crate::workspace::add::GitOptions;
 use crate::workspace::{
@@ -102,6 +105,20 @@ impl<I: Interface> GlobalContext<I> {
         env_name: &pixi_global::EnvironmentName,
     ) -> Result<pixi_global::StateChanges, UninstallError> {
         crate::global::uninstall::uninstall_environment(&mut self.project, env_name).await
+    }
+
+    pub async fn update_environments(
+        &mut self,
+        env_names: Option<Vec<pixi_global::EnvironmentName>>,
+    ) -> Result<UpdateResult, UpdateError> {
+        crate::global::update::update_environments(&mut self.project, env_names).await
+    }
+
+    pub async fn check_environment_updates(
+        &self,
+        env_names: Option<Vec<pixi_global::EnvironmentName>>,
+    ) -> Vec<EnvironmentUpdates> {
+        crate::global::update::check_environment_updates(&self.project, env_names).await
     }
 }
 

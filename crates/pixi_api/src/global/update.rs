@@ -1,32 +1,79 @@
-use crate::global::{
-    EnvironmentAction, report_failed_environment, report_failed_environments,
-    revert_environment_after_error,
-};
-use clap::Parser;
+use crate::global::revert_environment_after_error;
 use fancy_display::FancyDisplay;
 use indexmap::IndexMap;
-use miette::{Report, WrapErr};
-use pixi_config::{Config, ConfigCli};
 use pixi_global::common::check_all_exposed;
-use pixi_global::project::ExposedType;
-use pixi_global::report::EnvStatus;
+use pixi_global::completions::CompletionsError;
+use pixi_global::project::{
+    EnvironmentInSyncError, ExposeError, ExposedType, InstallEnvironmentError, ManifestError,
+    RemoveEnvironmentError, ShortcutsError,
+};
 use pixi_global::{EnvironmentName, Project};
 use pixi_global::{StateChange, StateChanges};
 use pixi_utils::prefix::Executable;
 use rattler_conda_types::PackageName;
+use serde::Serialize;
 
-/// Update global environments to the latest compatible package versions.
-///
-/// If no environments are specified, all global environments are updated.
-/// Additionally, installed environments that are no longer listed in the global
-/// manifest are removed.
-#[derive(Parser, Debug, Clone)]
-pub struct Args {
-    /// The environments to update. Defaults to all environments.
-    environments: Option<Vec<EnvironmentName>>,
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub enum UpdateError {
+    #[error("Couldn't update environment {}", .environment.fancy_display())]
+    Environment {
+        environment: EnvironmentName,
+        #[source]
+        #[diagnostic_source]
+        source: Box<dyn miette::Diagnostic + Send + Sync>,
+    },
 
-    #[clap(flatten)]
-    config: ConfigCli,
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Manifest(#[from] ManifestError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    RemoveEnvironment(#[from] Box<RemoveEnvironmentError>),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Completions(#[from] CompletionsError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    InSync(#[from] EnvironmentInSyncError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    InstallEnvironment(#[from] InstallEnvironmentError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Expose(#[from] ExposeError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Shortcuts(#[from] ShortcutsError),
+}
+
+pub struct UpdateResult {
+    /// Environments that were removed because they are no longer in the
+    /// manifest. Empty if environments were named.
+    pub pruned: StateChanges,
+    /// The outcome of each updated environment, in the requested order. A
+    /// failed environment has already been reverted.
+    pub environments: Vec<(EnvironmentName, Result<StateChanges, UpdateError>)>,
+}
+
+/// A direct dependency for which a newer version is available.
+#[derive(Debug, Clone, Serialize)]
+pub struct PackageUpdate {
+    pub name: String,
+    pub installed: String,
+    pub latest: String,
+}
+
+/// The available updates of an environment.
+#[derive(Debug, Clone, Serialize)]
+pub struct EnvironmentUpdates {
+    pub name: EnvironmentName,
+    pub packages: Vec<PackageUpdate>,
 }
 
 /// Result of the parallel install phase for a single environment.
@@ -40,7 +87,7 @@ struct EnvInstallResult {
 async fn install_and_determine_expose_type(
     project: &Project,
     env_name: &EnvironmentName,
-) -> miette::Result<EnvInstallResult> {
+) -> Result<EnvInstallResult, UpdateError> {
     let in_sync = project.environment_in_sync(env_name).await?;
 
     let pre_update_bins: Option<IndexMap<PackageName, Vec<Executable>>> = if in_sync {
@@ -58,7 +105,7 @@ async fn install_and_determine_expose_type(
 
     let exposed = &project
         .environment(env_name)
-        .ok_or_else(|| miette::miette!("Environment {} not found", env_name.fancy_display()))?
+        .ok_or_else(|| ManifestError::EnvironmentNotFound(env_name.clone()))?
         .exposed;
 
     let expose_type = if check_all_exposed(&env_binaries, exposed) {
@@ -78,7 +125,7 @@ async fn install_and_determine_expose_type(
 async fn apply_manifest_changes(
     project: &mut Project,
     result: EnvInstallResult,
-) -> miette::Result<StateChanges> {
+) -> Result<StateChanges, UpdateError> {
     let mut state_changes = StateChanges::default();
 
     state_changes.insert_change(
@@ -101,16 +148,17 @@ async fn apply_manifest_changes(
     Ok(state_changes)
 }
 
-pub async fn execute(args: Args) -> miette::Result<()> {
-    let config = Config::try_with_cli_config(&args.config)?;
-    let project_original = pixi_global::Project::discover_or_create()
-        .await?
-        .with_cli_config(config.clone());
-
-    // Environments the user named get a block even when nothing changed;
-    // a sweep over all of them counts the unchanged ones instead.
-    let named_environments = args.environments.is_some();
-    let env_names: Vec<EnvironmentName> = match args.environments {
+/// Update global environments to the latest compatible package versions.
+///
+/// If no environments are specified, all global environments are updated.
+/// Additionally, installed environments that are no longer listed in the global
+/// manifest are removed.
+pub async fn update_environments(
+    project: &mut Project,
+    environments: Option<Vec<EnvironmentName>>,
+) -> Result<UpdateResult, UpdateError> {
+    let mut pruned = StateChanges::default();
+    let env_names: Vec<EnvironmentName> = match environments {
         Some(env_names) => {
             let mut seen = indexmap::IndexSet::new();
             for name in env_names {
@@ -119,59 +167,82 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             seen.into_iter().collect()
         }
         None => {
-            let state_changes = project_original.prune_old_environments().await?;
-            state_changes.report(&project_original).await;
+            pruned = project.prune_old_environments().await.map_err(Box::new)?;
             #[cfg(unix)]
             {
                 let completions_dir = pixi_global::completions::CompletionsDir::from_env().await?;
                 completions_dir.prune_old_completions()?;
             }
-            project_original.environments().keys().cloned().collect()
+            project.environments().keys().cloned().collect()
         }
     };
 
     // Install all environments in parallel, sharing one dispatcher.
-    let project_ref = &project_original;
-    let install_results: Vec<miette::Result<EnvInstallResult>> =
+    let project_ref = &*project;
+    let install_results: Vec<Result<EnvInstallResult, UpdateError>> =
         futures::future::join_all(env_names.iter().map(|env_name| async move {
             install_and_determine_expose_type(project_ref, env_name)
                 .await
-                .wrap_err_with(|| {
-                    format!("Couldn't update environment {}", env_name.fancy_display())
+                .map_err(|source| UpdateError::Environment {
+                    environment: env_name.clone(),
+                    source: Box::new(source),
                 })
         }))
         .await;
 
-    let mut project = project_original;
     project.clear_progress();
-    let mut unchanged = 0;
-    let mut errors: Vec<(EnvironmentName, Report)> = Vec::new();
-    for (env_name, result) in env_names.iter().zip(install_results) {
+    let mut environments = Vec::new();
+    for (env_name, result) in env_names.into_iter().zip(install_results) {
         let outcome = match result {
-            Ok(env_result) => apply_manifest_changes(&mut project, env_result).await,
+            Ok(env_result) => apply_manifest_changes(project, env_result).await,
             Err(err) => Err(err),
         };
-        match outcome {
-            Ok(state_changes) => {
-                for env_report in state_changes.reports_or_warn(&project).await {
-                    if !named_environments && env_report.status == Some(EnvStatus::Unchanged) {
-                        unchanged += 1;
-                    } else {
-                        pixi_global::report::print(&env_report);
-                    }
-                }
-            }
-            Err(err) => {
-                revert_environment_after_error(env_name, &project).await;
-                report_failed_environment(env_name);
-                errors.push((env_name.clone(), err));
-            }
+        if outcome.is_err() {
+            revert_environment_after_error(&env_name, project).await;
         }
+        environments.push((env_name, outcome));
     }
 
-    pixi_global::report::print_unchanged_summary(unchanged);
-    pixi_global::report::print_nothing_to_do();
-
     project.manifest.save().await?;
-    report_failed_environments(EnvironmentAction::Update, errors)
+    Ok(UpdateResult {
+        pruned,
+        environments,
+    })
+}
+
+/// Checks global environments for direct dependencies with newer versions,
+/// without changing them. Defaults to all environments. Only environments
+/// with updates are returned; environments that can't be checked are skipped
+/// with a warning.
+pub async fn check_environment_updates(
+    project: &Project,
+    environments: Option<Vec<EnvironmentName>>,
+) -> Vec<EnvironmentUpdates> {
+    let env_names =
+        environments.unwrap_or_else(|| project.environments().keys().cloned().collect());
+
+    futures::future::join_all(env_names.into_iter().map(|env_name| async move {
+        match project.outdated_packages(&env_name).await {
+            Ok(packages) => Some(EnvironmentUpdates {
+                name: env_name,
+                packages: packages
+                    .into_iter()
+                    .map(|(name, installed, latest)| PackageUpdate {
+                        name: name.as_normalized().to_string(),
+                        installed: installed.to_string(),
+                        latest: latest.to_string(),
+                    })
+                    .collect(),
+            }),
+            Err(err) => {
+                tracing::warn!("Couldn't check environment {env_name} for updates: {err}");
+                None
+            }
+        }
+    }))
+    .await
+    .into_iter()
+    .flatten()
+    .filter(|environment| !environment.packages.is_empty())
+    .collect()
 }
