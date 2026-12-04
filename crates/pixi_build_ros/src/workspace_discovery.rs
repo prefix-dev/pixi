@@ -8,15 +8,14 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
 use fs_err as fs;
 use miette::Diagnostic;
-use pixi_build_types::InputGlobSet;
+use pixi_build_backend::specs_conversion::source_package_to_url;
+use pixi_build_types::{InputGlobSet, PathSpec};
 use pixi_glob::GlobSet;
 use rattler_build_recipe::stage0::{ConditionalList, Item, SerializableMatchSpec, Value};
 use thiserror::Error;
-use url::Url;
 
 use crate::distro::Distro;
 use crate::package_map::item_package_name;
@@ -174,10 +173,8 @@ fn path_to_forward_slashes(path: &Path) -> String {
     path.to_string_lossy().replace('\\', "/")
 }
 
-/// Build a matchspec string of the form
-/// `<conda name>[url="source://?path=<rel-to-manifest>"]` that, when
-/// parsed via `SerializableMatchSpec::from`, yields a source dependency
-/// pointing at the sibling package.
+/// Build a matchspec string with a source URL pointing at the sibling package,
+/// relative to the package manifest.
 ///
 /// Siblings that hold a pixi package manifest are referenced by their
 /// directory: directory discovery uses that manifest, including its
@@ -194,10 +191,12 @@ pub fn sibling_source_spec(
         _ => sibling_package_xml,
     };
     let rel = pathdiff::diff_paths(target, manifest_root).unwrap_or_else(|| target.to_path_buf());
-    let rel = path_to_forward_slashes(&rel);
-
-    let mut url = Url::from_str("source://").expect("static URL parses");
-    url.query_pairs_mut().append_pair("path", &rel);
+    let url = source_package_to_url(
+        PathSpec {
+            path: path_to_forward_slashes(&rel),
+        }
+        .into(),
+    );
     format!("{conda_name}[url=\"{url}\"]")
 }
 
@@ -432,10 +431,10 @@ preview = ["pixi-build"]
         .unwrap();
 
         write_package_xml(&root.join("launch_pkg"), "launch_pkg");
-        write_package_xml(&root.join("node_pkg"), "node_pkg");
+        write_package_xml(&root.join("node pkg"), "node_pkg");
         write_package_xml(&root.join("plain_pkg"), "plain_pkg");
         fs::write(
-            root.join("node_pkg").join("pixi.toml"),
+            root.join("node pkg").join("pixi.toml"),
             r#"
 [package]
 name = "ros2-node-pkg"
@@ -459,29 +458,23 @@ extra-package-mappings = [{ "my-conda-dep" = { conda = ["xtensor"] } }]
             &Distro::new("humble"),
         );
 
-        let spec_for = |rel: &str| {
-            let mut url = Url::from_str("source://").unwrap();
-            url.query_pairs_mut().append_pair("path", rel);
-            url
+        let assert_source_path = |name: &str, path: &str| {
+            let spec = SerializableMatchSpec::from(specs.get(name).unwrap().as_str());
+            // Rendering the match spec drops the URL query string.
+            let rendered = spec.to_string();
+            let spec = SerializableMatchSpec::from(rendered.as_str());
+            let source = pixi_build_backend::specs_conversion::from_source_url_to_source_package(
+                spec.0.url.unwrap(),
+            );
+            assert_eq!(source, Some(PathSpec { path: path.into() }.into()));
         };
 
-        // node_pkg carries its own pixi package manifest: reference the
-        // directory so pixi discovers that manifest, including its
-        // [package.build.config].
-        assert_eq!(
-            specs.get("ros2-node-pkg").unwrap(),
-            &format!("ros2-node-pkg[url=\"{}\"]", spec_for("../node_pkg")),
-        );
+        // A package with its own manifest must be resolved by directory so
+        // that Pixi uses its package build configuration.
+        assert_source_path("ros2-node-pkg", "../node pkg");
 
-        // plain_pkg is a bare ROS package: keep pointing at its package.xml,
-        // which is the only way to select ROS discovery for it.
-        assert_eq!(
-            specs.get("ros2-plain-pkg").unwrap(),
-            &format!(
-                "ros2-plain-pkg[url=\"{}\"]",
-                spec_for("../plain_pkg/package.xml")
-            ),
-        );
+        // A bare ROS package must be resolved by its package.xml.
+        assert_source_path("ros2-plain-pkg", "../plain_pkg/package.xml");
     }
 
     #[test]
