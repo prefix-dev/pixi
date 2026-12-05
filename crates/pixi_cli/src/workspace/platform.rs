@@ -55,13 +55,6 @@ pub enum PlatformCommandError {
     #[error("virtual package '{0}' was specified more than once on the command line")]
     DuplicateVirtualPackage(String),
 
-    #[error("{flag} only applies to {family} subdirs, but the platform's subdir is '{subdir}'")]
-    WrongSubdirFamily {
-        flag: &'static str,
-        family: &'static str,
-        subdir: Subdir,
-    },
-
     #[error("invalid platform name '{name}'")]
     PlatformName {
         name: String,
@@ -223,10 +216,9 @@ impl VirtualPackageArgs {
     }
 
     /// Translate built-in flags and raw `__name[=version[=build_string]]`
-    /// positionals into virtual packages, rejecting invalid subdir combinations.
+    /// positionals into virtual packages.
     pub fn into_specs(
         self,
-        subdir: Subdir,
         custom_specs: &[String],
     ) -> Result<Vec<GenericVirtualPackage>, PlatformCommandError> {
         let mut specs = Vec::new();
@@ -297,7 +289,6 @@ impl VirtualPackageArgs {
             )?;
         }
         if let Some(value) = self.glibc {
-            require_subdir_family(subdir, Subdir::is_linux, "--glibc", "linux")?;
             push_unique(
                 &mut specs,
                 &mut seen_names,
@@ -305,7 +296,6 @@ impl VirtualPackageArgs {
             )?;
         }
         if let Some(value) = self.linux {
-            require_subdir_family(subdir, Subdir::is_linux, "--linux", "linux")?;
             push_unique(
                 &mut specs,
                 &mut seen_names,
@@ -313,7 +303,6 @@ impl VirtualPackageArgs {
             )?;
         }
         if let Some(value) = self.macos {
-            require_subdir_family(subdir, Subdir::is_osx, "--macos", "osx")?;
             push_unique(
                 &mut specs,
                 &mut seen_names,
@@ -321,7 +310,6 @@ impl VirtualPackageArgs {
             )?;
         }
         if let Some(value) = self.windows {
-            require_subdir_family(subdir, Subdir::is_windows, "--windows", "win")?;
             push_unique(
                 &mut specs,
                 &mut seen_names,
@@ -352,22 +340,6 @@ fn push_unique(
         return Err(PlatformCommandError::DuplicateVirtualPackage(normalized));
     }
     specs.push(package);
-    Ok(())
-}
-
-fn require_subdir_family(
-    subdir: Subdir,
-    predicate: impl Fn(Subdir) -> bool,
-    flag: &'static str,
-    family: &'static str,
-) -> Result<(), PlatformCommandError> {
-    if !predicate(subdir) {
-        return Err(PlatformCommandError::WrongSubdirFamily {
-            flag,
-            family,
-            subdir,
-        });
-    }
     Ok(())
 }
 
@@ -721,7 +693,7 @@ async fn execute_add(
                 virtual_packages
                     .take()
                     .expect("virtual packages require exactly one platform")
-                    .into_specs(subdir, &custom_specs)?
+                    .into_specs(&custom_specs)?
             } else {
                 Vec::new()
             };
@@ -793,7 +765,7 @@ async fn execute_add_auto_detected(
         .await?;
     let subdir = host.subdir();
     let detected = host.platform()?.clone();
-    let overrides = virtual_packages.into_specs(subdir, custom_specs)?;
+    let overrides = virtual_packages.into_specs(custom_specs)?;
     let merged = merge_virtual_packages(detected.customised_virtual_packages(), overrides);
     let explicit = explicit_name.is_some();
     let candidate = PixiPlatform::from_detection(explicit_name, subdir, merged)?;
@@ -823,21 +795,9 @@ async fn execute_edit(
     args: EditArgs,
     lock_file_usage: LockFileUsage,
 ) -> Result<(), PlatformCommandError> {
-    // For `edit`, we don't yet know the platform's subdir if --subdir wasn't
-    // supplied, so resolve from the workspace first.
-    let subdir = match args.subdir {
-        Some(s) => s,
-        None => {
-            let existing = workspace_ctx
-                .get_workspace_platform(&args.name)
-                .await
-                .ok_or_else(|| PlatformCommandError::UnknownPlatform(args.name.clone()))?;
-            existing.subdir()
-        }
-    };
     let insert_or_update_virtual_packages = args
         .virtual_packages
-        .into_specs(subdir, &args.raw_virtual_packages)?;
+        .into_specs(&args.raw_virtual_packages)?;
 
     let remove_virtual_packages: Vec<PackageName> = args
         .remove_virtual_packages
@@ -1337,6 +1297,7 @@ fn autodetected_to_json(machine: &HostMachine<'_>) -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use pixi_core::Workspace;
+    use pixi_manifest::platform::PixiPlatformError;
 
     use super::*;
 
@@ -1411,41 +1372,118 @@ mod tests {
         );
     }
 
-    #[test]
-    fn into_specs_rejects_glibc_on_windows() {
-        let args = VirtualPackageArgs {
-            glibc: Some("2.28".into()),
-            ..Default::default()
-        };
-        let err = args.into_specs(Subdir::Win64, &[]).unwrap_err();
+    #[tokio::test]
+    async fn rejects_adding_glibc_on_windows() {
+        let workspace = Workspace::from_str(
+            std::path::Path::new("pixi.toml"),
+            r#"
+            [workspace]
+            name = "platform-test"
+            channels = []
+            platforms = ["linux-64"]
+            "#,
+        )
+        .unwrap();
+
+        let ctx = cli_workspace_context(workspace);
+
+        let err = execute_add(
+            &ctx,
+            AddArgs {
+                platform: vec!["win-custom=win-64".into()],
+                virtual_packages: VirtualPackageArgs {
+                    glibc: Some("2.28".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            LockFileUsage::Frozen,
+        )
+        .await
+        .unwrap_err();
         assert!(
             matches!(
                 err,
-                PlatformCommandError::WrongSubdirFamily {
-                    flag: "--glibc",
-                    ..
-                }
+                PlatformCommandError::Platform(PixiPlatformError::VirtualPackageSubdirMismatch { ref vp, subdir: Subdir::Win64 }) if vp.as_normalized() == "__glibc",
             ),
             "{err:?}"
         );
     }
 
-    #[test]
-    fn into_specs_rejects_macos_on_linux() {
-        let args = VirtualPackageArgs {
-            macos: Some("14.0".into()),
-            ..Default::default()
-        };
-        let err = args.into_specs(Subdir::Linux64, &[]).unwrap_err();
+    #[tokio::test]
+    async fn rejects_adding_macos_on_linux() {
+        let workspace = Workspace::from_str(
+            std::path::Path::new("pixi.toml"),
+            r#"
+            [workspace]
+            name = "platform-test"
+            channels = []
+            platforms = ["linux-64"]
+            "#,
+        )
+        .unwrap();
+
+        let ctx = cli_workspace_context(workspace);
+
+        let err = execute_add(
+            &ctx,
+            AddArgs {
+                platform: vec!["linux-custom=linux-64".into()],
+                virtual_packages: VirtualPackageArgs {
+                    macos: Some("14".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            LockFileUsage::Frozen,
+        )
+        .await
+        .unwrap_err();
         assert!(
             matches!(
                 err,
-                PlatformCommandError::WrongSubdirFamily {
-                    flag: "--macos",
-                    ..
-                }
+                PlatformCommandError::Platform(PixiPlatformError::VirtualPackageSubdirMismatch { ref vp, subdir: Subdir::Linux64 }) if vp.as_normalized() == "__osx"
             ),
             "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn rejects_edit_macos_on_linux() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest_path = dir.path().join("pixi.toml");
+        let toml = r#"
+            [workspace]
+            name = "platform-test"
+            channels = []
+            platforms = ["linux-64"]
+            "#;
+        fs_err::write(&manifest_path, toml).unwrap();
+        let workspace = Workspace::from_path(&manifest_path).unwrap();
+        let ctx = cli_workspace_context(workspace);
+
+        let err = execute_edit(
+            &ctx,
+            EditArgs {
+                name: PixiPlatformName::try_from("linux-64").unwrap(),
+                clear_virtual_packages: false,
+                virtual_packages: VirtualPackageArgs {
+                    macos: Some("14".into()),
+                    ..Default::default()
+                },
+                raw_virtual_packages: vec![],
+                subdir: None,
+                remove_virtual_packages: vec![],
+                no_install: true,
+            },
+            LockFileUsage::Frozen,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("virtual package '__osx' cannot be used with subdir 'linux-64'"),
+            "{err}"
         );
     }
 
@@ -1455,7 +1493,7 @@ mod tests {
             glibc: Some("2.28".into()),
             ..Default::default()
         };
-        let specs = args.into_specs(Subdir::Linux64, &[]).unwrap();
+        let specs = args.into_specs(&[]).unwrap();
         assert_eq!(specs.len(), 1);
         assert_eq!(specs[0].name.as_normalized(), "__glibc");
         assert_eq!(specs[0].version.to_string(), "2.28");
@@ -1468,7 +1506,7 @@ mod tests {
             cuda_arch: Some("8.6".into()),
             ..Default::default()
         };
-        let specs = args.into_specs(Subdir::Linux64, &[]).unwrap();
+        let specs = args.into_specs(&[]).unwrap();
         let by_name: std::collections::HashMap<_, _> = specs
             .iter()
             .map(|s| (s.name.as_normalized(), s.version.to_string()))
@@ -1484,7 +1522,7 @@ mod tests {
             amdgpu_arch: Some("gfx90a".into()),
             ..Default::default()
         };
-        let specs = args.into_specs(Subdir::Linux64, &[]).unwrap();
+        let specs = args.into_specs(&[]).unwrap();
         let by_name: std::collections::HashMap<_, _> = specs
             .iter()
             .map(|s| (s.name.as_normalized(), s.version.to_string()))
@@ -1500,7 +1538,7 @@ mod tests {
             ..Default::default()
         };
         assert!(matches!(
-            invalid.into_specs(Subdir::Linux64, &[]),
+            invalid.into_specs(&[]),
             Err(PlatformCommandError::VirtualPackageFlag {
                 flag: "--amdgpu-arch",
                 ..
@@ -1515,7 +1553,7 @@ mod tests {
             glibc: Some("2.28".into()),
             ..Default::default()
         };
-        let specs = args.into_specs(Subdir::Linux64, &[]).unwrap();
+        let specs = args.into_specs(&[]).unwrap();
         let rendered: Vec<String> = specs
             .iter()
             .map(pixi_manifest::platform::format_virtual_package)
@@ -1526,7 +1564,7 @@ mod tests {
             cuda: Some("=h1".into()),
             ..Default::default()
         };
-        let err = args.into_specs(Subdir::Linux64, &[]).unwrap_err();
+        let err = args.into_specs(&[]).unwrap_err();
         assert!(
             matches!(
                 &err,
@@ -1583,7 +1621,7 @@ mod tests {
             archspec: Some("x86-64-v3".into()),
             ..Default::default()
         };
-        let error = args.into_specs(Subdir::Linux64, &[]).unwrap_err();
+        let error = args.into_specs(&[]).unwrap_err();
         assert!(
             matches!(&error, PlatformCommandError::VirtualPackage(message) if message.contains("did you mean 'x86_64_v3'")),
             "{error:?}"
@@ -1601,9 +1639,7 @@ mod tests {
             cuda: Some("12.0".into()),
             ..Default::default()
         };
-        let error = args
-            .into_specs(Subdir::Linux64, &["__cuda=11.0".to_string()])
-            .unwrap_err();
+        let error = args.into_specs(&["__cuda=11.0".to_string()]).unwrap_err();
         assert!(
             matches!(&error, PlatformCommandError::DuplicateVirtualPackage(name) if name == "__cuda"),
             "{error:?}"
