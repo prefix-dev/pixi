@@ -595,10 +595,10 @@ impl PixiPlatform {
         Self::new(name, subdir, declared)
     }
 
-    /// Build a workspace-registrable platform from auto-detection: the detected
-    /// `subdir` plus its machine-specific (non-default) virtual packages. With
-    /// `name` `None` a name is synthesised from the contents; an empty
-    /// customised set collapses to the bare subdir platform. The result is a
+    /// Build a workspace-registrable platform from a subdir and non-default virtual packages
+    /// (either from auto-detection or explicit user input).
+    /// With `name` `None`, a name is synthesised from the contents; an empty or
+    /// default-matching set collapses to the bare subdir platform. The result is a
     /// normal workspace platform (subdir defaults materialised, invariants
     /// enforced), safe to register and write to disk.
     pub fn from_detection(
@@ -608,7 +608,13 @@ impl PixiPlatform {
     ) -> Result<Self, PixiPlatformError> {
         let name = match name {
             Some(name) => name,
-            None => synthesized_name(subdir, &customised_virtual_packages)?,
+            None => {
+                let synth_name = synthesized_name(subdir, &customised_virtual_packages)?;
+                if synth_name.as_str() == subdir.as_str() {
+                    return Ok(Self::from_subdir(subdir));
+                }
+                synth_name
+            }
         };
         Self::new_with_defaults(name, subdir, customised_virtual_packages)
     }
@@ -1832,6 +1838,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(named.name().as_str(), "laptop");
+    }
+
+    #[test]
+    fn from_detection_collapses_on_default_matching_virtual_packages() {
+        // Unnamed with default packages collapses to the bare subdir platform.
+        let collapsed =
+            PixiPlatform::from_detection(None, Subdir::Linux64, vec![gvp("__glibc", "2.28")])
+                .unwrap();
+        assert!(collapsed.is_subdir_platform());
+        assert_eq!(collapsed.name().as_str(), "linux-64");
     }
 
     #[test]

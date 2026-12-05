@@ -84,16 +84,6 @@ pub enum PlatformCommandError {
     )]
     VirtualPackagesPlatformCount(usize),
 
-    #[error(
-        "virtual packages require a custom platform name; use `<name>=<subdir>` to define or replace a platform instead of a bare name or subdir"
-    )]
-    VirtualPackagesNeedName,
-
-    #[error(
-        "virtual packages require a custom platform name; use `<name>=<subdir>` (e.g. `gpu-{0}={0}`) instead of the bare subdir"
-    )]
-    VirtualPackagesOnSubdir(Subdir),
-
     #[error("platform '{0}' was specified more than once on the command line")]
     DuplicatePlatform(PixiPlatformName),
 
@@ -378,12 +368,14 @@ fn parse_raw_virtual_package(spec: &str) -> Result<GenericVirtualPackage, Platfo
 
 /// Parse a positional add argument. Accepts either a bare subdir
 /// (`linux-64`) or `<name>=<subdir>` (`gpu-linux=linux-64`).
-fn parse_add_positional(input: &str) -> Result<(PixiPlatformName, Subdir), PlatformCommandError> {
+fn parse_add_positional(
+    input: &str,
+) -> Result<(Option<PixiPlatformName>, Subdir), PlatformCommandError> {
     if let Some((name, subdir)) = input.split_once('=') {
-        Ok((parse_platform_name(name)?, Subdir::from_str(subdir)?))
+        Ok((Some(parse_platform_name(name)?), Subdir::from_str(subdir)?))
     } else {
         let subdir = Subdir::from_str(input)?;
-        Ok((subdir.into(), subdir))
+        Ok((None, subdir))
     }
 }
 
@@ -398,10 +390,11 @@ fn parse_platform_name(name: &str) -> Result<PixiPlatformName, PlatformCommandEr
 pub struct AddArgs {
     /// Platforms to add, optionally followed by raw virtual-package specs.
     ///
-    /// A bare `<name>` references a declared platform, falling back to a conda
-    /// subdir (`linux-64`). `<name>=<subdir>` (`gpu-linux=linux-64`) defines or
-    /// replaces a platform. Entries beginning with `__` declare virtual
-    /// packages as `__name[=version[=build_string]]`; these require a definition.
+    /// A bare `<name>` references a declared platform, falling back to a conda subdir (`linux-64`).
+    /// `<name>=<subdir>` (`gpu-linux=linux-64`) defines or replaces a platform.
+    /// Entries beginning with `__` declare virtual packages as `__name[=version[=build_string]]`;
+    /// these can be combined with a bare conda subdir (`linux-64`, which auto-names the platform)
+    /// or `<name>=<subdir>` (`gpu-linux=linux-64`), but not a bare declared platform name.
     ///
     /// With `--auto-detect`, give at most a single bare `<name>` to name the
     /// detected platform. Virtual-package specs override detected values.
@@ -666,15 +659,12 @@ async fn execute_add(
         ));
     }
 
-    if virtual_packages_present && !platform_entries[0].contains('=') {
-        return Err(PlatformCommandError::VirtualPackagesNeedName);
-    }
-
     let mut virtual_packages = Some(args.virtual_packages);
     let platforms = platform_entries
         .iter()
         .map(|raw| {
-            if !raw.contains('=')
+            if !virtual_packages_present
+                && !raw.contains('=')
                 && let Some(platform) = workspace_ctx
                     .workspace()
                     .workspace_manifest()
@@ -686,9 +676,6 @@ async fn execute_add(
                 return Ok(platform.clone());
             }
             let (name, subdir) = parse_add_positional(raw)?;
-            if virtual_packages_present && name.as_str() == subdir.as_str() {
-                return Err(PlatformCommandError::VirtualPackagesOnSubdir(subdir));
-            }
             let specs = if virtual_packages_present {
                 virtual_packages
                     .take()
@@ -697,7 +684,7 @@ async fn execute_add(
             } else {
                 Vec::new()
             };
-            Ok(PixiPlatform::new_with_defaults(name, subdir, specs)?)
+            Ok(PixiPlatform::from_detection(name, subdir, specs)?)
         })
         .collect::<Result<Vec<_>, PlatformCommandError>>()?;
 
@@ -1296,6 +1283,7 @@ fn autodetected_to_json(machine: &HostMachine<'_>) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
+    use insta::assert_snapshot;
     use pixi_core::Workspace;
     use pixi_manifest::platform::PixiPlatformError;
 
@@ -1643,6 +1631,161 @@ mod tests {
         assert!(
             matches!(&error, PlatformCommandError::DuplicateVirtualPackage(name) if name == "__cuda"),
             "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn add_unnamed_subdir_with_vp() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest_path = dir.path().join("pixi.toml");
+        let toml = r#"
+            [workspace]
+            name = "platform-test"
+            channels = []
+            platforms = ["linux-64"]
+            "#;
+        fs_err::write(&manifest_path, toml).unwrap();
+        let workspace = Workspace::from_path(&manifest_path).unwrap();
+        let ctx = cli_workspace_context(workspace);
+
+        let result = execute_add(
+            &ctx,
+            AddArgs {
+                platform: vec!["linux-64".into(), "__cuda=14".into()],
+                ..Default::default()
+            },
+            LockFileUsage::Frozen,
+        )
+        .await;
+        assert!(
+            result.is_ok(),
+            "creating unnamed platform with a virtual package should be accepted unexpected error: {result:?}"
+        );
+        let result_toml = fs_err::read_to_string(&manifest_path).unwrap();
+        assert_snapshot!(result_toml, @r#"
+
+        [workspace]
+        name = "platform-test"
+        channels = []
+        platforms = ["linux-64", { subdir = "linux-64", cuda = "14" }]
+        "#);
+    }
+
+    #[tokio::test]
+    async fn add_unnamed_subdir_with_vp_collapses_to_default() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest_path = dir.path().join("pixi.toml");
+        let toml = r#"
+            [workspace]
+            name = "platform-test"
+            channels = []
+            platforms = ["osx-64"]
+            "#;
+        fs_err::write(&manifest_path, toml).unwrap();
+        let workspace = Workspace::from_path(&manifest_path).unwrap();
+        let ctx = cli_workspace_context(workspace);
+
+        let result = execute_add(
+            &ctx,
+            AddArgs {
+                platform: vec!["linux-64".into()],
+                virtual_packages: VirtualPackageArgs {
+                    glibc: Some("2.28".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            LockFileUsage::Frozen,
+        )
+        .await;
+        assert!(
+            result.is_ok(),
+            "creating unnamed platform with a virtual package should be accepted unexpected error: {result:?}"
+        );
+        let result_toml = fs_err::read_to_string(&manifest_path).unwrap();
+        assert_snapshot!(result_toml, @r#"
+
+        [workspace]
+        name = "platform-test"
+        channels = []
+        platforms = ["osx-64", "linux-64"]
+        "#);
+    }
+
+    #[tokio::test]
+    async fn add_subdir_with_vp_named_as_subdir_rejected() {
+        let workspace = Workspace::from_str(
+            std::path::Path::new("pixi.toml"),
+            r#"
+            [workspace]
+            name = "platform-test"
+            channels = []
+            platforms = ["linux-64"]
+            "#,
+        )
+        .unwrap();
+
+        let ctx = cli_workspace_context(workspace);
+
+        let err = execute_add(
+            &ctx,
+            AddArgs {
+                platform: vec!["linux-64=linux-64".into()],
+                virtual_packages: VirtualPackageArgs {
+                    glibc: Some("2.28".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            LockFileUsage::Frozen,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                PlatformCommandError::Platform(PixiPlatformError::IsSubdirPlatform),
+            ),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn adding_rejected_existing_named_platform() {
+        let workspace = Workspace::from_str(
+            std::path::Path::new("pixi.toml"),
+            r#"
+                [workspace]
+                name = "platform-test"
+                channels = []
+                platforms = [ {name = "my-gpu", subdir = "linux-64", cuda = "12"} ]
+                "#,
+        )
+        .unwrap();
+
+        let ctx = cli_workspace_context(workspace);
+
+        let err = execute_add(
+            &ctx,
+            AddArgs {
+                platform: vec!["my-gpu".into()],
+                virtual_packages: VirtualPackageArgs {
+                    cuda: Some("14".into()),
+                    ..Default::default()
+                },
+                ..Default::default()
+            },
+            LockFileUsage::Frozen,
+        )
+        .await
+        .unwrap_err();
+        assert!(
+            matches!(
+                err,
+                PlatformCommandError::Subdir(
+                    ParseSubdirError::UnknownSubdir { ref name }) if name == "my-gpu",
+            ),
+            "{err:?}"
         );
     }
 }
