@@ -348,7 +348,6 @@ impl StateChanges {
         }
     }
 
-    #[cfg(test)]
     pub fn changes(self) -> HashMap<EnvironmentName, Vec<StateChange>> {
         self.changes
     }
