@@ -2186,6 +2186,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "cvss"
+version = "2.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f7fb220d3ce1b565af39cee5b89e47fd8dd1dab162900ee4363c8ee4169ee8a2"
+
+[[package]]
 name = "darling"
 version = "0.24.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5657,6 +5663,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "osv_client"
+version = "0.1.0"
+dependencies = [
+ "astral-reqwest-middleware",
+ "axum",
+ "osv_protocol",
+ "pixi_audit_test_support",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
+]
+
+[[package]]
+name = "osv_protocol"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "outref"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6000,6 +6030,7 @@ dependencies = [
  "async-trait",
  "axum",
  "chrono",
+ "clap",
  "dunce",
  "embed-manifest",
  "fs-err",
@@ -6015,6 +6046,8 @@ dependencies = [
  "pep508_rs",
  "percent-encoding",
  "pixi_allocator",
+ "pixi_audit",
+ "pixi_audit_test_support",
  "pixi_build_backend_passthrough",
  "pixi_build_frontend",
  "pixi_cli",
@@ -6307,6 +6340,42 @@ dependencies = [
 ]
 
 [[package]]
+name = "pixi_audit"
+version = "0.1.0"
+dependencies = [
+ "astral-reqwest-middleware",
+ "axum",
+ "cvss",
+ "futures",
+ "insta",
+ "osv_client",
+ "osv_protocol",
+ "pixi_audit_test_support",
+ "rattler_conda_types",
+ "rattler_lock",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "threat_feeds",
+ "tokio",
+ "url",
+ "uv-normalize",
+ "uv-pep440",
+]
+
+[[package]]
+name = "pixi_audit_test_support"
+version = "0.1.0"
+dependencies = [
+ "axum",
+ "osv_protocol",
+ "serde_json",
+ "tokio",
+ "url",
+]
+
+[[package]]
 name = "pixi_auth"
 version = "0.1.0"
 dependencies = [
@@ -6458,6 +6527,8 @@ version = "0.1.0"
 dependencies = [
  "ahash",
  "astral-reqwest-middleware",
+ "astral-reqwest-retry",
+ "async-trait",
  "chrono",
  "clap",
  "clap_complete",
@@ -6475,6 +6546,8 @@ dependencies = [
  "fs-err",
  "futures",
  "hex",
+ "http 1.5.0",
+ "http-cache-reqwest",
  "human_bytes",
  "ignore",
  "indexmap 2.14.2",
@@ -6488,6 +6561,7 @@ dependencies = [
  "pathdiff",
  "pep508_rs",
  "pixi_api",
+ "pixi_audit",
  "pixi_auth",
  "pixi_build_frontend",
  "pixi_build_types",
@@ -6534,6 +6608,7 @@ dependencies = [
  "serde_with",
  "strsim",
  "strum",
+ "supports-hyperlinks",
  "tabwriter",
  "tar",
  "temp-env",
@@ -6544,6 +6619,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "typed-path",
+ "unicode-width 0.2.3",
  "url",
  "uv-pep508",
  "uv-pypi-types",
@@ -11165,6 +11241,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f60246a4944f24f6e018aa17cdeffb7818b76356965d03b07d6a9886e8962185"
 dependencies = [
  "cfg-if 1.0.4",
+]
+
+[[package]]
+name = "threat_feeds"
+version = "0.1.0"
+dependencies = [
+ "astral-reqwest-middleware",
+ "axum",
+ "osv_client",
+ "pixi_audit_test_support",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+ "url",
 ]
 
 [[package]]
