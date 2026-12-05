@@ -596,7 +596,8 @@ fn resolve_mapping_file(
 mod tests {
     use std::path::PathBuf;
 
-    use pixi_build_types::ProjectModel;
+    use pixi_build_backend::specs_conversion::from_source_url_to_source_package;
+    use pixi_build_types::{PathSpec, ProjectModel, SourcePackageSpec};
 
     use super::*;
 
@@ -1849,18 +1850,33 @@ mod tests {
             .await
             .expect("generate_recipe should succeed");
 
+        // The backend must be able to decode the source location it emitted
+        // for the sibling, relative to pkg_a's manifest directory.
+        let expected_source: SourcePackageSpec = PathSpec {
+            path: "../pkg_b/package.xml".into(),
+        }
+        .into();
+
         let sibling_in_host = find_concrete(&generated.recipe.requirements.host, "ros2-pkg-b")
             .expect("sibling should appear in host requirements");
-        assert!(
-            sibling_in_host.0.url.is_some(),
-            "expected ros2-pkg-b to be a source dep, got: {sibling_in_host}"
+        assert_eq!(
+            sibling_in_host
+                .0
+                .url
+                .clone()
+                .and_then(from_source_url_to_source_package),
+            Some(expected_source.clone()),
         );
 
         let sibling_in_run = find_concrete(&generated.recipe.requirements.run, "ros2-pkg-b")
             .expect("sibling should also appear in run requirements");
-        assert!(
-            sibling_in_run.0.url.is_some(),
-            "expected ros2-pkg-b in run to be source, got: {sibling_in_run}"
+        assert_eq!(
+            sibling_in_run
+                .0
+                .url
+                .clone()
+                .and_then(from_source_url_to_source_package),
+            Some(expected_source),
         );
     }
 
