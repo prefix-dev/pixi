@@ -137,7 +137,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         let diff = LockFileDiff::from_lock_files(&original_lock_file, &lock_file);
         let json_diff = LockFileJsonDiff::new(Some(workspace.named_environments()), diff);
         let json = serde_json::to_string_pretty(&json_diff).expect("failed to convert to json");
-        println!("{json}");
+        crate::shared::stdout::println(json)?;
     } else if read_only {
         if lock_updated {
             let prefix = if args.dry_run { "Dry-run: " } else { "" };

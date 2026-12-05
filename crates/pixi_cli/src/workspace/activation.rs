@@ -1,5 +1,3 @@
-use std::io::Write;
-
 use clap::Parser;
 use fancy_display::FancyDisplay;
 use pixi_api::{WorkspaceContext, workspace::ActivationEntry};
@@ -384,7 +382,7 @@ async fn list(
         output.push_str(&format!("No {what} found {scope}.\n"));
     }
 
-    let _ = crate::shared::stdout::ignore_broken_pipe(write!(std::io::stdout(), "{output}"));
+    crate::shared::stdout::print(&output)?;
 
     Ok(())
 }
