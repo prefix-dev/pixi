@@ -8,15 +8,19 @@
 
 ```shell
 pixi audit
+pixi audit --all # (1)!
 pixi audit --environment prod --platform linux-64
-pixi audit --fail-on high # (1)!
-pixi audit --format sarif > pixi-audit.sarif # (2)!
-pixi audit --fix # (3)!
+pixi audit --fail-on-percentile 95 # (2)!
+pixi audit --format sarif > pixi-audit.sarif # (3)!
+pixi audit fix # (4)!
+pixi audit explain # (5)!
 ```
 
-1. Only vulnerability matches rated high or critical fail the audit. Matches with unknown severity always fail.
-2. Upload the report to GitHub code scanning. Ignored matches are included as suppressions.
-3. Solve once with temporary constraints and replace the lock file only when every vulnerability match then passes the policy. The manifest is never edited.
+1. Show every vulnerability and every affected package instead of the first ten.
+2. Fail for vulnerabilities at or above the 95th EPSS percentile instead of the 90th. Known exploited vulnerabilities always fail.
+3. Upload the report to GitHub code scanning. JSON and SARIF reports are never truncated, and ignored matches are included as suppressions.
+4. Update the lock file to every available fixed release. The manifest is never edited and nothing is installed.
+5. Explain how to read and act on the report, without running an audit.
 
 See [Auditing for vulnerabilities](../../security.md#auditing-for-vulnerabilities) for the policy, coverage, and remediation details.
 

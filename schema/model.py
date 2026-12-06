@@ -385,14 +385,14 @@ class Audit(StrictBaseModel):
         description="Fail for vulnerabilities at or above this EPSS percentile, from 0 to 100 (default 90). Known exploited vulnerabilities always fail; vulnerabilities without an EPSS percentile only warn.",
         examples=[90, 99.5],
     )
-    ignore: list[NonEmptyStr | AuditIgnoreTable] | None = Field(
+    accept_even_if_fixed: list[NonEmptyStr | AuditIgnoreTable] | None = Field(
         None,
-        description="Advisory ids or aliases, or rules, to ignore.",
+        description="Risks accepted even when a fixed release is available. These manifest-only rules still respect their package scope and expiry.",
         examples=[["CVE-2023-0464", {"package": "vendored-thing", "reason": "data files only"}]],
     )
-    ignore_until_fixed: list[NonEmptyStr | AuditUntilFixedTable] | None = Field(
+    accept_until_fixed: list[NonEmptyStr | AuditUntilFixedTable] | None = Field(
         None,
-        description="Advisory ids or aliases, or rules naming one, to ignore while no fixed release newer than the locked version is reported in the package's own ecosystem. A fix reported only upstream, in another ecosystem, or for an older release branch does not end the exception.",
+        description="Risks accepted only while no fixed release newer than the locked version is reported in the package's own ecosystem. A fix reported only upstream, in another ecosystem, or for an older release branch does not end the exception.",
     )
 
 

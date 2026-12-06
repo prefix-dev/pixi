@@ -81,7 +81,9 @@ use rattler_repodata_gateway::Gateway;
 pub use registry::{WorkspaceRegistry, WorkspaceRegistryError};
 pub use solve_group::SolveGroup;
 use tokio::sync::{Mutex, Semaphore};
-pub use workspace_mut::{AddSpecsError, UpdateDependenciesError, WorkspaceMut};
+pub use workspace_mut::{
+    AddSpecsError, PendingDependencyUpdate, UpdateDependenciesError, WorkspaceMut,
+};
 use xxhash_rust::xxh3::xxh3_64;
 
 static CUSTOM_TARGET_DIR_WARN: OnceCell<()> = OnceCell::new();
@@ -1581,8 +1583,8 @@ impl Workspace {
     fn unlock_packages(
         &self,
         lock_file: &LockFile,
-        conda_packages: HashSet<PackageName>,
-        pypi_packages: HashSet<pep508_rs::PackageName>,
+        conda_packages: &HashSet<PackageName>,
+        pypi_packages: &HashSet<pep508_rs::PackageName>,
         affected_environments: HashSet<(&str, PixiPlatformName)>,
     ) -> LockFile {
         filter_lock_file(self, lock_file, |env, platform, package| {
