@@ -14,16 +14,14 @@ pixi audit fix [OPTIONS]
 ```
 
 ## Options
+- <a id="arg---upgrade" href="#arg---upgrade">`--upgrade`</a>
+:  Allow manifest upgrades: first affected direct dependencies, then all upgradable dependencies if the targeted attempt cannot produce a safe fix
+- <a id="arg---dry-run" href="#arg---dry-run">`--dry-run`</a>
+:  Show the verified manifest and lock file changes without writing either file
 - <a id="arg---min-percentile" href="#arg---min-percentile">`--min-percentile <PERCENTILE>`</a>
 :  Only fix vulnerabilities at or above this EPSS percentile (0-100), and known exploited ones. Vulnerabilities without a percentile are then skipped
 - <a id="arg---succeed-on-update" href="#arg---succeed-on-update">`--succeed-on-update`</a>
 :  Exit with 0 when the lock file was updated, even if vulnerabilities still fail the policy, for example to open a pull request from CI
-- <a id="arg---ignore" href="#arg---ignore">`--ignore <ID>`</a>
-:  Ignore this advisory id or alias, case-insensitively (repeatable). Added to the ignore rules of `[workspace.audit]`
-<br>May be provided more than once.
-- <a id="arg---ignore-until-fixed" href="#arg---ignore-until-fixed">`--ignore-until-fixed <ID>`</a>
-:  Ignore this advisory id or alias while no fixed release newer than the locked version is reported in the package's own ecosystem (repeatable)
-<br>May be provided more than once.
 - <a id="arg---fail-on-percentile" href="#arg---fail-on-percentile">`--fail-on-percentile <PERCENTILE>`</a>
 :  Fail for vulnerabilities at or above this EPSS percentile (0-100). Known exploited vulnerabilities fail regardless. Overrides `fail-on-percentile` of `[workspace.audit]`; the default is 90
 - <a id="arg---warn-only-ecosystem" href="#arg---warn-only-ecosystem">`--warn-only-ecosystem <ECOSYSTEM>`</a>
@@ -42,7 +40,7 @@ pixi audit fix [OPTIONS]
 ## Description
 Update the lock file to fixed releases of vulnerable packages.
 
-Without `--min-percentile`, attempts every available fix that no ignore rule covers, also below the failure threshold and for vulnerabilities without an EPSS percentile. Solves once with temporary constraints, without installing anything or editing the manifest, then audits the whole result. The lock file is replaced only when the result resolves at least one vulnerability, introduces none, keeps every package audited, and is audited completely. Run `pixi install` afterwards. The constraints are not saved, so a later unconstrained solve can select an affected release again. Covers every environment and platform.
+Without `--min-percentile`, attempts every available fix that no ignore rule covers, also below the failure threshold and for vulnerabilities without an EPSS percentile. By default, solves once with temporary constraints without editing the manifest. With `--upgrade`, may also upgrade manifest requirements. Nothing is installed. Audits the whole result. The lock file is replaced only when the result resolves at least one vulnerability, introduces none, keeps every package audited, and is audited completely. Run `pixi install` afterwards. The constraints are not saved, so a later unconstrained solve can select an affected release again. Covers every environment and platform.
 
 Exits with 1 when the audit policy fails afterwards, even if fixes were applied, or when no fix could be applied safely.
 

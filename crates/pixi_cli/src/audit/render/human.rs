@@ -6,11 +6,11 @@
 //! entry instead. The policy is always evaluated on the whole report, never
 //! on the rows shown.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use console::Style;
 use pixi_audit::{
-    AuditPackage, AuditReport, FixCoverage, PackageId, Policy, ThreatSource, Vulnerability,
+    AuditPackage, AuditReport, FixCoverage, IgnoreMode, PackageId, Policy, Vulnerability,
     VulnerabilityId,
 };
 
@@ -52,17 +52,14 @@ impl Options {
 struct Row {
     id: Span,
     known_exploited: bool,
+    hidden_packages: usize,
     packages: Vec<Span>,
     percentile: Span,
     fix: Span,
     url: Option<String>,
 }
 
-const KNOWN_EXPLOITED: &str = "Known exploited";
-
-fn known_exploited_span() -> Span {
-    Span::styled(KNOWN_EXPLOITED, Style::new().red().bold())
-}
+const KNOWN_EXPLOITED_LABEL: &str = "Exploited in the wild";
 
 fn package_label(package: &PackageId, ambiguous: bool) -> String {
     let mut label = format!(
@@ -74,6 +71,92 @@ fn package_label(package: &PackageId, ambiguous: bool) -> String {
         label.push_str(&format!(" ({})", sanitize(&package.ecosystem.to_string())));
     }
     label
+}
+
+/// Ordered by which status wins when several advisories name the same package.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum EntryStatus {
+    Failing,
+    Warning,
+    AcceptedUntilFixed,
+    Accepted,
+}
+
+fn package_cell(v: &Vulnerability<'_>, policy: &Policy, all: bool) -> (Vec<Span>, usize) {
+    let mut entries = BTreeMap::new();
+    let mut ecosystems = BTreeMap::<_, BTreeSet<_>>::new();
+    for (m, status) in v
+        .active
+        .iter()
+        .map(|m| {
+            (
+                m,
+                if policy.fails_entry(v, m) {
+                    EntryStatus::Failing
+                } else {
+                    EntryStatus::Warning
+                },
+            )
+        })
+        .chain(v.ignored.iter().map(|m| {
+            let mode = m
+                .ignored_cves
+                .iter()
+                .find(|c| c.id.eq_ignore_ascii_case(v.id.as_str()))
+                .map(|c| c.ignore_mode)
+                .or(m.ignore_mode);
+            (
+                m,
+                if mode == Some(IgnoreMode::UntilFixed) {
+                    EntryStatus::AcceptedUntilFixed
+                } else {
+                    EntryStatus::Accepted
+                },
+            )
+        }))
+    {
+        entries
+            .entry(&m.package)
+            .and_modify(|s: &mut EntryStatus| *s = (*s).min(status))
+            .or_insert(status);
+        ecosystems
+            .entry(m.package.name.as_str())
+            .or_default()
+            .insert(&m.package.ecosystem);
+    }
+    let mut entries: Vec<_> = entries.into_iter().collect();
+    entries.sort_by_key(|(p, status)| (*status, p.name.as_str(), &p.version));
+    let limit = PACKAGE_LIMIT.max(
+        entries
+            .iter()
+            .take_while(|(_, status)| *status == EntryStatus::Failing)
+            .count(),
+    );
+    let hidden = if !all && entries.len() > limit + 1 {
+        entries.len() - limit
+    } else {
+        0
+    };
+    entries.truncate(entries.len() - hidden);
+    let mut spans: Vec<_> = entries
+        .into_iter()
+        .map(|(p, status)| {
+            let mut label = package_label(p, ecosystems[p.name.as_str()].len() > 1);
+            match status {
+                EntryStatus::AcceptedUntilFixed => label.push_str(" (Accepted until fixed)"),
+                EntryStatus::Accepted => label.push_str(" (Accepted)"),
+                EntryStatus::Failing | EntryStatus::Warning => (),
+            }
+            Span::plain(label)
+        })
+        .collect();
+    if hidden > 0 {
+        spans.push(Span::styled(
+            format!("+{hidden} non-failing entries"),
+            Style::new().dim(),
+        ));
+    }
+    (spans, hidden)
 }
 
 impl Row {
@@ -88,39 +171,13 @@ impl Row {
             id.link = Some(url.clone());
         }
 
-        let packages = vulnerability.packages();
-        // The same spelling in two ecosystems names two different packages.
-        let ambiguous = |package: &PackageId| {
-            packages.iter().any(|other| {
-                other.name.as_str() == package.name.as_str() && other.ecosystem != package.ecosystem
-            })
-        };
-        let shown = if all { packages.len() } else { PACKAGE_LIMIT };
-        let mut package_spans: Vec<Span> = packages
-            .iter()
-            .take(shown)
-            .map(|package| Span::plain(package_label(package, ambiguous(package))))
-            .collect();
-        let hidden = packages.len().saturating_sub(shown);
-        if hidden > 0 {
-            package_spans.push(Span::styled(format!("+{hidden} more"), Style::new().dim()));
-        }
-        let ignored: BTreeSet<&PackageId> = vulnerability
-            .ignored
-            .iter()
-            .map(|m| &m.package)
-            .filter(|package| !packages.contains(package))
-            .collect();
-        if !ignored.is_empty() {
-            package_spans.push(Span::styled(
-                format!("+{} ignored", ignored.len()),
-                Style::new().dim(),
-            ));
-        }
+        let (package_spans, hidden) = package_cell(vulnerability, policy, all);
 
         let percentile = match vulnerability.percentile() {
             Some(fraction) => {
-                let style = if policy.meets_threshold(vulnerability) {
+                let style = if fraction > 0.95 {
+                    Style::new().red()
+                } else if fraction >= 0.90 {
                     Style::new().yellow()
                 } else {
                     Style::new()
@@ -129,14 +186,21 @@ impl Row {
             }
             None => Span::plain("Unknown"),
         };
-        let fix = Span::plain(match vulnerability.fix() {
-            FixCoverage::Available => "Available",
-            FixCoverage::Partial => "Partial",
-            FixCoverage::None => "No known fix",
-        });
+        let matches = vulnerability.active.iter().chain(&vulnerability.ignored);
+        let fix = Span::plain(
+            match (
+                matches.clone().any(|m| m.has_fix_after_locked_version()),
+                matches.clone().all(|m| m.has_fix_after_locked_version()),
+            ) {
+                (false, _) => "No known fix",
+                (true, true) => "Available",
+                (true, false) => "Partial",
+            },
+        );
         Self {
             id,
             known_exploited: vulnerability.known_exploited(),
+            hidden_packages: hidden,
             packages: package_spans,
             percentile,
             fix,
@@ -144,12 +208,9 @@ impl Row {
         }
     }
 
-    fn vulnerability_cell(&self) -> Vec<Span> {
-        let mut cell = vec![self.id.clone()];
-        if self.known_exploited {
-            cell.push(known_exploited_span());
-        }
-        cell
+    fn exploitation_label(&self) -> Option<Span> {
+        self.known_exploited
+            .then(|| Span::styled(KNOWN_EXPLOITED_LABEL, Style::new().red()))
     }
 }
 
@@ -160,8 +221,13 @@ fn max_width<'a>(spans: impl IntoIterator<Item = &'a Span>, floor: usize) -> usi
 /// Column widths that fit `available`, or `None` when the table would be
 /// unreadable and the stacked layout is used instead.
 fn column_widths(rows: &[Row], available: usize) -> Option<[usize; 4]> {
-    const MIN_VULNERABILITY: usize = KNOWN_EXPLOITED.len();
-    const MAX_VULNERABILITY: usize = 24;
+    let min_vulnerability = 15;
+    let available = if rows.iter().any(|row| row.known_exploited) {
+        available.saturating_sub(KNOWN_EXPLOITED_LABEL.len() + GAP.len())
+    } else {
+        available
+    };
+    const MAX_VULNERABILITY: usize = 40;
     const MIN_PACKAGES: usize = 16;
     const MIN_PERCENTILE: usize = "percentile".len();
     let gaps = GAP.len() * 3;
@@ -172,16 +238,15 @@ fn column_widths(rows: &[Row], available: usize) -> Option<[usize; 4]> {
     );
     let mut vulnerability = rows
         .iter()
-        .flat_map(Row::vulnerability_cell)
-        .map(|span| span.width())
+        .map(|row| row.id.width())
         .fold("Vulnerability".len(), usize::max)
-        .clamp(MIN_VULNERABILITY, MAX_VULNERABILITY);
+        .clamp(min_vulnerability, MAX_VULNERABILITY);
     let packages = max_width(
         rows.iter().flat_map(|row| &row.packages),
         "Affected packages".len(),
     );
 
-    if MIN_VULNERABILITY + MIN_PACKAGES + MIN_PERCENTILE + fix + gaps > available {
+    if min_vulnerability + MIN_PACKAGES + MIN_PERCENTILE + fix + gaps > available {
         return None;
     }
     let mut percentile = percentile;
@@ -196,7 +261,7 @@ fn column_widths(rows: &[Row], available: usize) -> Option<[usize; 4]> {
         );
     }
     if fixed(vulnerability, percentile) + MIN_PACKAGES > available {
-        vulnerability = MIN_VULNERABILITY;
+        vulnerability = min_vulnerability;
     }
     let packages = packages.min(available - fixed(vulnerability, percentile));
     Some([vulnerability, packages, percentile, fix])
@@ -214,12 +279,18 @@ fn table(rows: &[Row], widths: [usize; 4], options: &Options) -> Vec<String> {
     let mut lines = grid_lines(&header, widths, options);
     for row in rows {
         let cells = [
-            row.vulnerability_cell(),
+            vec![row.id.clone()],
             row.packages.clone(),
             vec![row.percentile.clone()],
             vec![row.fix.clone()],
         ];
-        lines.extend(grid_lines(&cells, widths, options));
+        let mut entry = grid_lines(&cells, widths, options);
+        if let Some(label) = row.exploitation_label() {
+            entry[0].push_str(&" ".repeat(widths[3] - row.fix.width()));
+            entry[0].push_str(GAP);
+            entry[0].push_str(&options.line(&[label]));
+        }
+        lines.extend(entry);
     }
     lines
 }
@@ -239,14 +310,17 @@ fn grid_lines(cells: &[Vec<Span>; 4], widths: [usize; 4], options: &Options) -> 
                 if column > 0 {
                     line.push_str(GAP);
                 }
-                let used = match cell.get(index) {
-                    Some(span) => {
-                        line.push_str(&span.render(options.colors, options.hyperlinks));
-                        span.width()
-                    }
-                    None => 0,
-                };
-                line.push_str(&" ".repeat(width.saturating_sub(used)));
+                let span = cell.get(index);
+                let padding = " ".repeat(width.saturating_sub(span.map_or(0, Span::width)));
+                if column == 2 {
+                    line.push_str(&padding);
+                }
+                if let Some(span) = span {
+                    line.push_str(&span.render(options.colors, options.hyperlinks));
+                }
+                if column != 2 {
+                    line.push_str(&padding);
+                }
             }
             line.trim_end().to_string()
         })
@@ -266,7 +340,16 @@ fn stacked(rows: &[Row], options: &Options) -> Vec<String> {
         if index > 0 {
             lines.push(String::new());
         }
-        indent(0, row.vulnerability_cell(), &mut lines);
+        if let Some(label) = row.exploitation_label() {
+            if row.id.width() + label.width() + GAP.len() <= options.width {
+                lines.push(options.line(&[row.id.clone(), Span::plain(GAP), label]));
+            } else {
+                indent(0, vec![row.id.clone()], &mut lines);
+                indent(2, vec![label], &mut lines);
+            }
+        } else {
+            indent(0, vec![row.id.clone()], &mut lines);
+        }
         lines.push(format!(
             "  {}",
             options.line(&[label("Affected packages:")])
@@ -286,16 +369,13 @@ fn stacked(rows: &[Row], options: &Options) -> Vec<String> {
     lines
 }
 
-/// A paragraph wrapped to the width, with a hanging indent for bullets.
-fn paragraph(text: &str, bullet: bool, style: Style, options: &Options) -> Vec<String> {
-    let (first, rest) = if bullet { ("  • ", "    ") } else { ("", "") };
-    wrap(text, options.width.saturating_sub(width(first)))
+/// Wrap a paragraph within the space left by its indentation.
+fn paragraph(text: &str, indent: &str, style: Style, options: &Options) -> Vec<String> {
+    wrap(text, options.width.saturating_sub(width(indent)))
         .into_iter()
-        .enumerate()
-        .map(|(index, line)| {
-            let prefix = if index == 0 { first } else { rest };
+        .map(|line| {
             format!(
-                "{prefix}{}",
+                "{indent}{}",
                 options.line(&[Span::styled(line, style.clone())])
             )
         })
@@ -303,7 +383,11 @@ fn paragraph(text: &str, bullet: bool, style: Style, options: &Options) -> Vec<S
 }
 
 fn not_audited_list(packages: &[AuditPackage], all: bool) -> String {
-    let shown = if all { packages.len() } else { PACKAGE_LIMIT };
+    let shown = if all || packages.len() <= PACKAGE_LIMIT + 1 {
+        packages.len()
+    } else {
+        PACKAGE_LIMIT
+    };
     let mut names: Vec<String> = packages
         .iter()
         .take(shown)
@@ -326,46 +410,95 @@ fn not_audited_list(packages: &[AuditPackage], all: bool) -> String {
 /// Renders the human report.
 pub(in crate::audit) fn render(report: &AuditReport, policy: &Policy, options: &Options) -> String {
     let vulnerabilities = report.vulnerabilities();
-    let (active, ignored_only): (Vec<_>, Vec<_>) = vulnerabilities
+    let active: Vec<_> = vulnerabilities
         .iter()
-        .partition(|vulnerability| !vulnerability.active.is_empty());
+        .filter(|v| !v.active.is_empty())
+        .collect();
     let mut sections: Vec<Vec<String>> = Vec::new();
 
+    let packages: BTreeSet<_> = vulnerabilities
+        .iter()
+        .flat_map(|v| v.active.iter().chain(&v.ignored).map(|m| &m.package.name))
+        .collect();
+    let mut headline = if vulnerabilities.is_empty() {
+        "No vulnerabilities found".to_owned()
+    } else {
+        format!(
+            "{} in {}",
+            count(vulnerabilities.len(), "vulnerability", "vulnerabilities"),
+            count(packages.len(), "package", "packages")
+        )
+    };
+    let exploited = vulnerabilities
+        .iter()
+        .filter(|v| v.known_exploited())
+        .count();
+    if exploited > 0 {
+        headline.push_str(&format!(" · {exploited} exploited in the wild"));
+    }
+    let mut coverage = paragraph(&headline, "", Style::new().bold(), options);
     let mut audited = format!(
-        "Audited {}: {} audited",
+        "{}: {} audited",
         options.lock_file,
         count(report.summary.audited, "package", "packages")
     );
     if report.summary.not_audited > 0 {
         audited.push_str(&format!(", {} not audited", report.summary.not_audited));
     }
-    sections.push(paragraph(&audited, false, Style::new().dim(), options));
+    coverage.extend(paragraph(&audited, "", Style::new().dim(), options));
+    if !report.not_audited.is_empty() {
+        coverage.extend(paragraph(
+            &format!(
+                "Not audited: {}",
+                not_audited_list(&report.not_audited, options.all)
+            ),
+            "  ",
+            Style::new().dim(),
+            options,
+        ));
+    }
+    sections.push(coverage);
 
-    let shown = if options.all {
-        active.len()
-    } else {
-        active.len().min(ROW_LIMIT)
-    };
-    let rows: Vec<Row> = active[..shown]
+    let mut remaining =
+        ROW_LIMIT.saturating_sub(vulnerabilities.iter().filter(|v| policy.fails(v)).count());
+    let visible: Vec<_> = vulnerabilities
+        .iter()
+        .filter(|v| {
+            if options.all || policy.fails(v) {
+                return true;
+            }
+            if remaining == 0 {
+                return false;
+            }
+            remaining -= 1;
+            true
+        })
+        .collect();
+    let shown = visible.len();
+    let rows: Vec<Row> = visible
         .iter()
         .map(|vulnerability| Row::new(vulnerability, policy, options))
         .collect();
     if !rows.is_empty() {
         let linked = rows
             .iter()
-            .zip(&active)
+            .zip(&visible)
             .filter(|(row, _)| row.url.is_some());
         let mut ids = linked
             .map(|(_, vulnerability)| &vulnerability.id)
             .peekable();
         if options.hyperlinks && ids.peek().is_some() {
             let hint = if ids.any(VulnerabilityId::is_cve) {
-                "Click a CVE to open vulnerability details."
+                "Open CVE links with Ctrl+click or Cmd+click in most terminals."
             } else {
-                "Click an advisory ID to open vulnerability details."
+                "Open advisory links with Ctrl+click or Cmd+click in most terminals."
             };
-            sections.push(paragraph(hint, false, Style::new().dim(), options));
+            sections
+                .last_mut()
+                .expect("coverage section")
+                .extend(paragraph(hint, "", Style::new().dim(), options));
         }
+        let table_section = sections.len();
         match column_widths(&rows, options.width) {
             Some(widths) => {
                 sections.push(table(&rows, widths, options));
@@ -391,47 +524,24 @@ pub(in crate::audit) fn render(report: &AuditReport, policy: &Policy, options: &
             None => sections.push(stacked(&rows, options)),
         }
 
-        let entries = |vulnerabilities: &[&Vulnerability<'_>], limit: usize| -> usize {
-            vulnerabilities
-                .iter()
-                .map(|v| v.packages().len().min(limit))
-                .sum()
-        };
-        let total_entries = entries(&active, usize::MAX);
-        let shown_entries = if options.all {
-            total_entries
-        } else {
-            entries(&active[..shown], PACKAGE_LIMIT)
-        };
-        let mut hidden = Vec::new();
-        if shown < active.len() {
-            hidden.push(format!(
-                "{shown} of {}",
-                count(active.len(), "vulnerability", "vulnerabilities")
-            ));
-        }
-        if shown_entries < total_entries {
-            hidden.push(format!(
-                "{shown_entries} of {total_entries} affected package entries"
-            ));
-        }
-        if !hidden.is_empty() {
+        if shown < vulnerabilities.len() || rows.iter().any(|r| r.hidden_packages > 0) {
             let text = format!(
-                "Showing {}. Run `pixi audit --all` to show all.",
-                hidden.join(" and ")
+                "Showing {shown} of {} vulnerabilities · Show all: pixi audit --all",
+                vulnerabilities.len()
             );
-            sections.push(paragraph(&text, false, Style::new(), options));
+            sections[table_section].extend(paragraph(&text, "", Style::new().dim(), options));
         }
     }
 
-    sections.push(summary(
-        report,
-        policy,
-        &active,
-        ignored_only.len(),
-        options,
-    ));
-    sections.push(next_steps(report, &active, options));
+    let mut actions = actions(&active, policy, options);
+    if let Some(first) = actions.first_mut() {
+        first.insert(
+            0,
+            options.line(&[Span::styled("Next steps:", Style::new().bold())]),
+        );
+    }
+    sections.extend(actions);
+    sections.push(summary(report, policy, options));
     let mut out = sections
         .into_iter()
         .filter(|section| !section.is_empty())
@@ -442,88 +552,35 @@ pub(in crate::audit) fn render(report: &AuditReport, policy: &Policy, options: &
     out
 }
 
-fn summary(
-    report: &AuditReport,
-    policy: &Policy,
-    active: &[&Vulnerability<'_>],
-    ignored: usize,
-    options: &Options,
-) -> Vec<String> {
+fn summary(report: &AuditReport, policy: &Policy, options: &Options) -> Vec<String> {
     let evaluation = policy.evaluate(report);
     let mut lines = Vec::new();
-    let ignored_note = (ignored > 0).then(|| {
-        format!(
-            "{} ignored",
-            count(ignored, "vulnerability", "vulnerabilities")
-        )
-    });
-    if active.is_empty() {
-        let mut text = "✔ No vulnerabilities found".to_string();
-        if let Some(note) = &ignored_note {
-            text.push_str(&format!(" ({note})"));
-        }
-        lines.extend(paragraph(
-            &text,
-            false,
-            Style::new().green().bold(),
-            options,
-        ));
-    } else {
-        let packages: BTreeSet<&PackageId> = active.iter().flat_map(|v| v.packages()).collect();
-        let found = format!(
-            "{} in {}",
-            count(active.len(), "vulnerability", "vulnerabilities"),
-            count(packages.len(), "package", "packages")
+    if evaluation.failing > 0 {
+        let marker = options.line(&[Span::styled("✘", Style::new().red())]);
+        let message = format!(
+            "✘ {} {} the audit policy",
+            count(evaluation.failing, "vulnerability", "vulnerabilities"),
+            if evaluation.failing == 1 {
+                "fails"
+            } else {
+                "fail"
+            }
         );
-        let (text, style) = if evaluation.failing > 0 {
-            (
-                format!("✘ {found}, {} failing the audit policy", evaluation.failing),
-                Style::new().red().bold(),
-            )
-        } else if !evaluation.incomplete.is_empty() {
-            (
-                format!("✘ {found}, not fully checked against the audit policy"),
-                Style::new().red().bold(),
-            )
-        } else {
-            (
-                format!("{found}, none failing the audit policy"),
-                Style::new().bold(),
-            )
-        };
-        lines.extend(paragraph(&text, false, style, options));
-
-        let mut details = vec![format!(
-            "The policy fails at an EPSS percentile of {} or above, and for known exploited vulnerabilities.",
+        lines.extend(
+            wrap(&message, options.width)
+                .into_iter()
+                .map(|line| line.replacen('✘', &marker, 1)),
+        );
+        let mut rule = format!(
+            "help: the policy fails if exploited in the wild or EPSS percentile ≥ {}.",
             policy.fail_on_percentile
-        )];
-        let exploited = active.iter().filter(|v| v.known_exploited()).count();
-        if exploited > 0 {
-            details.push(format!("{exploited} known exploited."));
+        );
+        for ecosystem in policy.warn_only.iter().collect::<BTreeSet<_>>() {
+            rule.push_str(&format!(" {ecosystem} findings only warn."));
         }
-        // Without the EPSS feed, missing percentiles mean an incomplete
-        // audit, not a warning.
-        let unscored = evaluation.unscored;
-        if unscored > 0 && !evaluation.incomplete.contains(&ThreatSource::Epss) {
-            details.push(format!(
-                "{} no EPSS percentile (Unknown) and only {}.",
-                if unscored == 1 {
-                    "1 has".to_string()
-                } else {
-                    format!("{unscored} have")
-                },
-                if unscored == 1 { "warns" } else { "warn" }
-            ));
-        }
-        if let Some(note) = ignored_note {
-            details.push(format!("{note}."));
-        }
-        lines.extend(paragraph(
-            &details.join(" "),
-            false,
-            Style::new().dim(),
-            options,
-        ));
+        lines.extend(paragraph(&rule, "  ", Style::new(), options));
+    } else if evaluation.incomplete.is_empty() {
+        lines.push("✔ Audit policy passed".to_owned());
     }
     if !evaluation.incomplete.is_empty() {
         let sources: Vec<String> = evaluation
@@ -533,10 +590,10 @@ fn summary(
             .collect();
         lines.extend(paragraph(
             &format!(
-                "The audit is incomplete: {} could not be loaded.",
+                "✘ The audit is incomplete: {} could not be loaded.",
                 sources.join(" and ")
             ),
-            false,
+            "",
             Style::new().red().bold(),
             options,
         ));
@@ -544,52 +601,46 @@ fn summary(
     lines
 }
 
-fn next_steps(
-    report: &AuditReport,
-    active: &[&Vulnerability<'_>],
-    options: &Options,
-) -> Vec<String> {
-    let mut steps = Vec::new();
+fn actions(active: &[&Vulnerability<'_>], policy: &Policy, options: &Options) -> Vec<Vec<String>> {
+    let mut sections = Vec::new();
+    let mut suggest = |message: String, command: &str| {
+        let mut section: Vec<_> = wrap(&message, options.width.saturating_sub(2))
+            .into_iter()
+            .enumerate()
+            .map(|(i, line)| format!("{} {line}", if i == 0 { "•" } else { " " }))
+            .collect();
+        section.push(format!("  {command}"));
+        sections.push(section);
+    };
     let fixable = active
         .iter()
         .filter(|v| v.fix() != FixCoverage::None)
         .count();
     if fixable > 0 && !options.after_fix {
-        steps.push(format!(
-            "Run `pixi audit fix` to update the lock file to the fixed releases reported for {}.",
-            count(fixable, "vulnerability", "vulnerabilities")
-        ));
+        suggest(
+            format!(
+                "{} {} a reported fix. To try updating the lockfile, run:",
+                count(fixable, "vulnerability", "vulnerabilities"),
+                if fixable == 1 { "has" } else { "have" }
+            ),
+            "pixi audit fix",
+        );
     }
-    let unfixed = active.len() - fixable;
+    let unfixed = active
+        .iter()
+        .filter(|v| !super::super::accept::candidates(v, policy).is_empty())
+        .count();
     if unfixed > 0 {
-        steps.push(format!(
-            "{} no known fix. Mitigate, remove, or replace the affected packages, or accept the risk explicitly with `pixi audit ignore <ID> --until-fixed`.",
-            if unfixed == 1 {
-                "1 vulnerability has".to_string()
-            } else {
-                format!("{unfixed} vulnerabilities have")
-            }
-        ));
+        suggest(
+            format!(
+                "{} {} no known fix. To review whether to accept the risk, run:",
+                count(unfixed, "policy failure", "policy failures"),
+                if unfixed == 1 { "has" } else { "have" }
+            ),
+            "pixi audit accept",
+        );
     }
-    if !report.not_audited.is_empty() {
-        steps.push(format!(
-            "{} could not be audited, so {} vulnerabilities are unknown: {}.",
-            count(report.not_audited.len(), "package", "packages"),
-            if report.not_audited.len() == 1 {
-                "its"
-            } else {
-                "their"
-            },
-            not_audited_list(&report.not_audited, options.all)
-        ));
-    }
-    steps.push("Run `pixi audit explain` to learn how to read this report.".to_string());
-
-    let mut lines = vec![options.line(&[Span::styled("Next steps", Style::new().bold())])];
-    for step in steps {
-        lines.extend(paragraph(&step, true, Style::new(), options));
-    }
-    lines
+    sections
 }
 
 #[cfg(test)]

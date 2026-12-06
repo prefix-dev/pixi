@@ -90,6 +90,19 @@ pub enum UpdateDependenciesError {
     UpdatePrefix(#[from] UpdatePrefixError),
 }
 
+/// Edits made to one manifest target that still need pins from the solved lock file.
+pub struct PendingDependencyUpdate {
+    affects_default: bool,
+    affected: Vec<(String, PixiPlatformName)>,
+    feature: FeatureName,
+    targets: Vec<TargetSelector>,
+    editable: bool,
+    conda_packages: HashSet<PackageName>,
+    pypi_packages: HashSet<pep508_rs::PackageName>,
+    conda_pins: IndexMap<PackageName, (SpecType, NamelessMatchSpec)>,
+    pypi_pins: PypiDeps,
+}
+
 struct OriginalContent {
     manifest: WorkspaceManifest,
     source: String,
@@ -442,6 +455,141 @@ impl WorkspaceMut {
         dry_run: bool,
         overwrite_behavior: DependencyOverwriteBehavior,
     ) -> Result<(Option<UpdateDeps>, Vec<SkippedPackage>), UpdateDependenciesError> {
+        let (pending, skipped_packages) = self.stage_dependency_update(
+            match_specs,
+            pypi_deps,
+            source_specs,
+            feature_name,
+            targets,
+            editable,
+            overwrite_behavior,
+        )?;
+        // Save Python-backed manifests before resolving so tools like `pixi
+        // build` and `uv` observe the changes.
+        if matches!(self.kind(), ManifestKind::Pyproject | ManifestKind::Pep723) {
+            self.save_inner()
+                .await
+                .map_err(UpdateDependenciesError::SaveManifest)?;
+        }
+
+        if *lock_file_update_config != LockFileUsage::Update {
+            return Ok((None, skipped_packages));
+        }
+
+        self.workspace().refresh_environment_hosts().await?;
+
+        let original_lock_file = self
+            .workspace()
+            .load_lock_file()
+            .await?
+            .into_lock_file_or_empty_with_warning();
+        let default_environment_is_affected = pending.affects_default;
+        let unlocked_lock_file = self.unlock_dependency_update(&pending, &original_lock_file);
+        // Held across the solve and install so the caller's summary output is
+        // not written over bars that have finished but are still rendered.
+        let _clear_progress = pixi_reporters::TopLevelProgress::clear_when_done(self.progress());
+
+        let LockFileDerivedData {
+            workspace: _, // We don't need the project here
+            lock_file,
+            package_cache,
+            uv_context,
+            updated_conda_prefixes,
+            updated_pypi_prefixes,
+            command_dispatcher,
+            glob_hash_cache,
+            io_concurrency_limit,
+            build_caches,
+            ..
+        } = UpdateContext::builder(
+            self.workspace(),
+            self.workspace()
+                .command_dispatcher_builder(self.progress.as_ref())?
+                .finish(),
+        )
+        .with_lock_file(unlocked_lock_file)
+        .with_no_install(no_install || dry_run)
+        .finish()
+        .await?
+        .update()
+        .await
+        .map_err(|mut e| {
+            if let UpdateLockFileError::SolveConda(SolveCondaEnvironmentError::SolveFailed {
+                source,
+                ..
+            }) = &mut e
+                && let MissingChannel(missing) = source.as_mut()
+            {
+                missing.advice = Some(format!(
+                    "To add the missing channel to a workspace, use:\n\n  {}",
+                    console::style(format!("pixi workspace channel add {}", missing.channel))
+                        .bold(),
+                ));
+            }
+            e
+        })?;
+
+        let implicit_constraints = self.finish_dependency_update(pending, &lock_file)?;
+
+        // Save Python-backed manifests again after applying resolved constraints.
+        if matches!(self.kind(), ManifestKind::Pyproject | ManifestKind::Pep723) {
+            self.save_inner()
+                .await
+                .map_err(UpdateDependenciesError::SaveManifest)?;
+        }
+
+        // Re-wrap the derived data under the longer-lived workspace
+        // reference.
+        let mut updated_lock_file = LockFileDerivedData::from_input_lock_file(
+            self.workspace(),
+            lock_file,
+            package_cache,
+            command_dispatcher,
+            glob_hash_cache,
+        );
+        updated_lock_file.updated_conda_prefixes = updated_conda_prefixes;
+        updated_lock_file.updated_pypi_prefixes = updated_pypi_prefixes;
+        updated_lock_file.uv_context = uv_context;
+        updated_lock_file.io_concurrency_limit = io_concurrency_limit;
+        updated_lock_file.build_caches = build_caches;
+        if !dry_run {
+            updated_lock_file.write_to_disk()?;
+        }
+        if !no_install
+            && !dry_run
+            && self.workspace().environments().len() == 1
+            && default_environment_is_affected
+        {
+            updated_lock_file
+                .install_after_edit(&self.workspace().default_environment())
+                .await?;
+        }
+
+        let lock_file_diff =
+            LockFileDiff::from_lock_files(&original_lock_file, &updated_lock_file.into_lock_file());
+
+        Ok((
+            Some(UpdateDeps {
+                implicit_constraints,
+                lock_file_diff,
+            }),
+            skipped_packages,
+        ))
+    }
+
+    /// Stage ordinary dependency edits in memory without writing or solving. A caller
+    /// can stage several target tables before solving them together.
+    #[allow(clippy::too_many_arguments)]
+    pub fn stage_dependency_update(
+        &mut self,
+        match_specs: MatchSpecs,
+        pypi_deps: PypiDeps,
+        source_specs: SourceSpecs,
+        feature_name: &FeatureName,
+        targets: &[TargetSelector],
+        editable: bool,
+        overwrite_behavior: DependencyOverwriteBehavior,
+    ) -> Result<(PendingDependencyUpdate, Vec<SkippedPackage>), AddDependencyError> {
         let mut conda_specs_to_add_constraints_for = IndexMap::new();
         let mut pypi_specs_to_add_constraints_for = IndexMap::new();
         let mut conda_packages = HashSet::new();
@@ -514,25 +662,28 @@ impl WorkspaceMut {
             }
         }
 
-        // Save Python-backed manifests before resolving so tools like `pixi
-        // build` and `uv` observe the changes.
-        if matches!(self.kind(), ManifestKind::Pyproject | ManifestKind::Pep723) {
-            self.save_inner()
-                .await
-                .map_err(UpdateDependenciesError::SaveManifest)?;
-        }
+        let (affects_default, affected) = self.update_scope(feature_name, targets);
+        Ok((
+            PendingDependencyUpdate {
+                affects_default,
+                affected,
+                feature: feature_name.clone(),
+                targets: targets.to_vec(),
+                editable,
+                conda_pins: conda_specs_to_add_constraints_for,
+                pypi_pins: pypi_specs_to_add_constraints_for,
+                conda_packages,
+                pypi_packages,
+            },
+            skipped_packages,
+        ))
+    }
 
-        if *lock_file_update_config != LockFileUsage::Update {
-            return Ok((None, skipped_packages));
-        }
-
-        self.workspace().refresh_environment_hosts().await?;
-
-        let original_lock_file = self
-            .workspace()
-            .load_lock_file()
-            .await?
-            .into_lock_file_or_empty_with_warning();
+    fn update_scope(
+        &self,
+        feature_name: &FeatureName,
+        targets: &[TargetSelector],
+    ) -> (bool, Vec<(String, PixiPlatformName)>) {
         let affected_environments = self
             .workspace()
             .environments()
@@ -548,7 +699,7 @@ impl WorkspaceMut {
             })
             .unique()
             .collect_vec();
-        let default_environment_is_affected =
+        let default_affected =
             affected_environments.contains(&self.workspace().default_environment());
         tracing::debug!(
             "environments affected by the add command: {}",
@@ -585,127 +736,59 @@ impl WorkspaceMut {
             })
             .map(|(e, p)| (e.name().to_string(), p))
             .collect_vec();
-        let unlocked_lock_file = self.workspace().unlock_packages(
-            &original_lock_file,
-            conda_packages,
-            pypi_packages,
-            affect_environment_and_platforms
+        (default_affected, affect_environment_and_platforms)
+    }
+
+    /// Remove the selected packages from the lock preferences only in the environments
+    /// and platforms that use the edited target.
+    pub fn unlock_dependency_update(
+        &self,
+        pending: &PendingDependencyUpdate,
+        lock: &LockFile,
+    ) -> LockFile {
+        self.workspace().unlock_packages(
+            lock,
+            &pending.conda_packages,
+            &pending.pypi_packages,
+            pending
+                .affected
                 .iter()
                 .map(|(e, p)| (e.as_str(), p.clone()))
                 .collect(),
-        );
-        // Held across the solve and install so the caller's summary output is
-        // not written over bars that have finished but are still rendered.
-        let _clear_progress = pixi_reporters::TopLevelProgress::clear_when_done(self.progress());
-
-        let LockFileDerivedData {
-            workspace: _, // We don't need the project here
-            lock_file,
-            package_cache,
-            uv_context,
-            updated_conda_prefixes,
-            updated_pypi_prefixes,
-            command_dispatcher,
-            glob_hash_cache,
-            io_concurrency_limit,
-            build_caches,
-            ..
-        } = UpdateContext::builder(
-            self.workspace(),
-            self.workspace()
-                .command_dispatcher_builder(self.progress.as_ref())?
-                .finish(),
         )
-        .with_lock_file(unlocked_lock_file)
-        .with_no_install(no_install || dry_run)
-        .finish()
-        .await?
-        .update()
-        .await
-        .map_err(|mut e| {
-            if let UpdateLockFileError::SolveConda(SolveCondaEnvironmentError::SolveFailed {
-                source,
-                ..
-            }) = &mut e
-                && let MissingChannel(missing) = source.as_mut()
-            {
-                missing.advice = Some(format!(
-                    "To add the missing channel to a workspace, use:\n\n  {}",
-                    console::style(format!("pixi workspace channel add {}", missing.channel))
-                        .bold(),
-                ));
-            }
-            e
-        })?;
+    }
 
+    /// Replace temporary loose requirements with normal workspace pins from the solved lock.
+    pub fn finish_dependency_update(
+        &mut self,
+        pending: PendingDependencyUpdate,
+        lock_file: &LockFile,
+    ) -> Result<HashMap<String, String>, AddDependencyError> {
         let mut implicit_constraints = HashMap::new();
-        if !conda_specs_to_add_constraints_for.is_empty() {
+        if !pending.conda_pins.is_empty() {
             let conda_constraints = self.update_conda_specs_from_lock_file(
-                &lock_file,
-                conda_specs_to_add_constraints_for,
-                affect_environment_and_platforms.clone(),
-                feature_name,
-                targets,
+                lock_file,
+                pending.conda_pins,
+                pending.affected.clone(),
+                &pending.feature,
+                &pending.targets,
             )?;
             implicit_constraints.extend(conda_constraints);
         }
 
-        if !pypi_specs_to_add_constraints_for.is_empty() {
+        if !pending.pypi_pins.is_empty() {
             let pypi_constraints = self.update_pypi_specs_from_lock_file(
-                &lock_file,
-                pypi_specs_to_add_constraints_for,
-                affect_environment_and_platforms,
-                feature_name,
-                targets,
-                editable,
+                lock_file,
+                pending.pypi_pins,
+                pending.affected,
+                &pending.feature,
+                &pending.targets,
+                pending.editable,
             )?;
             implicit_constraints.extend(pypi_constraints);
         }
 
-        // Save Python-backed manifests again after applying resolved constraints.
-        if matches!(self.kind(), ManifestKind::Pyproject | ManifestKind::Pep723) {
-            self.save_inner()
-                .await
-                .map_err(UpdateDependenciesError::SaveManifest)?;
-        }
-
-        // Re-wrap the derived data under the longer-lived workspace
-        // reference.
-        let mut updated_lock_file = LockFileDerivedData::from_input_lock_file(
-            self.workspace(),
-            lock_file,
-            package_cache,
-            command_dispatcher,
-            glob_hash_cache,
-        );
-        updated_lock_file.updated_conda_prefixes = updated_conda_prefixes;
-        updated_lock_file.updated_pypi_prefixes = updated_pypi_prefixes;
-        updated_lock_file.uv_context = uv_context;
-        updated_lock_file.io_concurrency_limit = io_concurrency_limit;
-        updated_lock_file.build_caches = build_caches;
-        if !dry_run {
-            updated_lock_file.write_to_disk()?;
-        }
-        if !no_install
-            && !dry_run
-            && self.workspace().environments().len() == 1
-            && default_environment_is_affected
-        {
-            updated_lock_file
-                .install_after_edit(&self.workspace().default_environment())
-                .await?;
-        }
-
-        let lock_file_diff =
-            LockFileDiff::from_lock_files(&original_lock_file, &updated_lock_file.into_lock_file());
-
-        Ok((
-            Some(UpdateDeps {
-                implicit_constraints,
-                lock_file_diff,
-            }),
-            skipped_packages,
-        ))
+        Ok(implicit_constraints)
     }
 
     // Take some conda and PyPI deps as Vecs of MatchSpecs and Requirements, and add them

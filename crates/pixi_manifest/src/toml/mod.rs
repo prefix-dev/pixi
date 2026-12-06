@@ -22,6 +22,14 @@ mod workspace;
 
 use std::{borrow::Cow, ops::Range};
 
+fn legacy_audit_table(span: toml_span::Span, replacement: &str) -> toml_span::DeserError {
+    toml_span::Error {
+        kind: toml_span::ErrorKind::Custom(format!("the legacy [tool.pixi-audit] table is not supported; configure audit policy in [{replacement}]").into()),
+        span,
+        line_info: None,
+    }.into()
+}
+
 pub use build_backend::{BackendSpec, TomlPackageBuild};
 pub use channel::TomlPrioritizedChannel;
 pub use document::TomlDocument;

@@ -155,139 +155,11 @@ fn rendered(report: &AuditReport, options: &Options) -> String {
 #[test]
 fn renders_one_row_per_vulnerability_at_80_columns() {
     insta::assert_snapshot!(rendered(&report(), &options(80)), @"
-    Audited pixi.lock: 8 packages audited, 1 not audited
+    5 vulnerabilities in 8 packages · 1 exploited in the wild
+    pixi.lock: 8 packages audited, 1 not audited
+      Not audited: samtools 1.19 (bioconda)
 
-    Vulnerability        Affected packages                  EPSS        Fix
-                                                            percentile
-    CVE-2024-3094        xz 5.6.0                           99.9        Available
-    Known exploited
-    CVE-2023-0464        libssl-with-a-rather-long-package  90.0        Partial
-                         -name 1.1.1w
-                         openssl 3.0.8 (PyPI)
-                         +1 more
-                         +1 ignored
-    CVE-2023-45853       zlib 1.3                           89.9        No known fix
-    CVE-2026-9999        libxml2 2.12.0                     Unknown     No known fix
-    GHSA-9wx4-h78v-vm56  requests 2.31.0                    Unknown     No known fix
-
-    Details:
-      CVE-2024-3094        https://basilisk.prefix.dev/advisories/CVE-2024-3094
-      CVE-2023-0464        https://basilisk.prefix.dev/advisories/BSLK-OPENSSL
-      CVE-2023-45853       https://basilisk.prefix.dev/advisories/CVE-2023-45853
-      CVE-2026-9999        https://basilisk.prefix.dev/advisories/CVE-2026-9999
-      GHSA-9wx4-h78v-vm56  https://github.com/advisories/GHSA-9wx4-h78v-vm56
-
-    Showing 6 of 7 affected package entries. Run `pixi audit --all` to show all.
-
-    ✘ 5 vulnerabilities in 7 packages, 2 failing the audit policy
-    The policy fails at an EPSS percentile of 90 or above, and for known exploited
-    vulnerabilities. 1 known exploited. 2 have no EPSS percentile (Unknown) and only
-    warn.
-
-    Next steps
-      • Run `pixi audit fix` to update the lock file to the fixed releases reported
-        for 2 vulnerabilities.
-      • 3 vulnerabilities have no known fix. Mitigate, remove, or replace the
-        affected packages, or accept the risk explicitly with `pixi audit ignore
-        <ID> --until-fixed`.
-      • 1 package could not be audited, so its vulnerabilities are unknown: samtools
-        1.19 (bioconda).
-      • Run `pixi audit explain` to learn how to read this report.
-    ");
-}
-
-#[test]
-fn wide_terminals_keep_headers_on_one_line() {
-    insta::assert_snapshot!(rendered(&report(), &options(120)), @"
-    Audited pixi.lock: 8 packages audited, 1 not audited
-
-    Vulnerability        Affected packages                              EPSS percentile  Fix
-    CVE-2024-3094        xz 5.6.0                                       99.9             Available
-    Known exploited
-    CVE-2023-0464        libssl-with-a-rather-long-package-name 1.1.1w  90.0             Partial
-                         openssl 3.0.8 (PyPI)
-                         +1 more
-                         +1 ignored
-    CVE-2023-45853       zlib 1.3                                       89.9             No known fix
-    CVE-2026-9999        libxml2 2.12.0                                 Unknown          No known fix
-    GHSA-9wx4-h78v-vm56  requests 2.31.0                                Unknown          No known fix
-
-    Details:
-      CVE-2024-3094        https://basilisk.prefix.dev/advisories/CVE-2024-3094
-      CVE-2023-0464        https://basilisk.prefix.dev/advisories/BSLK-OPENSSL
-      CVE-2023-45853       https://basilisk.prefix.dev/advisories/CVE-2023-45853
-      CVE-2026-9999        https://basilisk.prefix.dev/advisories/CVE-2026-9999
-      GHSA-9wx4-h78v-vm56  https://github.com/advisories/GHSA-9wx4-h78v-vm56
-
-    Showing 6 of 7 affected package entries. Run `pixi audit --all` to show all.
-
-    ✘ 5 vulnerabilities in 7 packages, 2 failing the audit policy
-    The policy fails at an EPSS percentile of 90 or above, and for known exploited vulnerabilities. 1 known exploited. 2
-    have no EPSS percentile (Unknown) and only warn.
-
-    Next steps
-      • Run `pixi audit fix` to update the lock file to the fixed releases reported for 2 vulnerabilities.
-      • 3 vulnerabilities have no known fix. Mitigate, remove, or replace the affected packages, or accept the risk
-        explicitly with `pixi audit ignore <ID> --until-fixed`.
-      • 1 package could not be audited, so its vulnerabilities are unknown: samtools 1.19 (bioconda).
-      • Run `pixi audit explain` to learn how to read this report.
-    ");
-}
-
-#[test]
-fn narrow_terminals_wrap_and_then_stack() {
-    insta::assert_snapshot!(rendered(&report(), &options(60)), @"
-    Audited pixi.lock: 8 packages audited, 1 not audited
-
-    Vulnerability    Affected packages  EPSS        Fix
-                                        percentile
-    CVE-2024-3094    xz 5.6.0           99.9        Available
-    Known exploited
-    CVE-2023-0464    libssl-with-a-rat  90.0        Partial
-                     her-long-package-
-                     name 1.1.1w
-                     openssl 3.0.8
-                     (PyPI)
-                     +1 more
-                     +1 ignored
-    CVE-2023-45853   zlib 1.3           89.9        No known fix
-    CVE-2026-9999    libxml2 2.12.0     Unknown     No known fix
-    GHSA-9wx4-h78v-  requests 2.31.0    Unknown     No known fix
-    vm56
-
-    Details:
-      CVE-2024-3094        https://basilisk.prefix.dev/advisories/CVE-2024-3094
-      CVE-2023-0464        https://basilisk.prefix.dev/advisories/BSLK-OPENSSL
-      CVE-2023-45853       https://basilisk.prefix.dev/advisories/CVE-2023-45853
-      CVE-2026-9999        https://basilisk.prefix.dev/advisories/CVE-2026-9999
-      GHSA-9wx4-h78v-vm56  https://github.com/advisories/GHSA-9wx4-h78v-vm56
-
-    Showing 6 of 7 affected package entries. Run `pixi audit
-    --all` to show all.
-
-    ✘ 5 vulnerabilities in 7 packages, 2 failing the audit
-    policy
-    The policy fails at an EPSS percentile of 90 or above, and
-    for known exploited vulnerabilities. 1 known exploited. 2
-    have no EPSS percentile (Unknown) and only warn.
-
-    Next steps
-      • Run `pixi audit fix` to update the lock file to the
-        fixed releases reported for 2 vulnerabilities.
-      • 3 vulnerabilities have no known fix. Mitigate, remove,
-        or replace the affected packages, or accept the risk
-        explicitly with `pixi audit ignore <ID> --until-fixed`.
-      • 1 package could not be audited, so its vulnerabilities
-        are unknown: samtools 1.19 (bioconda).
-      • Run `pixi audit explain` to learn how to read this
-        report.
-    ");
-    insta::assert_snapshot!(rendered(&report(), &options(40)), @"
-    Audited pixi.lock: 8 packages audited, 1
-    not audited
-
-    CVE-2024-3094
-    Known exploited
+    CVE-2024-3094  Exploited in the wild
       Affected packages:
         xz 5.6.0
       EPSS percentile: 99.9
@@ -296,11 +168,10 @@ fn narrow_terminals_wrap_and_then_stack() {
 
     CVE-2023-0464
       Affected packages:
-        libssl-with-a-rather-long-package-na
-        me 1.1.1w
+        libssl-with-a-rather-long-package-name 1.1.1w
         openssl 3.0.8 (PyPI)
-        +1 more
-        +1 ignored
+        openssl 3.1.0 (conda-forge)
+        openssl-legacy 1.0.2 (Accepted)
       EPSS percentile: 90.0
       Fix: Partial
       Details: https://basilisk.prefix.dev/advisories/BSLK-OPENSSL
@@ -326,31 +197,172 @@ fn narrow_terminals_wrap_and_then_stack() {
       Fix: No known fix
       Details: https://github.com/advisories/GHSA-9wx4-h78v-vm56
 
-    Showing 6 of 7 affected package entries.
-    Run `pixi audit --all` to show all.
+    Next steps:
+    • 2 vulnerabilities have a reported fix. To try updating the lockfile, run:
+      pixi audit fix
 
-    ✘ 5 vulnerabilities in 7 packages, 2
-    failing the audit policy
-    The policy fails at an EPSS percentile
-    of 90 or above, and for known exploited
-    vulnerabilities. 1 known exploited. 2
-    have no EPSS percentile (Unknown) and
-    only warn.
+    • 1 policy failure has no known fix. To review whether to accept the risk, run:
+      pixi audit accept
 
-    Next steps
-      • Run `pixi audit fix` to update the
-        lock file to the fixed releases
-        reported for 2 vulnerabilities.
-      • 3 vulnerabilities have no known fix.
-        Mitigate, remove, or replace the
-        affected packages, or accept the
-        risk explicitly with `pixi audit
-        ignore <ID> --until-fixed`.
-      • 1 package could not be audited, so
-        its vulnerabilities are unknown:
-        samtools 1.19 (bioconda).
-      • Run `pixi audit explain` to learn
-        how to read this report.
+    ✘ 2 vulnerabilities fail the audit policy
+      help: the policy fails if exploited in the wild or EPSS percentile ≥ 90.
+    ");
+}
+
+#[test]
+fn wide_terminals_keep_headers_on_one_line() {
+    insta::assert_snapshot!(rendered(&report(), &options(120)), @"
+    5 vulnerabilities in 8 packages · 1 exploited in the wild
+    pixi.lock: 8 packages audited, 1 not audited
+      Not audited: samtools 1.19 (bioconda)
+
+    Vulnerability        Affected packages                              EPSS percentile  Fix
+    CVE-2024-3094        xz 5.6.0                                                  99.9  Available     Exploited in the wild
+    CVE-2023-0464        libssl-with-a-rather-long-package-name 1.1.1w             90.0  Partial
+                         openssl 3.0.8 (PyPI)
+                         openssl 3.1.0 (conda-forge)
+                         openssl-legacy 1.0.2 (Accepted)
+    CVE-2023-45853       zlib 1.3                                                  89.9  No known fix
+    CVE-2026-9999        libxml2 2.12.0                                         Unknown  No known fix
+    GHSA-9wx4-h78v-vm56  requests 2.31.0                                        Unknown  No known fix
+
+    Details:
+      CVE-2024-3094        https://basilisk.prefix.dev/advisories/CVE-2024-3094
+      CVE-2023-0464        https://basilisk.prefix.dev/advisories/BSLK-OPENSSL
+      CVE-2023-45853       https://basilisk.prefix.dev/advisories/CVE-2023-45853
+      CVE-2026-9999        https://basilisk.prefix.dev/advisories/CVE-2026-9999
+      GHSA-9wx4-h78v-vm56  https://github.com/advisories/GHSA-9wx4-h78v-vm56
+
+    Next steps:
+    • 2 vulnerabilities have a reported fix. To try updating the lockfile, run:
+      pixi audit fix
+
+    • 1 policy failure has no known fix. To review whether to accept the risk, run:
+      pixi audit accept
+
+    ✘ 2 vulnerabilities fail the audit policy
+      help: the policy fails if exploited in the wild or EPSS percentile ≥ 90.
+    ");
+}
+
+#[test]
+fn narrow_terminals_wrap_and_then_stack() {
+    insta::assert_snapshot!(rendered(&report(), &options(60)), @"
+    5 vulnerabilities in 8 packages · 1 exploited in the wild
+    pixi.lock: 8 packages audited, 1 not audited
+      Not audited: samtools 1.19 (bioconda)
+
+    CVE-2024-3094  Exploited in the wild
+      Affected packages:
+        xz 5.6.0
+      EPSS percentile: 99.9
+      Fix: Available
+      Details: https://basilisk.prefix.dev/advisories/CVE-2024-3094
+
+    CVE-2023-0464
+      Affected packages:
+        libssl-with-a-rather-long-package-name 1.1.1w
+        openssl 3.0.8 (PyPI)
+        openssl 3.1.0 (conda-forge)
+        openssl-legacy 1.0.2 (Accepted)
+      EPSS percentile: 90.0
+      Fix: Partial
+      Details: https://basilisk.prefix.dev/advisories/BSLK-OPENSSL
+
+    CVE-2023-45853
+      Affected packages:
+        zlib 1.3
+      EPSS percentile: 89.9
+      Fix: No known fix
+      Details: https://basilisk.prefix.dev/advisories/CVE-2023-45853
+
+    CVE-2026-9999
+      Affected packages:
+        libxml2 2.12.0
+      EPSS percentile: Unknown
+      Fix: No known fix
+      Details: https://basilisk.prefix.dev/advisories/CVE-2026-9999
+
+    GHSA-9wx4-h78v-vm56
+      Affected packages:
+        requests 2.31.0
+      EPSS percentile: Unknown
+      Fix: No known fix
+      Details: https://github.com/advisories/GHSA-9wx4-h78v-vm56
+
+    Next steps:
+    • 2 vulnerabilities have a reported fix. To try updating the
+      lockfile, run:
+      pixi audit fix
+
+    • 1 policy failure has no known fix. To review whether to
+      accept the risk, run:
+      pixi audit accept
+
+    ✘ 2 vulnerabilities fail the audit policy
+      help: the policy fails if exploited in the wild or EPSS
+      percentile ≥ 90.
+    ");
+    insta::assert_snapshot!(rendered(&report(), &options(40)), @"
+    5 vulnerabilities in 8 packages · 1
+    exploited in the wild
+    pixi.lock: 8 packages audited, 1 not
+    audited
+      Not audited: samtools 1.19 (bioconda)
+
+    CVE-2024-3094  Exploited in the wild
+      Affected packages:
+        xz 5.6.0
+      EPSS percentile: 99.9
+      Fix: Available
+      Details: https://basilisk.prefix.dev/advisories/CVE-2024-3094
+
+    CVE-2023-0464
+      Affected packages:
+        libssl-with-a-rather-long-package-na
+        me 1.1.1w
+        openssl 3.0.8 (PyPI)
+        openssl 3.1.0 (conda-forge)
+        openssl-legacy 1.0.2 (Accepted)
+      EPSS percentile: 90.0
+      Fix: Partial
+      Details: https://basilisk.prefix.dev/advisories/BSLK-OPENSSL
+
+    CVE-2023-45853
+      Affected packages:
+        zlib 1.3
+      EPSS percentile: 89.9
+      Fix: No known fix
+      Details: https://basilisk.prefix.dev/advisories/CVE-2023-45853
+
+    CVE-2026-9999
+      Affected packages:
+        libxml2 2.12.0
+      EPSS percentile: Unknown
+      Fix: No known fix
+      Details: https://basilisk.prefix.dev/advisories/CVE-2026-9999
+
+    GHSA-9wx4-h78v-vm56
+      Affected packages:
+        requests 2.31.0
+      EPSS percentile: Unknown
+      Fix: No known fix
+      Details: https://github.com/advisories/GHSA-9wx4-h78v-vm56
+
+    Next steps:
+    • 2 vulnerabilities have a reported fix.
+      To try updating the lockfile, run:
+      pixi audit fix
+
+    • 1 policy failure has no known fix. To
+      review whether to accept the risk,
+      run:
+      pixi audit accept
+
+    ✘ 2 vulnerabilities fail the audit
+    policy
+      help: the policy fails if exploited in
+      the wild or EPSS percentile ≥ 90.
     ");
 }
 
@@ -362,13 +374,11 @@ fn hyperlinks_and_colors_survive_wrapping() {
         ..options(60)
     };
     let text = render(&report(), &Policy::default(), &options);
-    assert!(text.contains("Click a CVE to open vulnerability details."));
+    let plain = console::strip_ansi_codes(&text);
+    assert!(plain.contains("(bioconda)\nOpen CVE links"));
     assert!(!text.contains("Details:"));
-    assert!(text.contains(
-        "\x1b]8;;https://basilisk.prefix.dev/advisories/CVE-2024-3094\x1b\\\x1b[4mCVE-2024-3094\x1b[0m\x1b]8;;\x1b\\"
-    ));
-    // Known exploitation is red; the percentile at the threshold amber.
-    assert!(text.contains("\x1b[31m\x1b[1mKnown exploited\x1b[0m"));
+    assert!(text.contains("\x1b]8;;https://basilisk.prefix.dev/advisories/CVE-2024-3094\x1b\\"));
+    assert!(text.contains("\x1b[31m99.9\x1b[0m"));
     assert!(text.contains("\x1b[33m90.0\x1b[0m"));
     assert!(!text.contains("\x1b[33m89.9"));
     // Escape sequences never count toward the width.
@@ -384,8 +394,9 @@ fn hyperlinks_and_colors_survive_wrapping() {
     // Only advisories without CVEs: the hint names advisory IDs.
     let mut advisories = report();
     advisories.matches.retain(|m| m.id.starts_with("GHSA"));
+    advisories.ignored.clear();
     let text = render(&advisories, &Policy::default(), &options);
-    assert!(text.contains("Click an advisory ID to open vulnerability details."));
+    assert!(text.contains("Open advisory links"));
 }
 
 #[test]
@@ -403,10 +414,10 @@ fn limits_count_hidden_rows_and_packages_exactly() {
     // 5 + 12 vulnerabilities; the shown rows list 6 + 5 of 7 + 12 packages.
     let text = rendered(&report, &options(80)).replace('\n', " ");
     assert!(
-        text.contains("Showing 10 of 17 vulnerabilities and 11 of 19 affected package entries. Run `pixi audit --all` to show all."),
+        text.contains("Showing 10 of 17 vulnerabilities · Show all: pixi audit --all"),
         "{text}"
     );
-    assert!(text.contains("+1 more"));
+    assert!(!text.contains("+1 more"));
     let all = rendered(
         &report,
         &Options {
@@ -416,7 +427,7 @@ fn limits_count_hidden_rows_and_packages_exactly() {
     );
     assert!(!all.contains("Showing"));
     assert!(all.contains("CVE-2020-0011"));
-    assert!(all.contains("openssl 3.1.0 (conda-forge)"));
+    assert!(all.contains("openssl 3.1.0"));
 }
 
 #[test]
@@ -429,12 +440,10 @@ fn reports_without_vulnerabilities_are_short() {
         ..AuditReport::default()
     };
     insta::assert_snapshot!(rendered(&report, &options(80)), @"
-    Audited pixi.lock: 3 packages audited
+    No vulnerabilities found
+    pixi.lock: 3 packages audited
 
-    ✔ No vulnerabilities found
-
-    Next steps
-      • Run `pixi audit explain` to learn how to read this report.
+    ✔ Audit policy passed
     ");
 }
 
@@ -473,6 +482,85 @@ fn percentiles_show_the_precision_of_the_threshold() {
 }
 
 #[test]
+fn all_policy_failures_survive_the_preview_limit() {
+    let mut report = AuditReport::default();
+    let mut accepted = finding(conda("accepted"), "1", "CVE-1");
+    accepted.kev = vec![kev("CVE-1")];
+    accepted.ignore_mode = Some(IgnoreMode::UntilFixed);
+    report.ignored.push(accepted);
+    for i in 0..11 {
+        let id = format!("CVE-20{i:02}");
+        let mut m = finding(conda("test"), "1", &id);
+        m.epss.push(epss(&id, 0.95));
+        report.matches.push(m);
+        let output = rendered(&report, &options(120));
+        for m in &report.matches {
+            assert!(output.contains(&m.id));
+        }
+        assert_eq!(output.contains("Accepted until fixed"), i < 9);
+    }
+}
+
+#[test]
+fn mixed_rows_collapse_only_non_failing_entries() {
+    let mut report = AuditReport::default();
+    let policy = Policy {
+        warn_only: vec![PackageEcosystem::Pypi],
+        ..Default::default()
+    };
+    for i in 0..5 {
+        let mut m = finding(conda(&format!("pkg-{i}")), "1", "CVE-1");
+        m.kev = vec![kev("CVE-1")];
+        report.matches.push(m);
+    }
+    for i in 0..3 {
+        report
+            .matches
+            .push(finding(pypi(&format!("warn-{i}")), "1", "CVE-1"));
+    }
+    let v = report.vulnerabilities();
+    let row = Row::new(&v[0], &policy, &options(120));
+    insta::assert_debug_snapshot!(row.packages.iter().map(|p| &p.text).collect::<Vec<_>>(), @r#"
+    [
+        "pkg-0 1",
+        "pkg-1 1",
+        "pkg-2 1",
+        "pkg-3 1",
+        "pkg-4 1",
+        "+3 non-failing entries",
+    ]
+    "#);
+}
+
+#[test]
+fn percentile_colors_do_not_follow_the_policy_threshold() {
+    let opts = options(120);
+    let policy = Policy {
+        fail_on_percentile: pixi_audit::Percentile::new(99.0).unwrap(),
+        ..Default::default()
+    };
+    for (fraction, color) in [
+        (0.899, None),
+        (0.90, Some(33)),
+        (0.95, Some(33)),
+        (0.951, Some(31)),
+    ] {
+        let mut m = finding(conda("pkg"), "1", "CVE-1");
+        m.epss.push(epss("CVE-1", fraction));
+        let report = AuditReport {
+            matches: vec![m],
+            ..Default::default()
+        };
+        let row = Row::new(&report.vulnerabilities()[0], &policy, &opts);
+        let expected = color.map_or_else(
+            || row.percentile.text.clone(),
+            |color| format!("\x1b[{color}m{}\x1b[0m", row.percentile.text),
+        );
+        assert_eq!(row.percentile.render(true, false), expected);
+    }
+}
+
+#[test]
 fn a_missing_feed_is_not_reported_as_passing() {
     let mut report = report();
     for m in report.matches.iter_mut().chain(&mut report.ignored) {
@@ -483,11 +571,21 @@ fn a_missing_feed_is_not_reported_as_passing() {
         error: "boom".to_string(),
     };
     let text = rendered(&report, &options(120));
-    let summary =
-        &text[text.find("✘").expect("a failure")..text.find("Next steps").expect("next steps")];
-    insta::assert_snapshot!(summary, @"
-    ✘ 5 vulnerabilities in 7 packages, not fully checked against the audit policy
-    The policy fails at an EPSS percentile of 90 or above, and for known exploited vulnerabilities.
-    The audit is incomplete: EPSS scores could not be loaded.
+    let summary = text
+        .split("\n\n")
+        .find(|section| section.starts_with('✘'))
+        .expect("a failure");
+    insta::assert_snapshot!(summary, @"✘ The audit is incomplete: EPSS scores could not be loaded.");
+}
+
+#[test]
+fn policy_footer_uses_the_effective_threshold_and_warning_only_ecosystems() {
+    let policy = Policy {
+        fail_on_percentile: pixi_audit::Percentile::new(98.5).unwrap(),
+        warn_only: vec![PackageEcosystem::Pypi],
+    };
+    insta::assert_snapshot!(summary(&report(), &policy, &options(120)).join("\n"), @"
+    ✘ 1 vulnerability fails the audit policy
+      help: the policy fails if exploited in the wild or EPSS percentile ≥ 98.5. PyPI findings only warn.
     ");
 }
