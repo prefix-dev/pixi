@@ -505,14 +505,31 @@ async fn fix_applies_only_verified_improvements() {
 fn pixi_binary(pixi: &PixiControl, services: &Url, args: &[&str]) -> std::process::Output {
     let home = pixi.workspace_path().join("home");
     let url = services.as_str();
-    std::process::Command::new(env!("CARGO_BIN_EXE_pixi"))
+    std::fs::create_dir_all(&home).expect("create test home");
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_pixi"));
+    command.env_clear();
+    #[cfg(windows)]
+    for name in [
+        "SYSTEMROOT",
+        "SYSTEMDRIVE",
+        "COMSPEC",
+        "PATHEXT",
+        "TEMP",
+        "TMP",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command
         .args(["audit", "--manifest-path"])
         .arg(pixi.manifest_path())
         .args(args)
-        .env_clear()
         .env("PATH", std::env::var_os("PATH").unwrap_or_default())
         .env("HOME", &home)
         .env("USERPROFILE", &home)
+        .env("APPDATA", home.join("config"))
+        .env("LOCALAPPDATA", home.join("local"))
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_CACHE_HOME", home.join("cache"))
         .env("PIXI_HOME", home.join("pixi"))

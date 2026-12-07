@@ -1,6 +1,6 @@
 //! `pixi audit`: audits the workspace lock file for known vulnerabilities.
 
-use std::{io::Write, path::PathBuf, process::ExitCode};
+use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use itertools::Itertools;
@@ -281,16 +281,6 @@ impl Session {
     }
 }
 
-/// Writes `text` to stdout, ignoring a closed pipe.
-fn write_stdout(text: &str) -> std::io::Result<()> {
-    pixi_utils::io::ignore_broken_pipe(
-        std::io::stdout()
-            .lock()
-            .write_all(text.as_bytes())
-            .and_then(|()| std::io::stdout().flush()),
-    )
-}
-
 pub async fn execute(args: Args) -> miette::Result<ExitCode> {
     let audit_options_given = !args.environments.is_empty()
         || !args.platforms.is_empty()
@@ -316,8 +306,7 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
         .with_cli_config(args.config.clone());
     match args.command {
         Some(Command::Explain(_)) => {
-            write_stdout(explain::EXPLANATION)
-                .map_err(|err| miette::miette!("failed to write the explanation: {err}"))?;
+            crate::shared::stdout::print(explain::EXPLANATION)?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Accept(args)) => {
@@ -426,8 +415,8 @@ impl Output<'_> {
 
     /// Writes `text`, which stands for `report`, like [`Self::write`].
     fn write_text(&self, text: &str, report: &AuditReport, policy: &Policy) -> miette::Result<()> {
-        if let Err(err) = write_stdout(text) {
-            let err = miette::miette!("failed to write the report: {err}");
+        if let Err(err) = crate::shared::stdout::print(text) {
+            let err = miette::Report::new(err);
             return Err(if self.state == ReportState::Applied {
                 err.wrap_err(format!(
                     "the lock file at '{}' was already updated",
