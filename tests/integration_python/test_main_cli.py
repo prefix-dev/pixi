@@ -60,6 +60,49 @@ def test_pixi_broken_output_pipe(pixi: Path) -> None:
     assert error_result.returncode == ExitCode.INCORRECT_USAGE
 
 
+@pytest.mark.skipif(not Path("/dev/full").exists(), reason="needs /dev/full")
+@pytest.mark.parametrize(
+    "args",
+    [
+        ["--list"],
+        ["completion", "--shell", "bash"],
+        ["workspace", "requires-pixi", "get"],
+        ["workspace", "channel", "list"],
+        ["workspace", "activation", "list"],
+    ],
+)
+def test_stdout_write_failures(pixi: Path, tmp_pixi_workspace: Path, args: list[str]) -> None:
+    """A closed pipe ends the output quietly; any other write failure is an error."""
+    tmp_pixi_workspace.joinpath("pixi.toml").write_text(EMPTY_BOILERPLATE_PROJECT)
+
+    read_fd, write_fd = os.pipe()
+    os.close(read_fd)
+    try:
+        closed = subprocess.run(
+            [pixi, *args],
+            cwd=tmp_pixi_workspace,
+            stdout=write_fd,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+    finally:
+        os.close(write_fd)
+    assert closed.returncode == ExitCode.SUCCESS, closed.stderr
+
+    with open("/dev/full", "w") as full:
+        result = subprocess.run(
+            [pixi, *args],
+            cwd=tmp_pixi_workspace,
+            stdout=full,
+            stderr=subprocess.PIPE,
+            text=True,
+            check=False,
+        )
+    assert result.returncode == ExitCode.FAILURE
+    assert "failed to write to stdout" in result.stderr
+
+
 @pytest.mark.slow
 def test_project_commands(pixi: Path, tmp_pixi_workspace: Path) -> None:
     manifest_path = tmp_pixi_workspace / "pixi.toml"
@@ -973,6 +1016,182 @@ def test_config_allow_links(pixi: Path, tmp_pixi_workspace: Path, dummy_channel_
     verify_cli_command(
         [pixi, "config", "list", "--manifest-path", manifest_path],
         stdout_contains="allow-ref-links = true",
+    )
+
+
+def test_config_describe(pixi: Path, tmp_pixi_workspace: Path, dummy_channel_1: str) -> None:
+    manifest_path = tmp_pixi_workspace / "pixi.toml"
+    verify_cli_command([pixi, "init", "--channel", dummy_channel_1, tmp_pixi_workspace])
+
+    # The `tmp_pixi_workspace` fixture seeds a project-local config that sets
+    # several of the keys asserted on below. Remove it, and pass `--no-config`,
+    # so the output only reflects built-in defaults and what this test sets.
+    (tmp_pixi_workspace / ".pixi" / "config.toml").unlink()
+
+    verify_cli_command(
+        [pixi, "config", "list", "--describe", "--no-config", "--manifest-path", manifest_path],
+        stdout_contains=[
+            "# Type: bool",
+            "# Default: false",
+            "# tls-no-verify = false",
+            '# default-channels = ["conda-forge"]',
+            "# concurrency.solves = (available parallelism)",
+            "# s3-options.<bucket>.region = (unset)",
+        ],
+    )
+
+    verify_cli_command(
+        [
+            pixi,
+            "config",
+            "list",
+            "--describe",
+            "--no-config",
+            "tls-no-verify",
+            "--manifest-path",
+            manifest_path,
+        ],
+        stdout_contains=[
+            "# Disable TLS certificate verification",
+            "# Type: bool",
+            "# tls-no-verify = false",
+        ],
+        stdout_excludes=["default-channels", "concurrency.solves"],
+    )
+
+    verify_cli_command(
+        [
+            pixi,
+            "config",
+            "set",
+            "--manifest-path",
+            manifest_path,
+            "--local",
+            "tls-no-verify",
+            "true",
+        ]
+    )
+    verify_cli_command(
+        [
+            pixi,
+            "config",
+            "list",
+            "--describe",
+            "--no-config",
+            "tls-no-verify",
+            "--manifest-path",
+            manifest_path,
+        ],
+        stdout_contains=["tls-no-verify = true"],
+        stdout_excludes=["# tls-no-verify ="],
+    )
+
+    result = verify_cli_command(
+        [
+            pixi,
+            "config",
+            "list",
+            "--describe",
+            "--no-config",
+            "--json",
+            "tls-no-verify",
+            "--manifest-path",
+            manifest_path,
+        ]
+    )
+    parsed = json.loads(result.stdout)
+    assert len(parsed) == 1
+    assert parsed[0]["key"] == "tls-no-verify"
+    assert parsed[0]["type"] == "bool"
+    assert parsed[0]["default"] == "false"
+    assert parsed[0]["value"] is True
+
+    # Per-bucket keys can be described by a concrete bucket name or by the
+    # placeholder shown in the listing, which expands to each configured bucket.
+    verify_cli_command(
+        [
+            pixi,
+            "config",
+            "set",
+            "--manifest-path",
+            manifest_path,
+            "--local",
+            "s3-options",
+            '{"my-bucket": {"endpoint-url": "https://s3.example.com", "region": "eu-west-1", "addressing-style": "path"}}',
+        ]
+    )
+    verify_cli_command(
+        [
+            pixi,
+            "config",
+            "list",
+            "--describe",
+            "--no-config",
+            "s3-options.my-bucket.region",
+            "--manifest-path",
+            manifest_path,
+        ],
+        stdout_contains=["# Region for the S3 bucket", 's3-options.my-bucket.region = "eu-west-1"'],
+    )
+    verify_cli_command(
+        [
+            pixi,
+            "config",
+            "list",
+            "--describe",
+            "--no-config",
+            "s3-options.<bucket>.region",
+            "--manifest-path",
+            manifest_path,
+        ],
+        stdout_contains=['s3-options.my-bucket.region = "eu-west-1"'],
+        stdout_excludes=["<bucket>.region ="],
+    )
+
+    # Every placeholder segment expands, not only the first one.
+    verify_cli_command(
+        [
+            pixi,
+            "config",
+            "set",
+            "--manifest-path",
+            manifest_path,
+            "--local",
+            "exclude-newer",
+            '{"cutoff": "7d", "exemptions": {"scipy": {"version": ">=1.0", "build": "py3*"}}}',
+        ]
+    )
+    verify_cli_command(
+        [
+            pixi,
+            "config",
+            "list",
+            "--describe",
+            "--no-config",
+            "exclude-newer.exemptions.<package>.<field>",
+            "--manifest-path",
+            manifest_path,
+        ],
+        stdout_contains=[
+            'exclude-newer.exemptions.scipy.version = ">=1.0"',
+            'exclude-newer.exemptions.scipy.build = "py3*"',
+        ],
+        stdout_excludes=["<field>"],
+    )
+
+    verify_cli_command(
+        [
+            pixi,
+            "config",
+            "list",
+            "--describe",
+            "--no-config",
+            "not-a-real-key",
+            "--manifest-path",
+            manifest_path,
+        ],
+        ExitCode.FAILURE,
+        stderr_contains="unknown configuration key",
     )
 
 

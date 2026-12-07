@@ -5,7 +5,7 @@ use pixi_consts::consts;
 use pixi_manifest::EnvironmentName;
 use pixi_manifest::HasFeaturesIter;
 
-use crate::{cli_config::WorkspaceConfig, cli_interface::cli_workspace_context};
+use crate::{cli_config::WorkspaceConfig, cli_interface::cli_workspace_context, shared::stdout};
 
 /// Commands to manage workspace environments.
 #[derive(Parser, Debug)]
@@ -87,10 +87,10 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             let envs = workspace_ctx.list_environments().await;
             if list_args.machine_readable {
                 let names = envs.iter().map(|e| e.name().as_str()).join(" ");
-                crate::shared::stdout::println(names)?;
+                stdout::println(names)?;
                 return Ok(());
             }
-            crate::shared::stdout::println(format_environment_list(&envs))?;
+            stdout::println(format_environment_list(&envs))?;
         }
         Command::Add(args) => {
             workspace_ctx

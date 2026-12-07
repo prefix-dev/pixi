@@ -53,6 +53,7 @@ use pixi_manifest::{
     WorkspaceManifest, resolve_exclude_newer, stale_exemptions,
 };
 use pixi_path::AbsPathBuf;
+use pixi_record::PixiRecord;
 use pixi_reporters::TopLevelProgress;
 use pixi_spec::{BinarySpec, PathBinarySpec, ResolvedExcludeNewer, SpecConversionError};
 use pixi_spec_containers::DependencyMap;
@@ -65,7 +66,7 @@ use pixi_utils::{
 };
 use rattler_conda_types::{
     ChannelConfig, ChannelUrl, GenericVirtualPackage, MatchSpec, PackageName, ParseChannelError,
-    PrefixRecord, Subdir, menuinst::MenuMode, package::CondaArchiveIdentifier,
+    PrefixRecord, Subdir, Version, menuinst::MenuMode, package::CondaArchiveIdentifier,
 };
 use rattler_menuinst::MenuInstError;
 use rattler_networking::LazyClient;
@@ -340,6 +341,22 @@ pub enum InstallEnvironmentError {
     #[error(transparent)]
     #[diagnostic(transparent)]
     EnvironmentFile(#[from] EnvironmentFileError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    CondaMeta(#[from] CondaMetaError),
+}
+
+/// A solved global environment, see [`Project::solve_environment`].
+pub struct SolvedEnvironment {
+    records: Vec<PixiRecord>,
+    host: HostDetection,
+    build_environment: BuildEnvironment,
+    variant_config: VariantConfig,
+    exclude_newer: Option<ResolvedExcludeNewer>,
+    channels: Vec<ChannelUrl>,
+    inline_packages: BTreeMap<PackageName, InlinePackage>,
+    dependencies_names: Vec<PackageName>,
 }
 
 /// A failed solve of a global environment.
@@ -1121,11 +1138,11 @@ impl Project {
         }
     }
 
-    pub async fn install_environment_with_options(
+    /// Solves an environment from the manifest without touching its prefix.
+    pub async fn solve_environment(
         &self,
         env_name: &EnvironmentName,
-        force_reinstall: bool,
-    ) -> Result<EnvironmentUpdate, InstallEnvironmentError> {
+    ) -> Result<SolvedEnvironment, InstallEnvironmentError> {
         let environment = self
             .environment(env_name)
             .ok_or_else(|| ManifestError::EnvironmentNotFound(env_name.clone()))?;
@@ -1274,6 +1291,38 @@ impl Project {
             })?;
         let pixi_records: Vec<_> = (*records_arc).clone();
 
+        Ok(SolvedEnvironment {
+            records: pixi_records,
+            host,
+            build_environment,
+            variant_config,
+            exclude_newer,
+            channels,
+            inline_packages,
+            dependencies_names,
+        })
+    }
+
+    pub async fn install_environment_with_options(
+        &self,
+        env_name: &EnvironmentName,
+        force_reinstall: bool,
+    ) -> Result<EnvironmentUpdate, InstallEnvironmentError> {
+        let SolvedEnvironment {
+            records: pixi_records,
+            host,
+            build_environment,
+            variant_config,
+            exclude_newer,
+            channels,
+            inline_packages,
+            dependencies_names,
+        } = self.solve_environment(env_name).await?;
+        let environment = self
+            .environment(env_name)
+            .ok_or_else(|| ManifestError::EnvironmentNotFound(env_name.clone()))?;
+        let command_dispatcher = self.command_dispatcher()?;
+
         // Move this to a separate function to avoid code duplication
         try_increase_rlimit_to_sensible();
 
@@ -1354,6 +1403,39 @@ impl Project {
 
         let install_changes = get_install_changes(result.transaction);
         Ok(EnvironmentUpdate::new(install_changes, dependencies_names))
+    }
+
+    /// Returns the direct dependencies of an environment for which a solve
+    /// picks a different version than the installed one, as
+    /// `(name, installed, solved)`. The prefix is not changed.
+    pub async fn outdated_packages(
+        &self,
+        env_name: &EnvironmentName,
+    ) -> Result<Vec<(PackageName, Version, Version)>, InstallEnvironmentError> {
+        let solved = self.solve_environment(env_name).await?;
+        // Not `environment_prefix`, which creates the directory.
+        let installed = find_package_records(
+            &self
+                .env_root
+                .path()
+                .join(env_name.as_str())
+                .join(consts::CONDA_META_DIR),
+        )
+        .await?;
+
+        Ok(solved
+            .dependencies_names
+            .iter()
+            .filter_map(|name| {
+                let installed = installed
+                    .iter()
+                    .find(|record| &record.repodata_record.package_record.name == name)?;
+                let solved = solved.records.iter().find(|record| record.name() == name)?;
+                let installed = installed.repodata_record.package_record.version.version();
+                let solved = solved.package_record().version.version();
+                (installed != solved).then(|| (name.clone(), installed.clone(), solved.clone()))
+            })
+            .collect())
     }
 
     /// Record the resolved platform and the installed packages' requirements in

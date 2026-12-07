@@ -1,5 +1,3 @@
-use std::io::Write;
-
 use clap::Parser;
 use fancy_display::FancyDisplay;
 use pixi_api::{WorkspaceContext, workspace::ActivationEntry};
@@ -8,7 +6,25 @@ use pixi_manifest::{EnvironmentName, FeatureName, HasWorkspaceManifest, TargetSe
 use crate::{
     cli_config::{WorkspaceConfig, feature_from_flags},
     cli_interface::{CliInterface, cli_workspace_context},
+    shared::stdout::{self, StdoutError},
 };
+
+/// An error from a `pixi workspace activation` subcommand.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub enum ActivationCommandError {
+    #[error("pass just the variable name to remove, not an assignment: '{0}'")]
+    RemoveAssignment(String),
+
+    #[error("the feature '{0}' does not exist")]
+    UnknownFeature(String),
+
+    #[error("the environment '{0}' does not exist")]
+    UnknownEnvironment(EnvironmentName),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Stdout(#[from] StdoutError),
+}
 
 /// Commands to manage the activation of environments: the scripts that run
 /// and the environment variables that are set when an environment is
@@ -257,9 +273,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             EnvCommand::Remove(args) => {
                 for key in &args.key {
                     if key.contains('=') {
-                        miette::bail!(
-                            "pass just the variable name to remove, not an assignment: '{key}'"
-                        );
+                        return Err(ActivationCommandError::RemoveAssignment(key.clone()).into());
                     }
                 }
                 workspace_ctx
@@ -281,16 +295,15 @@ async fn list(
     workspace_ctx: &WorkspaceContext<CliInterface>,
     args: ListArgs,
     mode: ListMode,
-) -> miette::Result<()> {
+) -> Result<(), ActivationCommandError> {
     // Resolve the `--environment` filter to the set of features the
     // environment consists of.
     let feature_filter: Option<Vec<FeatureName>> = match (&args.feature, &args.environment) {
         (Some(feature), _) => {
             let manifest = workspace_ctx.workspace().workspace_manifest();
             if manifest.all_features().all(|(name, _)| name != feature) {
-                return Err(miette::miette!(
-                    "the feature '{}' does not exist",
-                    feature.as_str()
+                return Err(ActivationCommandError::UnknownFeature(
+                    feature.as_str().to_string(),
                 ));
             }
             Some(vec![feature.clone()])
@@ -300,7 +313,7 @@ async fn list(
             let environment = manifest
                 .environments
                 .find(environment)
-                .ok_or_else(|| miette::miette!("the environment '{environment}' does not exist"))?;
+                .ok_or_else(|| ActivationCommandError::UnknownEnvironment(environment.clone()))?;
             let mut features = environment.features.clone();
             if !environment.no_default_feature {
                 features.push(FeatureName::Default);
@@ -384,7 +397,7 @@ async fn list(
         output.push_str(&format!("No {what} found {scope}.\n"));
     }
 
-    let _ = crate::shared::stdout::ignore_broken_pipe(write!(std::io::stdout(), "{output}"));
+    stdout::print(&output)?;
 
     Ok(())
 }

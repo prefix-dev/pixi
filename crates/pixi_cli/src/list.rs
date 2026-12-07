@@ -255,7 +255,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     // Print as table string or JSON
     if args.json {
         // print packages as json
-        json_packages(&packages_to_output);
+        json_packages(&packages_to_output)?;
     } else {
         if !environment.is_default() {
             eprintln!("Environment: {}", environment.name().fancy_display());
@@ -266,7 +266,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         }
 
         // print packages as table
-        print_packages_as_table(&packages_to_output, &args.fields);
+        print_packages_as_table(&packages_to_output, &args.fields)?;
     }
 
     Ok(())
@@ -341,7 +341,10 @@ fn get_field_cell(package: &Package, field: Field) -> Cell {
     cell
 }
 
-fn print_packages_as_table(packages: &[Package], fields: &[Field]) {
+fn print_packages_as_table(
+    packages: &[Package],
+    fields: &[Field],
+) -> Result<(), crate::shared::stdout::StdoutError> {
     let mut table = Table::new();
     table
         .load_style(NOTHING)
@@ -356,17 +359,16 @@ fn print_packages_as_table(packages: &[Package], fields: &[Field]) {
         table.add_row(fields.iter().map(|f| get_field_cell(package, *f)));
     }
 
-    println!(
-        "{}",
+    crate::shared::stdout::println(
         table
             .lines()
             .map(|line| line.trim().to_string())
-            .format("\n")
-    );
+            .format("\n"),
+    )
 }
 
-fn json_packages(packages: &Vec<Package>) {
+fn json_packages(packages: &Vec<Package>) -> Result<(), crate::shared::stdout::StdoutError> {
     let json_string =
         serde_json::to_string_pretty(&packages).expect("Cannot serialize packages to JSON");
-    println!("{json_string}");
+    crate::shared::stdout::println(json_string)
 }

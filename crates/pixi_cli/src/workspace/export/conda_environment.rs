@@ -520,7 +520,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                 source,
             })?;
     } else {
-        println!("{}", env_yaml.to_yaml_string());
+        crate::shared::stdout::println(env_yaml.to_yaml_string())?;
     }
 
     Ok(())

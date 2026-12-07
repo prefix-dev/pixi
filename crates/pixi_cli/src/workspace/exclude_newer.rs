@@ -604,7 +604,7 @@ fn print_config(workspace: &Workspace) -> miette::Result<()> {
         eprintln!("No exclude-newer configured.");
     }
     for (key, value) in entries {
-        println!("{key} = {value}");
+        crate::shared::stdout::println(format_args!("{key} = {value}"))?;
     }
     Ok(())
 }

@@ -1,18 +1,26 @@
-use std::io::Write;
-
 use clap::Parser;
 use fancy_display::FancyDisplay;
-use miette::IntoDiagnostic;
 use pixi_api::workspace::ChannelOptions;
 use pixi_config::ConfigCli;
 use pixi_core::environment::LockFileUsage;
 use pixi_manifest::{EnvironmentName, FeatureName};
-use rattler_conda_types::NamedChannelOrUrl;
+use rattler_conda_types::{NamedChannelOrUrl, ParseChannelError};
 
 use crate::{
     cli_config::{LockFileUpdateConfig, NoInstallConfig, ScriptWorkspaceConfig},
     cli_interface::cli_workspace_context,
 };
+
+/// An error from a `pixi workspace channel` subcommand.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub enum ChannelCommandError {
+    #[error("`pixi workspace channel --script` does not support {0}")]
+    #[diagnostic(help("A PEP 723 script has one implicit default run environment."))]
+    ScriptOptions(String),
+
+    #[error(transparent)]
+    ChannelUrl(#[from] ParseChannelError),
+}
 
 /// Commands to manage workspace channels.
 #[derive(Parser, Debug, Clone)]
@@ -116,7 +124,7 @@ pub enum Command {
 }
 
 impl Args {
-    fn validate_script_options(&self) -> miette::Result<()> {
+    fn validate_script_options(&self) -> Result<(), ChannelCommandError> {
         if self.workspace_config.script.is_none() {
             return Ok(());
         }
@@ -139,11 +147,7 @@ impl Args {
         if unsupported.is_empty() {
             Ok(())
         } else {
-            Err(miette::miette!(
-                help = "A PEP 723 script has one implicit default run environment.",
-                "`pixi workspace channel --script` does not support {}",
-                unsupported.join(", ")
-            ))
+            Err(ChannelCommandError::ScriptOptions(unsupported.join(", ")))
         }
     }
 }
@@ -188,27 +192,25 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         Command::List(args) => {
             let environments = workspace_ctx.list_channel().await;
             for (env_name, channels) in environments {
-                let _ = crate::shared::stdout::ignore_broken_pipe(writeln!(
-                    std::io::stdout(),
+                crate::shared::stdout::println(format_args!(
                     "{} {}",
                     console::style("Environment:").bold().bright(),
                     env_name.fancy_display()
-                ));
+                ))?;
 
                 for channel in channels {
-                    let _ = crate::shared::stdout::ignore_broken_pipe(writeln!(
-                        std::io::stdout(),
+                    crate::shared::stdout::println(format_args!(
                         "- {}",
                         if args.urls {
                             channel
                                 .clone()
                                 .into_base_url(&channel_config)
-                                .into_diagnostic()?
+                                .map_err(ChannelCommandError::from)?
                                 .to_string()
                         } else {
                             channel.to_string()
                         }
-                    ));
+                    ))?;
                 }
             }
             Ok(())
