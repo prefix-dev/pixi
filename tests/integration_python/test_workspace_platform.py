@@ -555,7 +555,7 @@ def test_add_invalid_subdir(pixi: Path, tmp_pixi_workspace: Path) -> None:
 
 def test_add_unnamed_subdir_plus_vp_accepted(pixi: Path, tmp_pixi_workspace: Path) -> None:
     """Adding unnamed virtual packages without a name is allowed, the name will be auto synthesized."""
-    manifest = _seed_workspace(tmp_pixi_workspace)
+    manifest = _seed_workspace(tmp_pixi_workspace, ["linux-64"])
     _run_platform(
         pixi,
         tmp_pixi_workspace,
@@ -1200,7 +1200,7 @@ def test_edit_unknown_platform_rejected(pixi: Path, tmp_pixi_workspace: Path) ->
 def test_edit_named_into_duplicate_definition_accepted(
     pixi: Path, tmp_pixi_workspace: Path
 ) -> None:
-    manifest = _seed_workspace(tmp_pixi_workspace)
+    manifest = _seed_workspace(tmp_pixi_workspace, ["linux-64"])
     _run_platform(
         pixi, tmp_pixi_workspace, "add", "first=linux-64", "--cuda", "12.0", "--no-install"
     )
@@ -1418,7 +1418,8 @@ def test_add_auto_detected_is_idempotent(pixi: Path, tmp_pixi_workspace: Path) -
 def test_add_auto_detected_duplicate_definition_creates_duplicate(
     pixi: Path, tmp_pixi_workspace: Path
 ) -> None:
-    _seed_workspace(tmp_pixi_workspace)
+    manifest = _seed_workspace(tmp_pixi_workspace)
+    (seeded_platform,) = _platforms_from_toml(manifest)
     _run_platform(pixi, tmp_pixi_workspace, "add", "first", "--auto-detect", "--no-install")
     # Same machine, same definition, different explicit name -> creates a duplicate.
     _run_platform(
@@ -1430,18 +1431,19 @@ def test_add_auto_detected_duplicate_definition_creates_duplicate(
         "--no-install",
         stderr_contains="Added platform second (detected from this machine)",
     )
-    platforms = _platforms_from_toml(tmp_pixi_workspace / "pixi.toml")
+    platforms = _platforms_from_toml(manifest)
     assert len(platforms) == 3
     assert isinstance(platforms[0], dict) and isinstance(platforms[1], dict)
     assert platforms[0]["name"] == "second"
     assert platforms[1]["name"] == "first"
-    assert platforms[2] == "linux-64"
+    assert platforms[0]["subdir"] == seeded_platform
+    assert platforms[2] == seeded_platform
     assert {k: v for k, v in platforms[0].items() if k != "name"} == {
         k: v for k, v in platforms[1].items() if k != "name"
     }
 
     # Calling auto-detected without a name won't add another duplicate
-    before = _platforms_from_toml(tmp_pixi_workspace / "pixi.toml")
+    before = _platforms_from_toml(manifest)
     _run_platform(
         pixi,
         tmp_pixi_workspace,
