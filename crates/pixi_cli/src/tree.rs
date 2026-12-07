@@ -343,6 +343,8 @@ impl<'a> DependencyMapBuilder<'a> {
     }
 
     /// Extracts the direct conda and PyPI dependencies of the environment.
+    /// A PyPI dependency that a conda package provides marks that conda
+    /// package as direct.
     pub fn direct_dependencies(
         &self,
         environment: &Environment<'_>,
@@ -358,15 +360,23 @@ impl<'a> DependencyMapBuilder<'a> {
             })
             .collect::<HashSet<_>>();
 
-        project_dependency_ids.extend(
-            environment
-                .pypi_dependencies(Some(platform))
-                .into_iter()
-                .map(|(name, _)| PackageId {
-                    name: name.as_normalized().as_dist_info_name().into_owned(),
-                    source: PackageSource::Pypi,
-                }),
-        );
+        for (name, _) in environment.pypi_dependencies(Some(platform)) {
+            let name = name.as_normalized().as_dist_info_name().into_owned();
+            match self.conda_by_pypi_name.get(&name) {
+                Some(conda_names) => {
+                    project_dependency_ids.extend(conda_names.iter().map(|conda_name| PackageId {
+                        name: conda_name.clone(),
+                        source: PackageSource::Conda,
+                    }))
+                }
+                None => {
+                    project_dependency_ids.insert(PackageId {
+                        name,
+                        source: PackageSource::Pypi,
+                    });
+                }
+            }
+        }
         project_dependency_ids.retain(|id| dep_map.contains_key(id));
         project_dependency_ids
     }
@@ -588,9 +598,9 @@ mod tests {
         );
     }
 
-    /// Renders the inverted tree for `pattern` of a workspace given as a
-    /// manifest and a lock file.
-    fn render_inverted_tree(manifest: &str, lock: &str, pattern: &str) -> String {
+    /// Renders the tree of a workspace given as a manifest and a lock file:
+    /// inverted for `invert_pattern`, or the full tree without one.
+    fn render_tree(manifest: &str, lock: &str, invert_pattern: Option<&str>) -> String {
         let workspace = Workspace::from_str(std::path::Path::new("pixi.toml"), manifest).unwrap();
         let environment = workspace.default_environment();
         let pixi_platform = (&workspace)
@@ -610,11 +620,14 @@ mod tests {
         let builder = DependencyMapBuilder::new(&environment, pixi_platform, &pkgs);
         let dep_map = builder.build();
         let direct_deps = builder.direct_dependencies(&environment, pixi_platform, &dep_map);
-        let tree = build_inverted_dependency_tree(
-            &build_reverse_dependency_map(&dep_map),
-            &direct_deps,
-            pattern,
-        )
+        let tree = match invert_pattern {
+            Some(pattern) => build_inverted_dependency_tree(
+                &build_reverse_dependency_map(&dep_map),
+                &direct_deps,
+                pattern,
+            ),
+            None => build_dependency_tree(&dep_map, &direct_deps, None),
+        }
         .unwrap();
 
         console::set_colors_enabled(false);
@@ -703,7 +716,11 @@ packages:
 "#;
         // spellchecker:on
         insta::assert_snapshot!(
-            render_inverted_tree(manifest, lock, "^(charset-normalizer|pytorch|pytorch-gpu|typing-extensions)$"),
+            render_tree(
+                manifest,
+                lock,
+                Some("^(charset-normalizer|pytorch|pytorch-gpu|typing-extensions)$")
+            ),
             @"
         charset-normalizer 3.5.3
         └── requests 2.34.2
@@ -769,7 +786,7 @@ packages:
   version: 1.5.7.2
 "#;
         insta::assert_snapshot!(
-            render_inverted_tree(manifest, lock, "^(cmake|zstd)$"),
+            render_tree(manifest, lock, Some("^(cmake|zstd)$")),
             @"
         cmake 4.5.1
 
@@ -781,6 +798,49 @@ packages:
         zstd 1.5.7.2
         "
         );
+    }
+
+    /// A PyPI manifest dependency that a conda package provides makes that
+    /// conda package a direct dependency.
+    #[test]
+    fn pypi_dependency_provided_by_conda_is_direct() {
+        let manifest = r#"
+            [workspace]
+            channels = ["conda-forge"]
+            platforms = ["linux-64"]
+
+            [pypi-dependencies]
+            torch = "*"
+        "#;
+        let lock = r#"
+version: 7
+platforms:
+- name: linux-64
+environments:
+  default:
+    channels:
+    - url: https://conda.anaconda.org/conda-forge/
+    indexes:
+    - https://pypi.org/simple
+    packages:
+      linux-64:
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/libtorch-2.15.0-cpu_hd931567_102.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/pytorch-2.15.0-cpu_h161a38f_102.conda
+packages:
+- conda: https://conda.anaconda.org/conda-forge/linux-64/libtorch-2.15.0-cpu_hd931567_102.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  purls: []
+- conda: https://conda.anaconda.org/conda-forge/linux-64/pytorch-2.15.0-cpu_h161a38f_102.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  depends:
+  - libtorch 2.15.0
+  purls:
+  - pkg:pypi/torch
+"#;
+        insta::assert_snapshot!(render_tree(manifest, lock, None), @"
+        └── pytorch 2.15.0
+            └── libtorch 2.15.0
+        ");
     }
 
     #[test]
