@@ -527,9 +527,12 @@ async fn upgrade_previews_and_changes_only_the_affected_direct_requirement() {
         vec![fixed_in("BSLK-SSL", "openssl", Some("2.0"))],
     )
     .await;
-    audit(&workspace.pixi, &url, &["fix", "--upgrade", "--dry-run"])
-        .await
-        .unwrap();
+    assert_eq!(
+        audit(&workspace.pixi, &url, &["fix", "--upgrade", "--dry-run"])
+            .await
+            .unwrap(),
+        std::process::ExitCode::SUCCESS
+    );
     assert_untouched(&workspace.pixi, &before);
     let unsafe_candidate = services(
         lookup(&[
@@ -545,9 +548,12 @@ async fn upgrade_previews_and_changes_only_the_affected_direct_requirement() {
     let error = audit_fails(&workspace.pixi, &unsafe_candidate, &["fix", "--upgrade"]).await;
     assert!(error.contains("introduces vulnerabilities"), "{error}");
     assert_untouched(&workspace.pixi, &before);
-    audit(&workspace.pixi, &url, &["fix", "--upgrade"])
-        .await
-        .unwrap();
+    assert_eq!(
+        audit(&workspace.pixi, &url, &["fix", "--upgrade"])
+            .await
+            .unwrap(),
+        std::process::ExitCode::SUCCESS
+    );
     let manifest = fs_err::read_to_string(workspace.pixi.manifest_path()).unwrap();
     assert!(!manifest.contains("openssl = \"==1.0\""));
     assert!(manifest.contains("other = \"==1.0\""));
@@ -578,13 +584,19 @@ async fn broader_upgrade_can_move_a_pinned_parent_without_adding_a_transitive_re
     audit(&workspace.pixi, &url, &["fix"])
         .await
         .expect_err("parent pins vulnerable dependency");
-    audit(&workspace.pixi, &url, &["fix", "--upgrade", "--dry-run"])
-        .await
-        .unwrap();
+    assert_eq!(
+        audit(&workspace.pixi, &url, &["fix", "--upgrade", "--dry-run"])
+            .await
+            .unwrap(),
+        std::process::ExitCode::SUCCESS
+    );
     assert_untouched(&workspace.pixi, &before);
-    audit(&workspace.pixi, &url, &["fix", "--upgrade"])
-        .await
-        .unwrap();
+    assert_eq!(
+        audit(&workspace.pixi, &url, &["fix", "--upgrade"])
+            .await
+            .unwrap(),
+        std::process::ExitCode::SUCCESS
+    );
     let manifest = fs_err::read_to_string(workspace.pixi.manifest_path()).unwrap();
     assert!(!manifest.contains("openssl"));
     assert_ne!(manifest.as_bytes(), before.0);
@@ -645,9 +657,12 @@ lts = { features = ["lts"], no-default-feature = true }
     )
     .await;
 
-    audit(&workspace.pixi, &url, &["fix"])
-        .await
-        .expect("each branch has a fix");
+    assert_eq!(
+        audit(&workspace.pixi, &url, &["fix"])
+            .await
+            .expect("each branch has a fix"),
+        std::process::ExitCode::SUCCESS
+    );
     assert_eq!(snapshot(&workspace.pixi).0, manifest);
     assert_no_environments(&workspace.pixi);
     let lock = workspace.pixi.lock_file().await.expect("lock file");
@@ -697,9 +712,12 @@ minimal = { features = ["z"], no-default-feature = true }
     )
     .await;
 
-    audit(&workspace.pixi, &url, &["fix"])
-        .await
-        .expect("both packages have a fix");
+    assert_eq!(
+        audit(&workspace.pixi, &url, &["fix"])
+            .await
+            .expect("both packages have a fix"),
+        std::process::ExitCode::SUCCESS
+    );
     let (manifest_after, lock_after) = snapshot(&workspace.pixi);
     assert_eq!(manifest_after, manifest);
     assert_ne!(lock_after, original_lock);
@@ -1120,15 +1138,21 @@ async fn acceptance_is_scoped_idempotent_and_requires_an_unfixed_failure() {
     assert_untouched(&workspace.pixi, &before);
     args[1] = "CVE-BSLK-ZLIB";
     args[3] = "zlib";
-    audit(&workspace.pixi, &url, &args).await.unwrap();
+    assert_eq!(
+        audit(&workspace.pixi, &url, &args).await.unwrap(),
+        std::process::ExitCode::SUCCESS
+    );
     let accepted = snapshot(&workspace.pixi);
     assert_eq!(accepted.1, before.1);
     let text = std::str::from_utf8(&accepted.0).unwrap();
     assert!(text.contains("accept-until-fixed"));
     assert!(text.contains("offline test fixture"));
-    audit(&workspace.pixi, &url, &args)
-        .await
-        .expect("identical retry");
+    assert_eq!(
+        audit(&workspace.pixi, &url, &args)
+            .await
+            .expect("identical retry"),
+        std::process::ExitCode::SUCCESS
+    );
     args[6] = "different reason";
     audit(&workspace.pixi, &url, &args)
         .await
@@ -1176,9 +1200,12 @@ async fn fix_upgrades_the_dependent_that_holds_a_vulnerable_transitive_dependenc
         vec![fixed_in("BSLK-SSL", "openssl", Some("3.1.1"))],
     )
     .await;
-    audit(&workspace.pixi, &url, &["fix"])
-        .await
-        .expect("the solver may move the dependent");
+    assert_eq!(
+        audit(&workspace.pixi, &url, &["fix"])
+            .await
+            .expect("the solver may move the dependent"),
+        std::process::ExitCode::SUCCESS
+    );
     assert_eq!(snapshot(&workspace.pixi).0, manifest);
     assert_no_environments(&workspace.pixi);
     let lock = workspace.pixi.lock_file().await.expect("lock file");
