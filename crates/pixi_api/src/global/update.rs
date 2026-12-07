@@ -2,6 +2,7 @@ use crate::global::revert_environment_after_error;
 use fancy_display::FancyDisplay;
 use indexmap::IndexMap;
 use pixi_global::common::{InstallChange, check_all_exposed};
+#[cfg(unix)]
 use pixi_global::completions::CompletionsError;
 use pixi_global::project::{
     EnvironmentInSyncError, ExposeError, ExposedType, InstallEnvironmentError, ManifestError,
@@ -31,6 +32,7 @@ pub enum UpdateError {
     #[diagnostic(transparent)]
     RemoveEnvironment(#[from] Box<RemoveEnvironmentError>),
 
+    #[cfg(unix)]
     #[error(transparent)]
     #[diagnostic(transparent)]
     Completions(#[from] CompletionsError),
