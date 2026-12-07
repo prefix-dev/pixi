@@ -70,6 +70,12 @@ static CONFIG_OPTION_DESCRIPTIONS: &[ConfigOptionDescription] = &[
         default: "(empty)",
     },
     ConfigOptionDescription {
+        key: "cache.audit",
+        description: "Cache directory for audit threat-feed responses. Inherits from `cache.root` when unset.",
+        value_type: "path",
+        default: "(inherited)",
+    },
+    ConfigOptionDescription {
         key: "cache.build-tool-environments",
         description: "Cache directory for build-tool environments. Inherits from `cache.root` when unset.",
         value_type: "path",
