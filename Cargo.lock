@@ -7329,7 +7329,6 @@ dependencies = [
 name = "pixi_task"
 version = "0.1.0"
 dependencies = [
- "anyhow",
  "assert_matches",
  "crossbeam-channel",
  "deno_task_shell",
@@ -7342,6 +7341,7 @@ dependencies = [
  "pixi_glob",
  "pixi_manifest",
  "pixi_progress",
+ "pixi_task_runner",
  "pixi_utils",
  "rattler_conda_types",
  "rattler_lock",
@@ -7355,6 +7355,22 @@ dependencies = [
  "tracing",
  "uv-threads",
  "xxhash-rust",
+]
+
+[[package]]
+name = "pixi_task_runner"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "deno_task_shell",
+ "fs-err",
+ "insta",
+ "miette 7.6.0",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]
