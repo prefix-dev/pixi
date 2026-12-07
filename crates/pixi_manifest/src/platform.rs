@@ -275,7 +275,7 @@ fn collapse_consecutive_stars(input: &str) -> String {
 
 #[derive(thiserror::Error, Clone, Debug)]
 pub enum PixiPlatformError {
-    #[error("You tried to add a virtual package into a special subdir platform")]
+    #[error("cannot assign custom virtual packages to a platform named after a subdir")]
     IsSubdirPlatform,
     #[error("Cannot name a platform '{name}' (a conda subdir) while targeting subdir '{subdir}'")]
     SubdirNameMismatch {

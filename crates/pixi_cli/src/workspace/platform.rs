@@ -62,6 +62,12 @@ pub enum PlatformCommandError {
         source: PixiPlatformNameError,
     },
 
+    #[error("'{name}' is already defined as a platform in this workspace")]
+    #[diagnostic(help(
+        "use `pixi workspace platform edit {name}` to modify it, or `<name>=<subdir>` to define a platform"
+    ))]
+    PlatformAlreadyDefined { name: String },
+
     #[error(transparent)]
     Subdir(#[from] ParseSubdirError),
 
@@ -663,8 +669,7 @@ async fn execute_add(
     let platforms = platform_entries
         .iter()
         .map(|raw| {
-            if !virtual_packages_present
-                && !raw.contains('=')
+            if !raw.contains('=')
                 && let Some(platform) = workspace_ctx
                     .workspace()
                     .workspace_manifest()
@@ -673,7 +678,12 @@ async fn execute_add(
                     .iter()
                     .find(|platform| platform.name().as_str() == raw)
             {
-                return Ok(platform.clone());
+                if !virtual_packages_present {
+                    return Ok(platform.clone());
+                }
+                if Subdir::from_str(raw).is_err() {
+                    return Err(PlatformCommandError::PlatformAlreadyDefined { name: raw.clone() });
+                }
             }
             let (name, subdir) = parse_add_positional(raw)?;
             let specs = if virtual_packages_present {
@@ -1782,9 +1792,7 @@ mod tests {
         assert!(
             matches!(
                 err,
-                PlatformCommandError::Subdir(
-                    ParseSubdirError::UnknownSubdir { ref name }) if name == "my-gpu",
-            ),
+                PlatformCommandError::PlatformAlreadyDefined{ ref name} if name == "my-gpu"),
             "{err:?}"
         );
     }
