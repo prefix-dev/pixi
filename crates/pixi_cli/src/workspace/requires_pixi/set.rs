@@ -1,6 +1,8 @@
 use clap::Parser;
-use miette::IntoDiagnostic;
+use pixi_api::workspace::save;
 use pixi_core::Workspace;
+
+use super::RequiresPixiError;
 
 #[derive(Parser, Debug)]
 pub struct Args {
@@ -9,7 +11,7 @@ pub struct Args {
     pub version: String,
 }
 
-pub async fn execute(workspace: Workspace, args: Args) -> miette::Result<()> {
+pub async fn execute(workspace: Workspace, args: Args) -> Result<(), RequiresPixiError> {
     let mut workspace = workspace.modify()?;
 
     // Set the new workspace name
@@ -18,7 +20,7 @@ pub async fn execute(workspace: Workspace, args: Args) -> miette::Result<()> {
         .set_requires_pixi(Some(args.version.as_str()))?;
 
     // Save workspace
-    let workspace = workspace.save().await.into_diagnostic()?;
+    let workspace = save(workspace).await?;
 
     // Report back to the user
     eprintln!(

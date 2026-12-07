@@ -7,7 +7,9 @@ use pixi_core::WorkspaceLocatorError;
 ///   1: failed to parse manifest
 ///   2: failed to parse command line arguments
 ///   4: current pixi version is old
-pub fn execute(result: Result<(), WorkspaceLocatorError>) -> miette::Result<ExitCode> {
+pub fn execute(
+    result: Result<(), WorkspaceLocatorError>,
+) -> Result<ExitCode, WorkspaceLocatorError> {
     match result {
         Ok(()) => Ok(ExitCode::SUCCESS),
         Err(WorkspaceLocatorError::PixiVersionMismatch(error)) => {
@@ -37,6 +39,6 @@ pub fn execute(result: Result<(), WorkspaceLocatorError>) -> miette::Result<Exit
 
             Ok(ExitCode::from(4))
         }
-        Err(error) => Err(error.into()),
+        Err(error) => Err(error),
     }
 }

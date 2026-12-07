@@ -6,8 +6,26 @@ pub mod unset;
 pub mod verify;
 
 use clap::Parser;
+use pixi_api::workspace::SaveManifestError;
+use pixi_manifest::{LoadManifestsError, SetRequiresPixiError};
 
 use crate::cli_config::WorkspaceConfig;
+
+/// An error from `pixi workspace requires-pixi set` or `unset`.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub enum RequiresPixiError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Load(#[from] LoadManifestsError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Set(#[from] SetRequiresPixiError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Save(#[from] SaveManifestError),
+}
 
 /// Commands to manage the pixi minimum version requirement.
 #[derive(Parser, Debug)]
@@ -46,10 +64,14 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
         .with_ignore_pixi_version_check(!is_verify);
 
     match args.command {
-        Command::Get => get::execute(workspace_locator.locate().await?).await,
-        Command::Set(args) => set::execute(workspace_locator.locate().await?, args).await,
-        Command::Unset => unset::execute(workspace_locator.locate().await?).await,
-        Command::Verify => return verify::execute(workspace_locator.locate().await.map(|_| ())),
-    }?;
+        Command::Get => get::execute(workspace_locator.locate().await?).await?,
+        Command::Set(args) => set::execute(workspace_locator.locate().await?, args).await?,
+        Command::Unset => unset::execute(workspace_locator.locate().await?).await?,
+        Command::Verify => {
+            return Ok(verify::execute(
+                workspace_locator.locate().await.map(|_| ()),
+            )?);
+        }
+    }
     Ok(ExitCode::SUCCESS)
 }

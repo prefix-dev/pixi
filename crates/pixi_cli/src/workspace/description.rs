@@ -1,6 +1,6 @@
 use clap::Parser;
 
-use crate::{cli_config::WorkspaceConfig, cli_interface::cli_workspace_context};
+use crate::{cli_config::WorkspaceConfig, cli_interface::cli_workspace_context, shared::stdout};
 
 /// Commands to manage workspace description.
 #[derive(Parser, Debug)]
@@ -50,7 +50,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         Command::Get => {
             // Print the description if it exists
             if let Some(description) = workspace_ctx.description().await {
-                crate::shared::stdout::println(description)?;
+                stdout::println(description)?;
             }
         }
         Command::Set(args) => workspace_ctx.set_description(&args.description).await?,

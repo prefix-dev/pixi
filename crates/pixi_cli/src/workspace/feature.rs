@@ -4,7 +4,7 @@ use indexmap::IndexMap;
 use itertools::Itertools;
 use pixi_manifest::{Feature, FeatureName};
 
-use crate::{cli_config::WorkspaceConfig, cli_interface::cli_workspace_context};
+use crate::{cli_config::WorkspaceConfig, cli_interface::cli_workspace_context, shared::stdout};
 
 /// Commands to manage workspace features.
 #[derive(Parser, Debug)]
@@ -61,7 +61,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             } else {
                 format_feature_list(&features)
             };
-            crate::shared::stdout::println(output)?;
+            stdout::println(output)?;
         }
         Command::Remove(args) => {
             workspace_ctx.remove_feature(&args.feature).await?;

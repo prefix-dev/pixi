@@ -12,6 +12,7 @@ use strum::VariantNames;
 use crate::{
     cli_config::WorkspaceConfig,
     cli_interface::{CliInterface, cli_workspace_context},
+    shared::stdout,
 };
 
 /// Commands to manage workspace preview flags.
@@ -105,7 +106,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         Command::List => {
             let workspace_ctx = cli_workspace_context(located?);
             for flag in workspace_ctx.preview_flags().await {
-                crate::shared::stdout::println(flag)?;
+                stdout::println(flag)?;
             }
             Ok(())
         }
@@ -116,10 +117,12 @@ pub async fn execute(args: Args) -> miette::Result<()> {
 /// result has to be valid — so a manifest that fails to parse still yields
 /// its path, e.g. for `add pixi-build` to fix a `[package]` section that
 /// isn't allowed without the flag.
-fn manifest_path(located: Result<Workspace, WorkspaceLocatorError>) -> miette::Result<PathBuf> {
+fn manifest_path(
+    located: Result<Workspace, WorkspaceLocatorError>,
+) -> Result<PathBuf, WorkspaceLocatorError> {
     match located {
         Ok(workspace) => Ok(workspace.workspace.provenance.path.clone()),
         Err(WorkspaceLocatorError::Toml(err)) => Ok(PathBuf::from(err.source.name())),
-        Err(err) => Err(err.into()),
+        Err(err) => Err(err),
     }
 }
