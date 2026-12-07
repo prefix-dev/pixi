@@ -132,31 +132,20 @@ fn user_agent() -> String {
     format!("pixi {}", consts::PIXI_VERSION)
 }
 
-fn default_archive_name() -> Option<String> {
-    if cfg!(target_os = "macos") {
-        if cfg!(target_arch = "x86_64") {
-            Some("pixi-x86_64-apple-darwin.tar.gz".to_string())
-        } else {
-            Some("pixi-aarch64-apple-darwin.tar.gz".to_string())
-        }
-    } else if cfg!(target_os = "windows") {
-        if cfg!(target_arch = "x86_64") {
-            Some("pixi-x86_64-pc-windows-msvc.zip".to_string())
-        } else if cfg!(target_arch = "aarch64") {
-            Some("pixi-aarch64-pc-windows-msvc.zip".to_string())
-        } else {
-            None
-        }
-    } else if cfg!(target_os = "linux") {
-        if cfg!(target_arch = "x86_64") {
-            Some("pixi-x86_64-unknown-linux-musl.tar.gz".to_string())
-        } else if cfg!(target_arch = "aarch64") {
-            Some("pixi-aarch64-unknown-linux-musl.tar.gz".to_string())
-        } else {
-            None
-        }
-    } else {
-        None
+/// The release asset for an operating system and architecture, as named by
+/// `std::env::consts::{OS, ARCH}`. Must match the assets `release.yml` and
+/// `dev-release.yml` publish.
+fn archive_name(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("macos", "x86_64") => Some("pixi-x86_64-apple-darwin.tar.gz"),
+        ("macos", "aarch64") => Some("pixi-aarch64-apple-darwin.tar.gz"),
+        ("windows", "x86_64") => Some("pixi-x86_64-pc-windows-msvc.zip"),
+        ("windows", "aarch64") => Some("pixi-aarch64-pc-windows-msvc.zip"),
+        ("linux", "x86_64") => Some("pixi-x86_64-unknown-linux-musl.tar.gz"),
+        ("linux", "aarch64") => Some("pixi-aarch64-unknown-linux-musl.tar.gz"),
+        // RISC-V is only released as a glibc build.
+        ("linux", "riscv64") => Some("pixi-riscv64gc-unknown-linux-gnu.tar.gz"),
+        _ => None,
     }
 }
 
@@ -402,7 +391,7 @@ pub async fn execute(args: Args, global_options: &GlobalOptions) -> miette::Resu
     }
 
     // Get the name of the binary to download and install based on the current platform
-    let archive_name = default_archive_name()
+    let archive_name = archive_name(std::env::consts::OS, std::env::consts::ARCH)
         .expect("Could not find the default archive name for the current platform");
 
     let pre_fix = if let Some(ref from_url) = args.from_url {
@@ -627,6 +616,24 @@ mod tests {
         assert!(v("0.84.0") < v("0.84.0-9-gabcdef012"));
         assert!(v("0.84.0-9-gabcdef012") < v("0.84.0-10-ge4b92dc9f"));
         assert!(v("0.84.0-10-ge4b92dc9f") < v("0.85.0"));
+    }
+
+    #[test]
+    fn archive_name_matches_release_assets() {
+        // RISC-V is published as a glibc build, unlike the other Linux targets.
+        assert_eq!(
+            super::archive_name("linux", "riscv64"),
+            Some("pixi-riscv64gc-unknown-linux-gnu.tar.gz")
+        );
+        assert_eq!(
+            super::archive_name("linux", "aarch64"),
+            Some("pixi-aarch64-unknown-linux-musl.tar.gz")
+        );
+        assert_eq!(
+            super::archive_name("windows", "aarch64"),
+            Some("pixi-aarch64-pc-windows-msvc.zip")
+        );
+        assert_eq!(super::archive_name("linux", "powerpc64"), None);
     }
 
     #[test]
