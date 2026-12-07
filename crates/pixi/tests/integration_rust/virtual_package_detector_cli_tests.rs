@@ -1014,36 +1014,96 @@ async fn config_set_accepts_a_file_origin_with_a_trailing_slash() {
     );
 }
 
+/// An HTTP channel that answers every request with the same empty response.
+struct StatusServer {
+    url: Url,
+    requests: Arc<AtomicUsize>,
+    stop: Arc<AtomicBool>,
+    thread: Option<thread::JoinHandle<()>>,
+}
+
+impl StatusServer {
+    fn start(status_line: &'static str) -> Self {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        let requests = Arc::new(AtomicUsize::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let server_requests = requests.clone();
+        let server_stop = stop.clone();
+        let response =
+            format!("HTTP/1.1 {status_line}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        let thread = thread::spawn(move || {
+            while !server_stop.load(Ordering::SeqCst) {
+                match listener.accept() {
+                    Ok((mut stream, _)) => {
+                        stream
+                            .set_read_timeout(Some(Duration::from_secs(5)))
+                            .unwrap();
+                        let mut buffer = [0; 4096];
+                        let _ = stream.read(&mut buffer);
+                        server_requests.fetch_add(1, Ordering::SeqCst);
+                        let _ = stream.write_all(response.as_bytes());
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    Err(error) => panic!("HTTP listener failed: {error}"),
+                }
+            }
+        });
+        Self {
+            url,
+            requests,
+            stop,
+            thread: Some(thread),
+        }
+    }
+
+    fn requests(&self) -> usize {
+        self.requests.load(Ordering::SeqCst)
+    }
+}
+
+impl Drop for StatusServer {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::SeqCst);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// A channel whose repodata cannot be read fails in the solve, which reports
+/// the HTTP error, without warnings from the detector lookup before it.
+#[tokio::test]
+async fn unreadable_channel_fails_in_the_solve_without_detector_warnings() {
+    let server = StatusServer::start("403 Forbidden");
+    let sandbox = Sandbox::new(&[]).await;
+    let channel = server.url.to_string();
+    let run = sandbox
+        .pixi(
+            &sandbox.work_dir(),
+            &["global", "install", "-c", &channel, "needs-good"],
+        )
+        .expect_failure("pixi global install from a forbidden channel");
+    assert!(server.requests() > 0, "the channel was never queried");
+    assert!(
+        !run.stderr.contains("WARN"),
+        "unexpected warning:\n{}",
+        run.stderr
+    );
+    assert!(
+        run.stderr.contains("403 Forbidden"),
+        "the solve error does not name the HTTP error:\n{}",
+        run.stderr
+    );
+}
+
 #[tokio::test]
 async fn offline_workspace_commands_do_not_probe_http_channels() {
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.set_nonblocking(true).unwrap();
-    let channel = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
-    let requests = Arc::new(AtomicUsize::new(0));
-    let stop = Arc::new(AtomicBool::new(false));
-    let server_requests = requests.clone();
-    let server_stop = stop.clone();
-    let server = thread::spawn(move || {
-        while !server_stop.load(Ordering::SeqCst) {
-            match listener.accept() {
-                Ok((mut stream, _)) => {
-                    stream
-                        .set_read_timeout(Some(Duration::from_secs(5)))
-                        .unwrap();
-                    let mut buffer = [0; 4096];
-                    let _ = stream.read(&mut buffer);
-                    server_requests.fetch_add(1, Ordering::SeqCst);
-                    let _ = stream.write_all(
-                        b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
-                    );
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(5));
-                }
-                Err(error) => panic!("HTTP listener failed: {error}"),
-            }
-        }
-    });
+    let server = StatusServer::start("404 Not Found");
+    let channel = server.url.clone();
     let commands: &[&[&str]] = &[
         &["install", "--offline"],
         &["shell", "--offline"],
@@ -1069,9 +1129,9 @@ async fn offline_workspace_commands_do_not_probe_http_channels() {
         let mut contents = fs_err::read_to_string(&manifest).unwrap();
         contents.push_str("\n[dependencies]\nneeds-good = \"*\"\n");
         fs_err::write(manifest, contents).unwrap();
-        let before = requests.load(Ordering::SeqCst);
+        let before = server.requests();
         let run = sandbox.pixi(&workspace, args);
-        let after = requests.load(Ordering::SeqCst);
+        let after = server.requests();
         if after != before {
             traffic.push(format!(
                 "{args:?}: {} requests\n{}",
@@ -1085,15 +1145,13 @@ async fn offline_workspace_commands_do_not_probe_http_channels() {
             .filter(|arg| *arg != "--offline")
             .collect::<Vec<_>>();
         let online = sandbox.pixi(&workspace, &online_args);
-        if requests.load(Ordering::SeqCst) == after {
+        if server.requests() == after {
             traffic.push(format!(
                 "{online_args:?}: online control never reached the channel\n{}",
                 online.stderr
             ));
         }
     }
-    stop.store(true, Ordering::SeqCst);
-    server.join().unwrap();
     assert!(
         traffic.is_empty(),
         "offline request regression:\n{}",

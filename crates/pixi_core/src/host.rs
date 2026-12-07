@@ -590,8 +590,10 @@ impl HostDetector {
         {
             Ok(output) => output,
             Err(error) => {
-                tracing::warn!(
-                    "Could not read the virtual package detector registrations of the channels, \
+                // The solve reads the same repodata and reports the error if
+                // it still cannot, so this fallback is not worth a warning.
+                tracing::debug!(
+                    "could not read the virtual package detector registrations of the channels, \
                      using pixi's built-in detection only: {error}"
                 );
                 return Ok(builtin);
@@ -895,16 +897,12 @@ impl HostDetector {
         {
             Ok(repodata) => repodata,
             Err(error) => {
-                let message = format!(
-                    "Could not read repodata to find the virtual packages the solve can \
+                // The solve reads the same repodata and reports the error if
+                // it still cannot, so this fallback is not worth a warning.
+                tracing::debug!(
+                    "could not read repodata to find the virtual packages the solve can \
                      reference, considering all registered detectors: {error}"
                 );
-                // A missing repodata cache is expected in offline mode.
-                if self.config.offline() {
-                    tracing::debug!("{message}");
-                } else {
-                    tracing::warn!("{message}");
-                }
                 return self
                     .detect_for_target(channels, platform, WantedNames::All)
                     .await;
