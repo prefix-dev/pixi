@@ -289,7 +289,7 @@ pub(crate) struct DependencyMapBuilder<'a> {
     /// Names of the conda packages that provide a PyPI distribution, keyed by
     /// the distribution's dist-info name, so that `requires_dist` edges reach
     /// conda packages whose name differs (`charset-normalizer`, `pytorch`).
-    conda_by_pypi_name: HashMap<String, String>,
+    conda_by_pypi_name: HashMap<String, Vec<String>>,
 }
 
 impl<'a> DependencyMapBuilder<'a> {
@@ -305,16 +305,16 @@ impl<'a> DependencyMapBuilder<'a> {
         }
     }
 
-    /// Maps PyPI names to the conda packages whose `purls` provide them.
-    /// Distributions that are locked from PyPI themselves are left out, since
-    /// `requires_dist` edges to them already resolve.
-    fn conda_by_pypi_name(locked_deps: &[&LockedPackage]) -> HashMap<String, String> {
+    /// Maps PyPI names to all conda packages whose `purls` provide them, in
+    /// lock order. Distributions that are locked from PyPI themselves are left
+    /// out, since `requires_dist` edges to them already resolve.
+    fn conda_by_pypi_name(locked_deps: &[&LockedPackage]) -> HashMap<String, Vec<String>> {
         let locked_pypi: HashSet<String> = locked_deps
             .iter()
             .filter_map(|p| p.as_pypi())
             .map(|p| p.name().as_dist_info_name().into_owned())
             .collect();
-        let mut out = HashMap::new();
+        let mut out: HashMap<String, Vec<String>> = HashMap::new();
         for conda in locked_deps.iter().filter_map(|p| p.as_conda()) {
             let Ok(identifiers) = PypiPackageIdentifier::from_locked_conda(conda) else {
                 continue;
@@ -327,7 +327,8 @@ impl<'a> DependencyMapBuilder<'a> {
                     .into_owned();
                 if !locked_pypi.contains(&pypi_name) {
                     out.entry(pypi_name)
-                        .or_insert_with(|| conda.name().as_normalized().to_string());
+                        .or_default()
+                        .push(conda.name().as_normalized().to_string());
                 }
             }
         }
@@ -384,7 +385,7 @@ impl<'a> DependencyMapBuilder<'a> {
             let edges = pypi
                 .requires_dist()
                 .iter()
-                .filter_map(|req| {
+                .flat_map(|req| {
                     if !self.resolver.is_active(req, parent_extras) {
                         tracing::info!(
                             "Skipping {} specified by {} due to marker {:?}",
@@ -392,27 +393,35 @@ impl<'a> DependencyMapBuilder<'a> {
                             name,
                             req.marker
                         );
-                        return None;
+                        return Vec::new();
                     }
                     let target = req.name.as_dist_info_name().into_owned();
-                    let id = match self.conda_by_pypi_name.get(&target) {
-                        Some(conda_name) => PackageId {
-                            name: conda_name.clone(),
-                            source: PackageSource::Conda,
-                        },
-                        None => PackageId {
+                    // One edge to every conda package that provides the
+                    // distribution, or to the PyPI package of that name.
+                    let ids: Vec<PackageId> = match self.conda_by_pypi_name.get(&target) {
+                        Some(conda_names) => conda_names
+                            .iter()
+                            .map(|conda_name| PackageId {
+                                name: conda_name.clone(),
+                                source: PackageSource::Conda,
+                            })
+                            .collect(),
+                        None => vec![PackageId {
                             name: target,
                             source: PackageSource::Pypi,
-                        },
+                        }],
                     };
-                    Some(Dependency {
-                        id,
-                        via_extras: self
-                            .resolver
-                            .activating_extras(req, parent_extras)
-                            .map(ToString::to_string)
-                            .collect(),
-                    })
+                    let via_extras: Vec<String> = self
+                        .resolver
+                        .activating_extras(req, parent_extras)
+                        .map(ToString::to_string)
+                        .collect();
+                    ids.into_iter()
+                        .map(|id| Dependency {
+                            id,
+                            via_extras: via_extras.clone(),
+                        })
+                        .collect()
                 })
                 .collect();
             Some((name, PackageSource::Pypi, edges))
@@ -581,7 +590,8 @@ mod tests {
     }
 
     /// PyPI packages that require a distribution provided by a conda package
-    /// are listed as its dependents, also when the names differ. Records
+    /// are listed as its dependents, also when the names differ or several
+    /// conda packages provide the distribution. Records
     /// without `purls` (older lock files) provide their own name.
     #[test]
     fn inverted_tree_links_pypi_dependents_through_purls() {
@@ -615,6 +625,7 @@ environments:
       linux-64:
       - conda: https://conda.anaconda.org/conda-forge/noarch/charset-normalizer-3.5.3-h1114479_0.conda
       - conda: https://conda.anaconda.org/conda-forge/linux-64/pytorch-2.15.0-cpu_h161a38f_102.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/pytorch-gpu-2.15.0-cuda_h0a1b2c3_102.conda
       - conda: https://conda.anaconda.org/conda-forge/noarch/typing-extensions-4.16.0-pyhd8ed1ab_0.conda
       - pypi: https://files.pythonhosted.org/packages/pydantic-2.13.0-py3-none-any.whl
       - pypi: https://files.pythonhosted.org/packages/requests-2.34.2-py3-none-any.whl
@@ -625,6 +636,10 @@ packages:
   purls:
   - pkg:pypi/charset-normalizer
 - conda: https://conda.anaconda.org/conda-forge/linux-64/pytorch-2.15.0-cpu_h161a38f_102.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  purls:
+  - pkg:pypi/torch
+- conda: https://conda.anaconda.org/conda-forge/linux-64/pytorch-gpu-2.15.0-cuda_h0a1b2c3_102.conda
   sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
   purls:
   - pkg:pypi/torch
@@ -648,13 +663,16 @@ packages:
 "#;
         // spellchecker:on
         insta::assert_snapshot!(
-            render_inverted_tree(manifest, lock, "^(charset-normalizer|pytorch|typing-extensions)$"),
+            render_inverted_tree(manifest, lock, "^(charset-normalizer|pytorch|pytorch-gpu|typing-extensions)$"),
             @"
         charset-normalizer 3.5.3
         └── requests 2.34.2
 
         pytorch 2.15.0
         └── torchmetrics 1.9.0
+
+        pytorch-gpu 2.15.0
+        └── torchmetrics 1.9.0  (*)
 
         typing-extensions 4.16.0
         └── pydantic 2.13.0
