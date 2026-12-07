@@ -7,7 +7,9 @@ use clap::Parser;
 use console::Color;
 use fancy_display::FancyDisplay;
 use pep508_rs::{ExtraName, MarkerEnvironment, Requirement};
-use pixi_core::lock_file::{UpdateLockFileOptions, resolve_lock_platform_for};
+use pixi_core::lock_file::{
+    PypiPackageIdentifier, UpdateLockFileOptions, resolve_lock_platform_for,
+};
 use pixi_core::workspace::Environment;
 use pixi_core::workspace::platform_selection::{PrefixPolicy, resolve_operational_platform};
 use pixi_manifest::{FeaturesExt, PixiPlatform, PixiPlatformName};
@@ -284,6 +286,10 @@ impl PypiExtrasResolver {
 pub(crate) struct DependencyMapBuilder<'a> {
     locked_deps: &'a [&'a LockedPackage],
     resolver: PypiExtrasResolver,
+    /// Names of the conda packages that provide a PyPI distribution, keyed by
+    /// the distribution's dist-info name, so that `requires_dist` edges reach
+    /// conda packages whose name differs (`charset-normalizer`, `pytorch`).
+    conda_by_pypi_name: HashMap<String, String>,
 }
 
 impl<'a> DependencyMapBuilder<'a> {
@@ -295,7 +301,37 @@ impl<'a> DependencyMapBuilder<'a> {
         Self {
             locked_deps,
             resolver: PypiExtrasResolver::new(environment, platform, locked_deps),
+            conda_by_pypi_name: Self::conda_by_pypi_name(locked_deps),
         }
+    }
+
+    /// Maps PyPI names to the conda packages whose `purls` provide them.
+    /// Distributions that are locked from PyPI themselves are left out, since
+    /// `requires_dist` edges to them already resolve.
+    fn conda_by_pypi_name(locked_deps: &[&LockedPackage]) -> HashMap<String, String> {
+        let locked_pypi: HashSet<String> = locked_deps
+            .iter()
+            .filter_map(|p| p.as_pypi())
+            .map(|p| p.name().as_dist_info_name().into_owned())
+            .collect();
+        let mut out = HashMap::new();
+        for conda in locked_deps.iter().filter_map(|p| p.as_conda()) {
+            let Ok(identifiers) = PypiPackageIdentifier::from_locked_conda(conda) else {
+                continue;
+            };
+            for identifier in identifiers {
+                let pypi_name = identifier
+                    .name
+                    .as_normalized()
+                    .as_dist_info_name()
+                    .into_owned();
+                if !locked_pypi.contains(&pypi_name) {
+                    out.entry(pypi_name)
+                        .or_insert_with(|| conda.name().as_normalized().to_string());
+                }
+            }
+        }
+        out
     }
 
     pub fn build(self) -> HashMap<String, Package> {
@@ -357,8 +393,13 @@ impl<'a> DependencyMapBuilder<'a> {
                         );
                         return None;
                     }
+                    let target = req.name.as_dist_info_name().into_owned();
                     Some(Dependency {
-                        name: req.name.as_dist_info_name().into_owned(),
+                        name: self
+                            .conda_by_pypi_name
+                            .get(&target)
+                            .cloned()
+                            .unwrap_or(target),
                         via_extras: self
                             .resolver
                             .activating_extras(req, parent_extras)
@@ -434,7 +475,10 @@ pub fn direct_dependencies(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shared::tree::{Tree, build_dependency_tree, print_tree, print_tree_json};
+    use crate::shared::tree::{
+        Tree, build_dependency_tree, build_inverted_dependency_tree, build_reverse_dependency_map,
+        print_tree, print_tree_json,
+    };
     use pixi_core::Workspace;
     use pixi_manifest::HasWorkspaceManifest as _;
     use rattler_conda_types::Subdir;
@@ -493,6 +537,128 @@ mod tests {
             |manifest| {
                 insta::assert_snapshot!(render_pypi_tree(manifest, Subdir::Linux64));
             }
+        );
+    }
+
+    /// Renders the inverted tree for `pattern` of a workspace given as a
+    /// manifest and a lock file.
+    fn render_inverted_tree(manifest: &str, lock: &str, pattern: &str) -> String {
+        let workspace = Workspace::from_str(std::path::Path::new("pixi.toml"), manifest).unwrap();
+        let environment = workspace.default_environment();
+        let pixi_platform = (&workspace)
+            .workspace_manifest()
+            .workspace
+            .platforms
+            .iter()
+            .next()
+            .unwrap();
+        let lock_file = LockFile::from_str_with_base_directory(lock, None).unwrap();
+        let pkgs: Vec<&LockedPackage> = lock_file
+            .default_environment()
+            .unwrap()
+            .packages(resolve_lock_platform_for(&lock_file, pixi_platform).unwrap())
+            .unwrap()
+            .collect();
+        let dep_map = DependencyMapBuilder::new(&environment, pixi_platform, &pkgs).build();
+        let direct_deps = direct_dependencies(&environment, pixi_platform, &dep_map);
+        let tree = build_inverted_dependency_tree(
+            &build_reverse_dependency_map(&dep_map),
+            &direct_deps,
+            pattern,
+        )
+        .unwrap();
+
+        console::set_colors_enabled(false);
+        let mut buf: Vec<u8> = Vec::new();
+        print_tree(&mut buf, &tree).unwrap();
+        String::from_utf8(buf)
+            .unwrap()
+            .trim_start()
+            .lines()
+            .map(str::trim_end)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// PyPI packages that require a distribution provided by a conda package
+    /// are listed as its dependents, also when the names differ. Records
+    /// without `purls` (older lock files) provide their own name.
+    #[test]
+    fn inverted_tree_links_pypi_dependents_through_purls() {
+        let manifest = r#"
+            [workspace]
+            channels = ["conda-forge"]
+            platforms = ["linux-64"]
+
+            [dependencies]
+            charset-normalizer = "*"
+            pytorch = "*"
+            typing-extensions = "*"
+
+            [pypi-dependencies]
+            pydantic = "*"
+            requests = "*"
+            torchmetrics = "*"
+        "#;
+        // spellchecker:off
+        let lock = r#"
+version: 7
+platforms:
+- name: linux-64
+environments:
+  default:
+    channels:
+    - url: https://conda.anaconda.org/conda-forge/
+    indexes:
+    - https://pypi.org/simple
+    packages:
+      linux-64:
+      - conda: https://conda.anaconda.org/conda-forge/noarch/charset-normalizer-3.5.3-h1114479_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/pytorch-2.15.0-cpu_h161a38f_102.conda
+      - conda: https://conda.anaconda.org/conda-forge/noarch/typing-extensions-4.16.0-pyhd8ed1ab_0.conda
+      - pypi: https://files.pythonhosted.org/packages/pydantic-2.13.0-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/requests-2.34.2-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/torchmetrics-1.9.0-py3-none-any.whl
+packages:
+- conda: https://conda.anaconda.org/conda-forge/noarch/charset-normalizer-3.5.3-h1114479_0.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  purls:
+  - pkg:pypi/charset-normalizer
+- conda: https://conda.anaconda.org/conda-forge/linux-64/pytorch-2.15.0-cpu_h161a38f_102.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  purls:
+  - pkg:pypi/torch
+- conda: https://conda.anaconda.org/conda-forge/noarch/typing-extensions-4.16.0-pyhd8ed1ab_0.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+- pypi: https://files.pythonhosted.org/packages/pydantic-2.13.0-py3-none-any.whl
+  name: pydantic
+  version: 2.13.0
+  requires_dist:
+  - typing-extensions>=4.14.1
+- pypi: https://files.pythonhosted.org/packages/requests-2.34.2-py3-none-any.whl
+  name: requests
+  version: 2.34.2
+  requires_dist:
+  - charset-normalizer>=2,<4
+- pypi: https://files.pythonhosted.org/packages/torchmetrics-1.9.0-py3-none-any.whl
+  name: torchmetrics
+  version: 1.9.0
+  requires_dist:
+  - torch>=2.0.0
+"#;
+        // spellchecker:on
+        insta::assert_snapshot!(
+            render_inverted_tree(manifest, lock, "^(charset-normalizer|pytorch|typing-extensions)$"),
+            @"
+        charset-normalizer 3.5.3
+        └── requests 2.34.2
+
+        pytorch 2.15.0
+        └── torchmetrics 1.9.0
+
+        typing-extensions 4.16.0
+        └── pydantic 2.13.0
+        "
         );
     }
 
