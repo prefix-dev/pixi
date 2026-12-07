@@ -301,13 +301,16 @@ async fn audit_reports_without_writing_solving_or_installing() {
 
     // A threshold above the percentile passes, an exception passes, and
     // filters select what is audited.
-    audit(
-        &workspace.pixi,
-        &services.url,
-        &["--fail-on-percentile", "95.5"],
-    )
-    .await
-    .expect("the percentile is below the threshold");
+    assert_eq!(
+        audit(
+            &workspace.pixi,
+            &services.url,
+            &["--fail-on-percentile", "95.5"],
+        )
+        .await
+        .expect("the percentile is below the threshold"),
+        std::process::ExitCode::SUCCESS
+    );
     // Unscored vulnerabilities only warn, but missing scores leave the
     // audit incomplete.
     let unscored = audit_services(
@@ -319,9 +322,12 @@ async fn audit_reports_without_writing_solving_or_installing() {
         }],
     )
     .await;
-    audit(&workspace.pixi, &unscored.url, &[])
-        .await
-        .expect("an advisory without a CVE only warns");
+    assert_eq!(
+        audit(&workspace.pixi, &unscored.url, &[])
+            .await
+            .expect("an advisory without a CVE only warns"),
+        std::process::ExitCode::SUCCESS
+    );
     let feedless = scored_audit_services(
         &[("openssl==3.1.0", &["BSLK-1"])],
         vec![advisory("BSLK-1", "openssl", Some("3.1.1"))],
@@ -370,9 +376,12 @@ async fn manifest_exceptions_and_expiry() {
         vec![advisory("BSLK-NOFIX", "openssl", None)],
     )
     .await;
-    audit(&workspace.pixi, &services.url, &[])
-        .await
-        .expect("the unfixed advisory is ignored until fixed");
+    assert_eq!(
+        audit(&workspace.pixi, &services.url, &[])
+            .await
+            .expect("the unfixed advisory is ignored until fixed"),
+        std::process::ExitCode::SUCCESS
+    );
 
     let fixed = audit_services(
         &[("openssl==3.1.0", &["BSLK-NOFIX"])],
@@ -438,23 +447,32 @@ async fn fix_applies_only_verified_improvements() {
         Some(0.2),
     )
     .await;
-    audit(&workspace.pixi, &low.url, &[])
+    assert_eq!(
+        audit(&workspace.pixi, &low.url, &[])
+            .await
+            .expect("the percentile is below the threshold"),
+        std::process::ExitCode::SUCCESS
+    );
+    assert_eq!(
+        audit(
+            &workspace.pixi,
+            &low.url,
+            &["fix", "--min-percentile", "50"],
+        )
         .await
-        .expect("the percentile is below the threshold");
-    audit(
-        &workspace.pixi,
-        &low.url,
-        &["fix", "--min-percentile", "50"],
-    )
-    .await
-    .expect("nothing is selected");
+        .expect("nothing is selected"),
+        std::process::ExitCode::SUCCESS
+    );
     assert_eq!(
         snapshot(&workspace.pixi),
         (manifest.clone(), original_lock.clone())
     );
-    audit(&workspace.pixi, &low.url, &["fix"])
-        .await
-        .expect("the low-ranked fix is applied");
+    assert_eq!(
+        audit(&workspace.pixi, &low.url, &["fix"])
+            .await
+            .expect("the low-ranked fix is applied"),
+        std::process::ExitCode::SUCCESS
+    );
     let lock = workspace.pixi.lock_file().await.expect("lock file");
     assert!(lock.contains_match_spec("default", platform, "openssl ==3.1.1"));
     assert_eq!(snapshot(&workspace.pixi).0, manifest);
@@ -495,9 +513,12 @@ async fn fix_applies_only_verified_improvements() {
         vec![advisory("BSLK-1", "openssl", Some("3.1.1"))],
     )
     .await;
-    audit(&workspace.pixi, &fixable.url, &["fix"])
-        .await
-        .expect("nothing to fix");
+    assert_eq!(
+        audit(&workspace.pixi, &fixable.url, &["fix"])
+            .await
+            .expect("nothing to fix"),
+        std::process::ExitCode::SUCCESS
+    );
     assert_eq!(snapshot(&workspace.pixi), (manifest, lock_after));
 }
 
@@ -505,7 +526,7 @@ async fn fix_applies_only_verified_improvements() {
 fn pixi_binary(pixi: &PixiControl, services: &Url, args: &[&str]) -> std::process::Output {
     let home = pixi.workspace_path().join("home");
     let url = services.as_str();
-    std::fs::create_dir_all(&home).expect("create test home");
+    fs_err::create_dir_all(&home).expect("create test home");
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_pixi"));
     command.env_clear();
     #[cfg(windows)]
@@ -684,9 +705,12 @@ packages:
     )
     .expect("write the lock file");
     let services = audit_services(&[], vec![]).await;
-    audit(&pixi, &services.url, &["--json"])
-        .await
-        .expect("nothing needs a lookup, so the audit passes offline");
+    assert_eq!(
+        audit(&pixi, &services.url, &["--json"])
+            .await
+            .expect("nothing needs a lookup, so the audit passes offline"),
+        std::process::ExitCode::SUCCESS
+    );
     assert_eq!(services.requests.load(Ordering::SeqCst), 0);
 }
 
@@ -751,15 +775,18 @@ async fn explain_needs_no_workspace_or_network() {
     ])
     .expect("valid arguments");
     args.config_source = isolated_config_source();
-    temp_env::async_with_vars(
-        [
-            ("PIXI_AUDIT_BASILISK_URL", Some("not a url")),
-            ("PIXI_AUDIT_TOKEN", Some("invalid")),
-        ],
-        pixi_cli::audit::execute(args),
-    )
-    .await
-    .expect("the explanation is static");
+    assert_eq!(
+        temp_env::async_with_vars(
+            [
+                ("PIXI_AUDIT_BASILISK_URL", Some("not a url")),
+                ("PIXI_AUDIT_TOKEN", Some("invalid")),
+            ],
+            pixi_cli::audit::execute(args),
+        )
+        .await
+        .expect("the explanation is static"),
+        std::process::ExitCode::SUCCESS
+    );
 }
 
 #[tokio::test]

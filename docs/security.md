@@ -317,7 +317,7 @@ ignore-until-fixed = ["CVE-2026-7777"]
 - `ignore-until-fixed` entries must name an advisory. They stop applying as soon as a fixed release newer than the locked version is reported in the package's own ecosystem; a release only upstream, in another ecosystem, or on an older release branch does not end them.
 - `expired-at` is the last day, in UTC, on which a rule applies. Expired rules and rules that match nothing produce warnings.
 
-Record rules with [`pixi audit ignore`](reference/cli/pixi/audit/ignore.md). On the command line, `--ignore` and `--ignore-until-fixed` add to the manifest's rules, `--fail-on` replaces its threshold, and `--warn-only-ecosystem` reports an ecosystem without failing on it.
+Review unfixed policy failures with [`pixi audit accept`](reference/cli/pixi/audit/accept.md).
 
 ### Fixing vulnerabilities
 
