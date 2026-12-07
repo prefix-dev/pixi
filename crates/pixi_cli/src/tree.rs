@@ -1,7 +1,7 @@
 use crate::cli_config::{
     LockFileUpdateConfig, NoInstallConfig, ScriptWorkspaceConfig, script_lock_file_usage,
 };
-use crate::shared::tree::{Dependency, Package, PackageSource, print_requested_tree};
+use crate::shared::tree::{Dependency, Package, PackageId, PackageSource, print_requested_tree};
 use ahash::HashSet;
 use clap::Parser;
 use console::Color;
@@ -334,7 +334,7 @@ impl<'a> DependencyMapBuilder<'a> {
         out
     }
 
-    pub fn build(self) -> HashMap<String, Package> {
+    pub fn build(self) -> HashMap<PackageId, Package> {
         let mut out = HashMap::new();
         for &package in self.locked_deps {
             let Some((name, source, edges)) = self.package_view(package) else {
@@ -345,17 +345,15 @@ impl<'a> DependencyMapBuilder<'a> {
                 LockedPackage::Pypi(p) => p.version().map(ToString::to_string),
             };
             let dependencies =
-                Self::merge_edges(edges.into_iter().filter(|e| !e.name.starts_with("__")));
-            out.insert(
-                name.clone(),
-                Package {
-                    name,
-                    version,
-                    dependencies,
-                    needed_by: Vec::new(),
-                    source,
-                },
-            );
+                Self::merge_edges(edges.into_iter().filter(|e| !e.id.name.starts_with("__")));
+            let package = Package {
+                name,
+                version,
+                dependencies,
+                needed_by: Vec::new(),
+                source,
+            };
+            out.insert(package.id(), package);
         }
         out
     }
@@ -370,9 +368,12 @@ impl<'a> DependencyMapBuilder<'a> {
                 .depends()
                 .iter()
                 .map(|d| Dependency {
-                    name: PackageName::from_matchspec_str_unchecked(d)
-                        .as_normalized()
-                        .to_string(),
+                    id: PackageId {
+                        name: PackageName::from_matchspec_str_unchecked(d)
+                            .as_normalized()
+                            .to_string(),
+                        source: PackageSource::Conda,
+                    },
                     via_extras: Vec::new(),
                 })
                 .collect();
@@ -394,12 +395,18 @@ impl<'a> DependencyMapBuilder<'a> {
                         return None;
                     }
                     let target = req.name.as_dist_info_name().into_owned();
+                    let id = match self.conda_by_pypi_name.get(&target) {
+                        Some(conda_name) => PackageId {
+                            name: conda_name.clone(),
+                            source: PackageSource::Conda,
+                        },
+                        None => PackageId {
+                            name: target,
+                            source: PackageSource::Pypi,
+                        },
+                    };
                     Some(Dependency {
-                        name: self
-                            .conda_by_pypi_name
-                            .get(&target)
-                            .cloned()
-                            .unwrap_or(target),
+                        id,
                         via_extras: self
                             .resolver
                             .activating_extras(req, parent_extras)
@@ -417,9 +424,9 @@ impl<'a> DependencyMapBuilder<'a> {
     /// Dedup by name, preserving `requires_dist` order. Base edges win over
     /// extra-gated duplicates; extras are unioned otherwise.
     fn merge_edges<I: IntoIterator<Item = Dependency>>(edges: I) -> Vec<Dependency> {
-        let mut by_name: indexmap::IndexMap<String, Dependency> = indexmap::IndexMap::new();
+        let mut by_name: indexmap::IndexMap<PackageId, Dependency> = indexmap::IndexMap::new();
         for edge in edges {
-            if let Some(existing) = by_name.get_mut(&edge.name) {
+            if let Some(existing) = by_name.get_mut(&edge.id) {
                 if existing.via_extras.is_empty() || edge.via_extras.is_empty() {
                     existing.via_extras.clear();
                     continue;
@@ -430,7 +437,7 @@ impl<'a> DependencyMapBuilder<'a> {
                     }
                 }
             } else {
-                by_name.insert(edge.name.clone(), edge);
+                by_name.insert(edge.id.clone(), edge);
             }
         }
         by_name.into_values().collect()
@@ -441,35 +448,28 @@ impl<'a> DependencyMapBuilder<'a> {
 pub fn direct_dependencies(
     environment: &Environment<'_>,
     platform: &PixiPlatform,
-    dep_map: &HashMap<String, Package>,
-) -> HashSet<String> {
-    let mut project_dependency_names = environment
+    dep_map: &HashMap<PackageId, Package>,
+) -> HashSet<PackageId> {
+    let mut project_dependency_ids = environment
         .combined_dependencies(Some(platform))
         .names()
-        .filter(|p| {
-            if let Some(value) = dep_map.get(p.as_source()) {
-                value.source == PackageSource::Conda
-            } else {
-                false
-            }
+        .map(|p| PackageId {
+            name: p.as_source().to_string(),
+            source: PackageSource::Conda,
         })
-        .map(|p| p.as_source().to_string())
         .collect::<HashSet<_>>();
 
-    project_dependency_names.extend(
+    project_dependency_ids.extend(
         environment
             .pypi_dependencies(Some(platform))
             .into_iter()
-            .filter(|(name, _)| {
-                if let Some(value) = dep_map.get(&*name.as_normalized().as_dist_info_name()) {
-                    value.source == PackageSource::Pypi
-                } else {
-                    false
-                }
-            })
-            .map(|(name, _)| name.as_normalized().as_dist_info_name().into_owned()),
+            .map(|(name, _)| PackageId {
+                name: name.as_normalized().as_dist_info_name().into_owned(),
+                source: PackageSource::Pypi,
+            }),
     );
-    project_dependency_names
+    project_dependency_ids.retain(|id| dep_map.contains_key(id));
+    project_dependency_ids
 }
 
 #[cfg(test)]
@@ -504,7 +504,7 @@ mod tests {
             })
             .unwrap_or_default();
 
-        let dep_map: HashMap<String, Package> =
+        let dep_map: HashMap<PackageId, Package> =
             DependencyMapBuilder::new(&environment, pixi_platform, &pkgs)
                 .build()
                 .into_iter()
@@ -658,6 +658,69 @@ packages:
 
         typing-extensions 4.16.0
         └── pydantic 2.13.0
+        "
+        );
+    }
+
+    /// A conda and a PyPI package with the same name stay separate packages,
+    /// each with its own dependents.
+    #[test]
+    fn inverted_tree_keeps_conda_and_pypi_packages_with_the_same_name() {
+        let manifest = r#"
+            [workspace]
+            channels = ["conda-forge"]
+            platforms = ["linux-64"]
+
+            [dependencies]
+            cmake = "*"
+
+            [pypi-dependencies]
+            cmake = "*"
+            zstd = "*"
+        "#;
+        let lock = r#"
+version: 7
+platforms:
+- name: linux-64
+environments:
+  default:
+    channels:
+    - url: https://conda.anaconda.org/conda-forge/
+    indexes:
+    - https://pypi.org/simple
+    packages:
+      linux-64:
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/cmake-4.5.1-h35f8eb4_1.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.6.0-h5c3369b_0.conda
+      - pypi: https://files.pythonhosted.org/packages/cmake-4.0.0-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/zstd-1.5.7.2-cp312-cp312-manylinux_2_14_x86_64.whl
+packages:
+- conda: https://conda.anaconda.org/conda-forge/linux-64/cmake-4.5.1-h35f8eb4_1.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  depends:
+  - zstd >=1.6.0,<1.7.0a0
+  purls: []
+- conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.6.0-h5c3369b_0.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  purls: []
+- pypi: https://files.pythonhosted.org/packages/cmake-4.0.0-py3-none-any.whl
+  name: cmake
+  version: 4.0.0
+- pypi: https://files.pythonhosted.org/packages/zstd-1.5.7.2-cp312-cp312-manylinux_2_14_x86_64.whl
+  name: zstd
+  version: 1.5.7.2
+"#;
+        insta::assert_snapshot!(
+            render_inverted_tree(manifest, lock, "^(cmake|zstd)$"),
+            @"
+        cmake 4.5.1
+
+        cmake 4.0.0
+
+        zstd 1.6.0
+        └── cmake 4.5.1  (*)
+
+        zstd 1.5.7.2
         "
         );
     }

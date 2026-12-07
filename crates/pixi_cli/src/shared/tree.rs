@@ -8,18 +8,27 @@ use std::collections::HashMap;
 use std::io::Write;
 
 /// Defines the source of a package. Global packages can only have Conda dependencies.
-#[derive(Debug, Copy, Clone, PartialEq, Serialize)]
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PackageSource {
     Conda,
     Pypi,
 }
 
+/// Identifies a package of a dependency map. A conda and a PyPI package can
+/// have the same name, e.g. when a PyPI package shadows a conda package that
+/// doesn't declare its PyPI name.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct PackageId {
+    pub name: String,
+    pub source: PackageSource,
+}
+
 /// An edge from a package to one of its dependencies, optionally tagged with
 /// the parent extras that activated it.
 #[derive(Debug, Clone)]
 pub struct Dependency {
-    pub name: String,
+    pub id: PackageId,
     /// Names of the parent's extras whose marker made this edge active. Empty
     /// for base (non-extra-gated) dependencies.
     pub via_extras: Vec<String>,
@@ -32,8 +41,17 @@ pub struct Package {
     /// `None` if the lock file doesn't record a version.
     pub version: Option<String>,
     pub dependencies: Vec<Dependency>,
-    pub needed_by: Vec<String>,
+    pub needed_by: Vec<PackageId>,
     pub source: PackageSource,
+}
+
+impl Package {
+    pub fn id(&self) -> PackageId {
+        PackageId {
+            name: self.name.clone(),
+            source: self.source,
+        }
+    }
 }
 
 /// A node of a rendered dependency tree.
@@ -123,8 +141,8 @@ static UTF8_SYMBOLS: Symbols = Symbols {
 
 /// Builds the tree requested on the command line and prints it as text or JSON.
 pub fn print_requested_tree(
-    dep_map: &HashMap<String, Package>,
-    direct_deps: &HashSet<String>,
+    dep_map: &HashMap<PackageId, Package>,
+    direct_deps: &HashSet<PackageId>,
     regex: Option<&str>,
     invert: bool,
     json: bool,
@@ -154,8 +172,8 @@ pub fn print_requested_tree(
 /// If a regex is given, only roots matching it are kept. If no direct
 /// dependency matches, the matching transitive dependencies become the roots.
 pub fn build_dependency_tree(
-    dep_map: &HashMap<String, Package>,
-    direct_deps: &HashSet<String>,
+    dep_map: &HashMap<PackageId, Package>,
+    direct_deps: &HashSet<PackageId>,
     regex: Option<&str>,
 ) -> Result<Tree, TreeError> {
     let mut root_names = direct_deps.clone();
@@ -164,12 +182,12 @@ pub fn build_dependency_tree(
     if let Some(pattern) = regex {
         let regex = Regex::new(pattern).map_err(TreeError::InvalidRegex)?;
 
-        root_names.retain(|p| regex.is_match(p));
+        root_names.retain(|p| regex.is_match(&p.name));
 
         if root_names.is_empty() {
             root_names = dep_map
                 .keys()
-                .filter(|p| regex.is_match(p))
+                .filter(|p| regex.is_match(&p.name))
                 .cloned()
                 .collect();
 
@@ -184,7 +202,7 @@ pub fn build_dependency_tree(
         }
     }
 
-    let mut root_names: Vec<String> = root_names.into_iter().collect();
+    let mut root_names: Vec<PackageId> = root_names.into_iter().collect();
     root_names.sort();
 
     let mut visited = HashSet::new();
@@ -218,14 +236,14 @@ pub fn build_dependency_tree(
 
 fn dependency_nodes(
     package: &Package,
-    dep_map: &HashMap<String, Package>,
-    direct_deps: &HashSet<String>,
-    visited: &mut HashSet<String>,
+    dep_map: &HashMap<PackageId, Package>,
+    direct_deps: &HashSet<PackageId>,
+    visited: &mut HashSet<PackageId>,
 ) -> Vec<TreeNode> {
     let mut nodes = Vec::with_capacity(package.dependencies.len());
     for edge in &package.dependencies {
-        let is_deduplicated = !visited.insert(edge.name.clone());
-        let node = match dep_map.get(&edge.name) {
+        let is_deduplicated = !visited.insert(edge.id.clone());
+        let node = match dep_map.get(&edge.id) {
             Some(dep) => {
                 let children = if is_deduplicated {
                     Vec::new()
@@ -241,7 +259,7 @@ fn dependency_nodes(
                 )
             }
             None => TreeNode {
-                name: edge.name.clone(),
+                name: edge.id.name.clone(),
                 version: None,
                 kind: None,
                 is_explicit: false,
@@ -261,15 +279,15 @@ fn dependency_nodes(
 /// `inverted_dep_map` must have its `needed_by` fields filled via
 /// [`build_reverse_dependency_map`].
 pub fn build_inverted_dependency_tree(
-    inverted_dep_map: &HashMap<String, Package>,
-    direct_deps: &HashSet<String>,
+    inverted_dep_map: &HashMap<PackageId, Package>,
+    direct_deps: &HashSet<PackageId>,
     pattern: &str,
 ) -> Result<Tree, TreeError> {
     let regex = Regex::new(pattern).map_err(TreeError::InvalidRegex)?;
 
-    let mut root_names: Vec<&String> = inverted_dep_map
+    let mut root_names: Vec<&PackageId> = inverted_dep_map
         .keys()
-        .filter(|p| regex.is_match(p))
+        .filter(|p| regex.is_match(&p.name))
         .collect();
     if root_names.is_empty() {
         return Err(TreeError::NoMatch(pattern.to_string()));
@@ -302,16 +320,16 @@ pub fn build_inverted_dependency_tree(
 
 fn dependent_nodes(
     package: &Package,
-    inverted_dep_map: &HashMap<String, Package>,
-    direct_deps: &HashSet<String>,
-    visited: &mut HashSet<String>,
+    inverted_dep_map: &HashMap<PackageId, Package>,
+    direct_deps: &HashSet<PackageId>,
+    visited: &mut HashSet<PackageId>,
 ) -> Vec<TreeNode> {
     let mut nodes = Vec::with_capacity(package.needed_by.len());
-    for name in &package.needed_by {
-        let Some(dependent) = inverted_dep_map.get(name) else {
+    for id in &package.needed_by {
+        let Some(dependent) = inverted_dep_map.get(id) else {
             continue;
         };
-        let is_deduplicated = !visited.insert(name.clone());
+        let is_deduplicated = !visited.insert(id.clone());
         let children = if is_deduplicated {
             Vec::new()
         } else {
@@ -330,7 +348,7 @@ fn dependent_nodes(
 
 fn package_node(
     package: &Package,
-    direct_deps: &HashSet<String>,
+    direct_deps: &HashSet<PackageId>,
     via_extras: Vec<String>,
     is_deduplicated: bool,
     children: Children,
@@ -339,7 +357,7 @@ fn package_node(
         name: package.name.clone(),
         version: package.version.clone(),
         kind: Some(package.source),
-        is_explicit: direct_deps.contains(&package.name),
+        is_explicit: direct_deps.contains(&package.id()),
         via_extras,
         is_deduplicated,
         children,
@@ -445,14 +463,14 @@ fn write_or_exit(result: std::io::Result<()>) -> std::io::Result<()> {
 /// Creates an inverted dependency graph by populating each package's `needed_by` field with the packages
 /// that directly depend on it, sorted by name.
 pub fn build_reverse_dependency_map(
-    dep_map: &HashMap<String, Package>,
-) -> HashMap<String, Package> {
+    dep_map: &HashMap<PackageId, Package>,
+) -> HashMap<PackageId, Package> {
     let mut inverted_deps = dep_map.clone();
 
     for pkg in dep_map.values() {
         for edge in pkg.dependencies.iter() {
-            if let Some(idep) = inverted_deps.get_mut(&edge.name) {
-                idep.needed_by.push(pkg.name.clone());
+            if let Some(idep) = inverted_deps.get_mut(&edge.id) {
+                idep.needed_by.push(pkg.id());
             }
         }
     }
@@ -474,7 +492,7 @@ mod tests {
             dependencies: deps
                 .iter()
                 .map(|(name, extras)| Dependency {
-                    name: name.to_string(),
+                    id: conda_id(name),
                     via_extras: extras.iter().map(ToString::to_string).collect(),
                 })
                 .collect(),
@@ -483,9 +501,16 @@ mod tests {
         }
     }
 
+    fn conda_id(name: &str) -> PackageId {
+        PackageId {
+            name: name.to_string(),
+            source: PackageSource::Conda,
+        }
+    }
+
     /// `a -> b -> c -> a` is a cycle, `d` reaches `c` through an extra and
     /// `a` depends on `ghost`, which isn't locked.
-    fn graph() -> (HashMap<String, Package>, HashSet<String>) {
+    fn graph() -> (HashMap<PackageId, Package>, HashSet<PackageId>) {
         let packages = [
             package(
                 "a",
@@ -496,8 +521,12 @@ mod tests {
             package("c", PackageSource::Conda, &[("a", &[])]),
             package("d", PackageSource::Pypi, &[("c", &["x"])]),
         ];
-        let dep_map = packages.into_iter().map(|p| (p.name.clone(), p)).collect();
-        let direct_deps = ["a", "b", "d"].into_iter().map(String::from).collect();
+        let direct_deps = packages
+            .iter()
+            .filter(|p| ["a", "b", "d"].contains(&p.name.as_str()))
+            .map(Package::id)
+            .collect();
+        let dep_map = packages.into_iter().map(|p| (p.id(), p)).collect();
         (dep_map, direct_deps)
     }
 
