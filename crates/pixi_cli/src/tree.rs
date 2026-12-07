@@ -7,7 +7,10 @@ use clap::Parser;
 use console::Color;
 use fancy_display::FancyDisplay;
 use pep508_rs::{ExtraName, MarkerEnvironment, Requirement};
-use pixi_core::lock_file::{UpdateLockFileOptions, resolve_lock_platform_for};
+use pixi_command_dispatcher::CommandDispatcher;
+use pixi_core::lock_file::{
+    UpdateLockFileOptions, resolve_environment_dev_dependencies, resolve_lock_platform_for,
+};
 use pixi_core::workspace::Environment;
 use pixi_core::workspace::platform_selection::{PrefixPolicy, resolve_operational_platform};
 use pixi_manifest::{FeaturesExt, PixiPlatform, PixiPlatformName};
@@ -91,7 +94,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     // Scoped so the bars are cleared before the output is printed.
     let progress = pixi_reporters::TopLevelProgress::from_global();
     let clear_progress = pixi_reporters::TopLevelProgress::clear_when_done(Some(&progress));
-    let lock_file = workspace
+    let lock_file_data = workspace
         .update_lock_file(
             Some(progress.clone()),
             UpdateLockFileOptions {
@@ -102,8 +105,11 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             },
         )
         .await?
-        .0
-        .into_lock_file();
+        .0;
+    // The dispatcher that verified the lock file, which already queried the
+    // build backends for the `[dev]` dependencies.
+    let command_dispatcher = lock_file_data.command_dispatcher.clone();
+    let lock_file = lock_file_data.into_lock_file();
     drop(clear_progress);
 
     // An explicit platform must be one of the environment's platforms.
@@ -127,8 +133,9 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         })
         .unwrap_or_default();
 
-    let dep_map = DependencyMapBuilder::new(&environment, platform, &locked_deps).build();
+    let mut dep_map = DependencyMapBuilder::new(&environment, platform, &locked_deps).build();
     let direct_deps = direct_dependencies(&environment, platform, &dep_map);
+    add_dev_sources(&environment, platform, &command_dispatcher, &mut dep_map).await;
 
     if !environment.is_default() {
         eprintln!("Environment: {}", environment.name().fancy_display());
@@ -317,6 +324,7 @@ impl<'a> DependencyMapBuilder<'a> {
                     version,
                     dependencies,
                     needed_by: Vec::new(),
+                    dev_sources: Vec::new(),
                     source,
                 },
             );
@@ -393,6 +401,32 @@ impl<'a> DependencyMapBuilder<'a> {
             }
         }
         by_name.into_values().collect()
+    }
+}
+
+/// Records on each package of `dep_map` the `[dev]` entries that require it.
+///
+/// Asking the build backends can fail, for example offline with `--frozen`.
+/// The tree is then shown without `[dev]` labels.
+async fn add_dev_sources(
+    environment: &Environment<'_>,
+    platform: &PixiPlatform,
+    command_dispatcher: &CommandDispatcher,
+    dep_map: &mut HashMap<String, Package>,
+) {
+    match resolve_environment_dev_dependencies(environment, platform, command_dispatcher).await {
+        Ok(dev_sources) => {
+            for (name, sources) in dev_sources {
+                if let Some(package) = dep_map.get_mut(name.as_normalized()) {
+                    package.dev_sources = sources;
+                }
+            }
+        }
+        Err(err) => {
+            tracing::warn!(
+                "could not determine which packages the `[dev]` dependencies require, showing the tree without `[dev]` labels: {err}"
+            );
+        }
     }
 }
 

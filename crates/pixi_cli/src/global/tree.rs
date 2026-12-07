@@ -81,6 +81,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                     })
                     .collect(),
                 needed_by: Vec::new(),
+                dev_sources: Vec::new(),
                 source: PackageSource::Conda, // Global environments can only manage Conda packages
             };
             (name, package)
