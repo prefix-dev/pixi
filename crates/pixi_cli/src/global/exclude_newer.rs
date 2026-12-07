@@ -142,7 +142,9 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                 .get("exclude-newer")
                 .and_then(entry_as_written)
             {
-                Some(value) => println!("exclude-newer = {value}"),
+                Some(value) => {
+                    crate::shared::stdout::println(format_args!("exclude-newer = {value}"))?
+                }
                 None => eprintln!("No exclude-newer configured."),
             }
             return Ok(());

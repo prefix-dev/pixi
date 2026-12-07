@@ -286,7 +286,7 @@ pub async fn execute() -> miette::Result<ExitCode> {
     }
 
     if args.list {
-        print_installed_commands();
+        print_installed_commands()?;
         return Ok(ExitCode::SUCCESS);
     }
 
@@ -513,23 +513,22 @@ pub fn get_styles() -> clap::builder::Styles {
 }
 
 /// Print all installed commands (built-in and external extensions)
-fn print_installed_commands() {
+fn print_installed_commands() -> Result<(), shared::stdout::StdoutError> {
     use std::collections::BTreeMap;
 
     let use_colors = console::colors_enabled_stderr();
 
     // Header
     if use_colors {
-        println!(
-            "{}",
+        shared::stdout::println(
             console::style("Installed Commands:")
                 .bold()
                 .underlined()
                 .bright()
-                .green()
-        );
+                .green(),
+        )?;
     } else {
-        println!("Installed Commands:");
+        shared::stdout::println("Installed Commands:")?;
     }
 
     // Built-in commands
@@ -547,13 +546,13 @@ fn print_installed_commands() {
             .and_then(|s| s.lines().next())
             .unwrap_or("");
         if use_colors {
-            println!(
+            shared::stdout::println(format_args!(
                 "    {} {}",
                 console::style(format!("{name:<20}")).bright().cyan(),
                 summary
-            );
+            ))?;
         } else {
-            println!("    {name:<20} {summary}");
+            shared::stdout::println(format_args!("    {name:<20} {summary}"))?;
         }
     }
 
@@ -565,15 +564,16 @@ fn print_installed_commands() {
     for name in external_names {
         let via = format!("(via pixi-{name})");
         if use_colors {
-            println!(
+            shared::stdout::println(format_args!(
                 "    {} {}",
                 console::style(format!("{name:<20}")).bright().cyan(),
                 via
-            );
+            ))?;
         } else {
-            println!("    {name:<20} {via}");
+            shared::stdout::println(format_args!("    {name:<20} {via}"))?;
         }
     }
+    Ok(())
 }
 
 #[cfg(test)]

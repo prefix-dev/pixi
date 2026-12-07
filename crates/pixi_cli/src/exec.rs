@@ -500,8 +500,9 @@ fn list_exec_environment<'a>(
         )
     };
     packages_to_output.sort_by(|a, b| a.name.cmp(&b.name));
-    println!("{output_message}");
-    print_package_table(packages_to_output).into_diagnostic()?;
+    crate::shared::stdout::println(output_message)?;
+    crate::shared::stdout::ignore_broken_pipe(print_package_table(packages_to_output))
+        .into_diagnostic()?;
     Ok(())
 }
 
