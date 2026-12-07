@@ -53,10 +53,9 @@ pub struct TaskStep {
 #[derive(Debug, Error, Diagnostic)]
 #[error("failed to parse shell script. Task: '{script}'")]
 pub struct ParseScriptError {
-    /// The script as it was given.
-    pub script: String,
+    script: String,
     #[source]
-    pub source: anyhow::Error,
+    source: anyhow::Error,
 }
 
 /// A step's working directory does not exist.
@@ -87,12 +86,11 @@ pub struct RunOutput {
 }
 
 impl TaskStep {
-    /// Parses the step's script.
-    ///
-    /// # Errors
-    /// Returns [`ParseScriptError`] when `deno_task_shell` cannot parse it.
-    pub fn parse(&self) -> Result<SequentialList, ParseScriptError> {
-        parse_script(&self.script)
+    fn parse(&self) -> Result<SequentialList, ParseScriptError> {
+        deno_task_shell::parser::parse(self.script.trim()).map_err(|source| ParseScriptError {
+            script: self.script.clone(),
+            source: source.into(),
+        })
     }
 
     /// The directory the step runs in, for a workspace rooted at
@@ -161,17 +159,6 @@ impl TaskStep {
             stderr: stderr_handle.await.expect("should be able to get stderr"),
         })
     }
-}
-
-/// Parses `script` the way a step's script is parsed.
-///
-/// # Errors
-/// Returns [`ParseScriptError`] when `deno_task_shell` cannot parse it.
-pub fn parse_script(script: &str) -> Result<SequentialList, ParseScriptError> {
-    deno_task_shell::parser::parse(script.trim()).map_err(|source| ParseScriptError {
-        script: script.to_string(),
-        source: source.into(),
-    })
 }
 
 /// The directory a task with the authored `cwd` runs in: an absolute `cwd`

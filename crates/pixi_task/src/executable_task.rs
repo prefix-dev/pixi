@@ -6,7 +6,6 @@ use std::{
     path::PathBuf,
 };
 
-use deno_task_shell::parser::SequentialList;
 use fs_err::tokio as tokio_fs;
 use itertools::Itertools;
 use miette::Diagnostic;
@@ -197,17 +196,6 @@ impl<'p, 's> ExecutableTask<'p, 's> {
             cwd: self.task.working_directory().map(Into::into),
             clean_env: self.task.clean_env(),
         }))
-    }
-
-    /// Returns a [`SequentialList`] which can be executed by deno task shell.
-    /// Returns `None` if the command is not executable like in the case of
-    /// an alias.
-    pub fn as_deno_script(&self) -> Result<Option<SequentialList>, FailedToParseShellScript> {
-        let Some(step) = self.to_step()? else {
-            return Ok(None);
-        };
-        tracing::debug!("Parsing shell script: {}", step.script);
-        Ok(Some(step.parse()?))
     }
 
     /// Returns the working directory for this task.
