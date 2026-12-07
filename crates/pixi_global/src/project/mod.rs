@@ -2338,6 +2338,7 @@ impl Project {
                                 .clone(),
                         )
                         .with_cache_dirs(cache_dirs)
+                        .with_package_cache_config(self.config().package_cache.clone())
                         .with_root_dir(root_dir)
                         .with_download_client(
                             self.authenticated_client()

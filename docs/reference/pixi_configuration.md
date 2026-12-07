@@ -367,6 +367,42 @@ Now `proxy-config` table supports the following options:
 ```
 
 
+### `package-cache`
+
+Pixi searches these layers in order before its own conda package cache, including for offline solves and `pixi exec`.
+
+```toml
+[package-cache]
+validation = "fast" # skip, fast, or full; layers can override this
+
+[[package-cache.layers]]
+path = "/shared/conda/pkgs"
+writable = false
+
+[[package-cache.layers]]
+path = "/scratch/team/pkgs"
+include = ["pytorch"]
+writable = true
+```
+
+Use literal absolute paths (`C:\cache\pkgs` on Windows); Pixi does not expand `~` or environment variables.
+On a cache miss, Pixi tries each matching layer in order:
+
+- `false`: never write to this layer.
+- `true`: write here or report the error.
+- `"detect"` (default): try the next layer if the destination denies the write or is read-only. Report other errors, including fetch failures.
+
+To replace the list from the command line:
+
+```shell
+pixi config set package-cache.layers '[{"path":"/shared/conda/pkgs","writable":false}]'
+pixi config set package-cache.validation full
+```
+
+A higher-precedence `layers` list replaces the inherited list. Set it to `[]` to disable inherited layers;
+`pixi config unset package-cache.layers` restores inheritance.
+`pixi clean cache` cleans Pixi's own cache directories, not additional paths listed here.
+
 ### `repodata-config`
 
 Configuration for repodata fetching.

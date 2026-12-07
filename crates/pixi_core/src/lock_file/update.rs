@@ -2204,7 +2204,8 @@ impl<'p> UpdateContextBuilder<'p> {
         let project = self.project;
         let package_cache = match self.package_cache {
             Some(package_cache) => package_cache,
-            None => PackageCache::new(
+            None => PackageCache::from_package_cache_config(
+                &project.config().package_cache,
                 project
                     .config()
                     .cache_dir_for(pixi_config::CacheKind::CondaPackages)?,
