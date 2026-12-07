@@ -5,30 +5,145 @@ use std::{
 };
 
 use clap::Parser;
-use miette::{Context, IntoDiagnostic};
 use pep508_rs::Requirement;
 use pixi_api::{
     Interface,
-    workspace::{DependencyOptions, GitOptions},
+    workspace::{AddError, DependencyOptions, GitOptions, SaveManifestError, save},
 };
 use pixi_config::ConfigCli;
 use pixi_consts::consts;
 use pixi_core::{
-    DependencyType, Workspace,
+    DependencyType, Workspace, WorkspaceLocatorError,
     environment::LockFileUsage,
     workspace::{PypiDeps, SkippedPackage},
 };
 use pixi_manifest::{
-    HasFeaturesIter, HasWorkspaceManifest, KnownPreviewFlag, PypiDependencyLocation,
+    HasFeaturesIter, HasWorkspaceManifest, KnownPreviewFlag, LoadManifestsError,
+    PypiDependencyLocation, TomlError,
 };
-use pixi_pypi_spec::{PixiPypiSource, PixiPypiSpec, PypiPackageName};
+use pixi_pypi_spec::{Pep508ToPyPiRequirementError, PixiPypiSource, PixiPypiSpec, PypiPackageName};
 use url::Url;
 
 use crate::{
-    cli_config::{DependencyConfig, LockFileUpdateConfig, NoInstallConfig, ScriptWorkspaceConfig},
+    cli_config::{
+        CondaScriptPlatformError, DependencyConfig, DeprecatedNoLockFileUpdateError,
+        LockFileUpdateConfig, NoInstallConfig, ScriptWorkspaceConfig,
+    },
     cli_interface::{CliInterface, cli_workspace_context},
-    has_specs::HasSpecs,
+    has_specs::{HasSpecs, SpecsError, parse_pypi_requirement},
 };
+
+/// An error from `pixi add`.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum AddCommandError {
+    #[error("`pixi add --script` does not support {0}")]
+    #[diagnostic(help("A script has one implicit default run environment."))]
+    ScriptOptions(String),
+
+    #[error("`--path` requires exactly one package name")]
+    PathPackageCount,
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    CondaScriptPlatform(#[from] CondaScriptPlatformError),
+
+    #[error("conda-script `[dependencies]` do not support git specs")]
+    #[diagnostic(help(
+        "the specification keeps `[dependencies]` to registry packages; add the git spec under `[tool.pixi.dependencies]` by editing the block"
+    ))]
+    CondaScriptGit,
+
+    #[error("failed to convert PyPI requirement '{requirement}'")]
+    ConvertRequirement {
+        requirement: String,
+        #[source]
+        source: Box<Pep508ToPyPiRequirementError>,
+    },
+
+    #[error("failed to determine the current directory")]
+    CurrentDir(#[source] std::io::Error),
+
+    #[error("dependency path '{}' does not exist", .path.display())]
+    MissingPath {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("dependency path '{}' does not contain a 'pyproject.toml'", .0.display())]
+    NoPyproject(PathBuf),
+
+    #[error("dependency path '{}' does not contain a 'pixi.toml' or 'pyproject.toml'", .0.display())]
+    NoPackageManifest(PathBuf),
+
+    #[error("dependency path '{}' is not a supported package manifest", .0.display())]
+    UnsupportedManifest(PathBuf),
+
+    #[error(transparent)]
+    ReadManifest(std::io::Error),
+
+    #[error("failed to parse '{}'", .path.display())]
+    ParseManifest {
+        path: PathBuf,
+        #[source]
+        source: toml_edit::TomlError,
+    },
+
+    #[error("'{}' is a Python project, not a pixi-build package source", .0.display())]
+    #[diagnostic(help("Use `pixi add --pypi NAME --path PATH` for a Python path dependency"))]
+    PythonProject(PathBuf),
+
+    #[error("'{}' is a pixi workspace, not a pixi-build package source", .0.display())]
+    #[diagnostic(help("Add a `[package]` section to the package manifest"))]
+    PixiWorkspace(PathBuf),
+
+    #[error("workspace manifest has no parent directory")]
+    NoManifestParent,
+
+    #[error(
+        "could not make dependency path '{}' relative to workspace manifest '{}'",
+        .path.display(),
+        .manifest.display()
+    )]
+    RelativePath { path: PathBuf, manifest: PathBuf },
+
+    #[error("failed to ask whether to enable the 'pixi-build' preview flag")]
+    Prompt(#[source] dialoguer::Error),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Locate(#[from] WorkspaceLocatorError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    LoadManifests(#[from] LoadManifestsError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Toml(#[from] TomlError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Save(#[from] SaveManifestError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Add(Box<AddError>),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Specs(#[from] SpecsError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    DeprecatedNoLockFileUpdate(#[from] DeprecatedNoLockFileUpdateError),
+}
+
+impl From<AddError> for AddCommandError {
+    fn from(error: AddError) -> Self {
+        Self::Add(Box::new(error))
+    }
+}
 
 /// Add dependencies to the workspace
 ///
@@ -136,7 +251,7 @@ pub struct Args {
 }
 
 impl Args {
-    fn validate_script_options(&self) -> miette::Result<()> {
+    fn validate_script_options(&self) -> Result<(), AddCommandError> {
         if self.workspace_config.script.is_none() {
             return Ok(());
         }
@@ -158,15 +273,14 @@ impl Args {
         if unsupported.is_empty() {
             Ok(())
         } else {
-            Err(miette::miette!(
-                help = "A script has one implicit default run environment.",
-                "`pixi add --script` does not support {}",
-                unsupported.join(", ")
-            ))
+            Err(AddCommandError::ScriptOptions(unsupported.join(", ")))
         }
     }
 
-    fn dependency_options(&self, workspace: &Workspace) -> miette::Result<DependencyOptions> {
+    fn dependency_options(
+        &self,
+        workspace: &Workspace,
+    ) -> Result<DependencyOptions, DeprecatedNoLockFileUpdateError> {
         Ok(DependencyOptions {
             feature: self.dependency_config.feature_name(),
             platforms: self.dependency_config.platforms.clone(),
@@ -199,13 +313,17 @@ impl From<&Args> for GitOptions {
 fn map_pypi_requirements_with_index(
     requirements: impl Iterator<Item = (PypiPackageName, Requirement)>,
     index: Option<&Url>,
-) -> miette::Result<PypiDeps> {
+) -> Result<PypiDeps, AddCommandError> {
     requirements
         .map(|(name, req)| {
             let pixi_spec = if let Some(index_url) = index {
                 // Create spec from requirement
-                let mut spec = PixiPypiSpec::try_from(req.clone())
-                    .map_err(|e| miette::miette!("failed to convert requirement: {}", e))?;
+                let mut spec = PixiPypiSpec::try_from(req.clone()).map_err(|source| {
+                    AddCommandError::ConvertRequirement {
+                        requirement: req.to_string(),
+                        source: Box::new(source),
+                    }
+                })?;
 
                 // Only apply index if this is a Registry source
                 match spec.source_mut() {
@@ -224,10 +342,6 @@ fn map_pypi_requirements_with_index(
         .collect()
 }
 
-fn path_error(path: &Path, message: impl std::fmt::Display) -> miette::Report {
-    miette::miette!("invalid dependency path '{}': {message}", path.display())
-}
-
 /// Resolve a CLI path from the current directory and rewrite it relative to the
 /// workspace manifest. Also verifies that the target is a supported package
 /// manifest (or a directory containing one).
@@ -235,24 +349,25 @@ pub(crate) fn resolve_dependency_path(
     path: &Path,
     workspace: &Workspace,
     pypi: bool,
-) -> miette::Result<PathBuf> {
+) -> Result<PathBuf, AddCommandError> {
     let absolute = if path.is_absolute() {
         path.to_path_buf()
     } else {
-        std::env::current_dir().into_diagnostic()?.join(path)
+        std::env::current_dir()
+            .map_err(AddCommandError::CurrentDir)?
+            .join(path)
     };
-    let absolute = dunce::canonicalize(&absolute)
-        .into_diagnostic()
-        .wrap_err_with(|| format!("dependency path '{}' does not exist", path.display()))?;
+    let absolute =
+        dunce::canonicalize(&absolute).map_err(|source| AddCommandError::MissingPath {
+            path: path.to_path_buf(),
+            source,
+        })?;
 
     let manifest = if absolute.is_dir() {
         if pypi {
             let pyproject = absolute.join("pyproject.toml");
             if !pyproject.is_file() {
-                return Err(path_error(
-                    path,
-                    "directory does not contain pyproject.toml",
-                ));
+                return Err(AddCommandError::NoPyproject(path.to_path_buf()));
             }
             pyproject
         } else {
@@ -263,10 +378,7 @@ pub(crate) fn resolve_dependency_path(
             } else if pyproject.is_file() {
                 pyproject
             } else {
-                return Err(path_error(
-                    path,
-                    "directory does not contain pixi.toml or pyproject.toml",
-                ));
+                return Err(AddCommandError::NoPackageManifest(path.to_path_buf()));
             }
         }
     } else {
@@ -280,7 +392,7 @@ pub(crate) fn resolve_dependency_path(
             )
         };
         if !supported {
-            return Err(path_error(path, "not a supported package manifest"));
+            return Err(AddCommandError::UnsupportedManifest(path.to_path_buf()));
         }
         absolute.clone()
     };
@@ -291,10 +403,13 @@ pub(crate) fn resolve_dependency_path(
             Some("pixi.toml" | "pyproject.toml")
         )
     {
-        let contents = fs_err::read_to_string(&manifest).into_diagnostic()?;
+        let contents = fs_err::read_to_string(&manifest).map_err(AddCommandError::ReadManifest)?;
         let document = contents
             .parse::<toml_edit::DocumentMut>()
-            .into_diagnostic()?;
+            .map_err(|source| AddCommandError::ParseManifest {
+                path: manifest.clone(),
+                source,
+            })?;
         let has_package =
             if manifest.file_name().and_then(|name| name.to_str()) == Some("pixi.toml") {
                 document.get("package").is_some()
@@ -307,17 +422,9 @@ pub(crate) fn resolve_dependency_path(
             };
         if !has_package {
             if manifest.file_name().and_then(|name| name.to_str()) == Some("pyproject.toml") {
-                return Err(miette::miette!(
-                    help = "Use `pixi add --pypi NAME --path PATH` for a Python path dependency",
-                    "'{}' is a Python project, not a pixi-build package source",
-                    manifest.display()
-                ));
+                return Err(AddCommandError::PythonProject(manifest));
             }
-            return Err(miette::miette!(
-                help = "Add a `[package]` section to the package manifest",
-                "'{}' is a pixi workspace, not a pixi-build package source",
-                manifest.display()
-            ));
+            return Err(AddCommandError::PixiWorkspace(manifest));
         }
     }
 
@@ -332,13 +439,12 @@ pub(crate) fn resolve_dependency_path(
         .provenance
         .path
         .parent()
-        .ok_or_else(|| miette::miette!("workspace manifest has no parent directory"))?;
+        .ok_or(AddCommandError::NoManifestParent)?;
     pathdiff::diff_paths(dependency_path, manifest_dir).ok_or_else(|| {
-        miette::miette!(
-            "could not make dependency path '{}' relative to workspace manifest '{}'",
-            dependency_path.display(),
-            workspace.workspace.provenance.path.display()
-        )
+        AddCommandError::RelativePath {
+            path: dependency_path.to_path_buf(),
+            manifest: workspace.workspace.provenance.path.clone(),
+        }
     })
 }
 
@@ -348,7 +454,7 @@ pub(crate) fn manifest_path_string(path: &Path) -> String {
 
 pub(crate) async fn ensure_pixi_build_preview_enabled(
     workspace: Workspace,
-) -> miette::Result<Workspace> {
+) -> Result<Workspace, AddCommandError> {
     if (&workspace)
         .workspace_manifest()
         .workspace
@@ -358,25 +464,21 @@ pub(crate) async fn ensure_pixi_build_preview_enabled(
         return Ok(workspace);
     }
 
-    let hint = "Run `pixi workspace preview add pixi-build` to enable the preview flag";
     let enable = std::io::stdin().is_terminal()
         && dialoguer::Confirm::new()
             .with_prompt("Conda source dependencies require the pixi-build preview feature. Enable pixi-build for this workspace?")
             .default(false)
             .interact()
-            .into_diagnostic()?;
+            .map_err(AddCommandError::Prompt)?;
     if !enable {
-        return Err(miette::miette!(
-            help = hint,
-            "conda source dependencies are not allowed without enabling the 'pixi-build' preview flag"
-        ));
+        return Err(AddError::PixiBuildNotEnabled.into());
     }
 
     let mut workspace = workspace.modify()?;
     workspace
         .manifest()
         .add_preview_flag(KnownPreviewFlag::PixiBuild)?;
-    let workspace = workspace.save().await.into_diagnostic()?;
+    let workspace = save(workspace).await?;
 
     CliInterface {}
         .success("Added 'pixi-build' to the preview flags.")
@@ -384,13 +486,21 @@ pub(crate) async fn ensure_pixi_build_preview_enabled(
     Ok(workspace)
 }
 
-fn pypi_path_deps(package: &str, path: &Path, workspace: &Workspace) -> miette::Result<PypiDeps> {
+fn pypi_path_deps(
+    package: &str,
+    path: &Path,
+    workspace: &Workspace,
+) -> Result<PypiDeps, AddCommandError> {
     let requirement_text = format!("{package} @ {}", manifest_path_string(path));
-    let requirement = Requirement::parse(&requirement_text, workspace.root()).into_diagnostic()?;
+    let requirement = parse_pypi_requirement(&requirement_text, workspace)?;
     let name =
         PypiPackageName::from_normalized(requirement.name.clone()).with_source(package.to_string());
-    let spec = PixiPypiSpec::try_from(requirement.clone())
-        .map_err(|error| miette::miette!("failed to create path requirement: {error}"))?;
+    let spec = PixiPypiSpec::try_from(requirement.clone()).map_err(|source| {
+        AddCommandError::ConvertRequirement {
+            requirement: requirement_text,
+            source: Box::new(source),
+        }
+    })?;
     Ok([(
         name,
         (
@@ -404,6 +514,10 @@ fn pypi_path_deps(package: &str, path: &Path, workspace: &Workspace) -> miette::
 }
 
 pub async fn execute(args: Args) -> miette::Result<()> {
+    Box::pin(add(args)).await.map_err(miette::Report::new)
+}
+
+async fn add(args: Args) -> Result<(), AddCommandError> {
     args.validate_script_options()?;
     args.dependency_config.warn_deprecated_subdir();
 
@@ -426,7 +540,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
 
     let resolved_path = if let Some(path) = &args.path {
         if args.dependency_config.specs.len() != 1 {
-            return Err(miette::miette!("--path requires exactly one package name"));
+            return Err(AddCommandError::PathPackageCount);
         }
         Some(resolve_dependency_path(
             path,
@@ -442,17 +556,11 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     }
 
     if workspace.is_conda_script() && !args.dependency_config.platforms.is_empty() {
-        return Err(miette::miette!(
-            help = "restrict the dependency with a `when` condition in `[dependencies]`, or write `[tool.pixi.target.<platform>.dependencies]` by hand",
-            "`--platform` cannot edit a conda-script block"
-        ));
+        return Err(CondaScriptPlatformError.into());
     }
 
     if workspace.is_conda_script() && args.dependency_config.git.is_some() {
-        return Err(miette::miette!(
-            help = "the specification keeps `[dependencies]` to registry packages; add the git spec under `[tool.pixi.dependencies]` by editing the block",
-            "conda-script `[dependencies]` do not support git specs"
-        ));
+        return Err(AddCommandError::CondaScriptGit);
     }
 
     let workspace_ctx = cli_workspace_context(workspace.clone());
