@@ -1,12 +1,11 @@
 use clap::Parser;
 use itertools::Itertools;
-use miette::Context;
 use pixi_config::{Config, ConfigCli};
 use pixi_global::project::ExposedType;
 use pixi_global::{EnvironmentName, Project, StateChanges};
 use rattler_conda_types::MatchSpec;
 
-use crate::global::revert_environment_after_error;
+use crate::global::{GlobalCommandError, revert_environment_after_error};
 use crate::has_specs::HasSpecs;
 
 /// Remove dependencies from a global environment
@@ -35,12 +34,11 @@ impl HasSpecs for Args {
     }
 }
 
-pub async fn execute(args: Args) -> miette::Result<()> {
+pub async fn execute(args: Args) -> Result<(), GlobalCommandError> {
     let Some(env_name) = &args.environment else {
-        miette::bail!(
-            "`--environment` is required. Try `pixi global uninstall {}` if you want to delete whole environments",
-            args.packages.join(" ")
-        );
+        return Err(GlobalCommandError::MissingEnvironment(
+            args.packages.join(" "),
+        ));
     };
     let config = Config::try_with_cli_config(&args.config)?;
     let project_original = Project::discover_or_create()
@@ -48,17 +46,14 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         .with_cli_config(config.clone());
 
     if project_original.environment(env_name).is_none() {
-        miette::bail!(
-            "Environment {} doesn't exist. You can create a new environment with `pixi global install`.",
-            env_name
-        );
+        return Err(GlobalCommandError::EnvironmentNotFound(env_name.clone()));
     }
 
     async fn apply_changes(
         env_name: &EnvironmentName,
         specs: &[MatchSpec],
         project: &mut Project,
-    ) -> miette::Result<StateChanges> {
+    ) -> Result<StateChanges, GlobalCommandError> {
         // Remove specs from the manifest
         let mut removed_dependencies = vec![];
         for spec in specs {
@@ -91,8 +86,10 @@ pub async fn execute(args: Args) -> miette::Result<()> {
 
     match apply_changes(env_name, specs.as_slice(), &mut project)
         .await
-        .wrap_err(format!("Couldn't remove packages from {env_name}"))
-    {
+        .map_err(|err| GlobalCommandError::RemovePackages {
+            env: env_name.clone(),
+            source: Box::new(err),
+        }) {
         Ok(state_changes) => {
             state_changes.report(&project).await;
         }

@@ -1,7 +1,7 @@
-use crate::global::{report_failed_environment, revert_environment_after_error};
+use crate::global::{
+    GlobalCommandError, report_failed_environment, revert_environment_after_error,
+};
 use clap::Parser;
-use fancy_display::FancyDisplay;
-use miette::Context;
 use pixi_config::{Config, ConfigCli};
 use pixi_global::Project;
 use pixi_global::{EnvironmentName, StateChanges};
@@ -46,7 +46,7 @@ pub enum SubCommand {
 }
 
 /// Add or remove shortcuts from your machine
-pub async fn execute(args: SubCommand) -> miette::Result<()> {
+pub async fn execute(args: SubCommand) -> Result<(), GlobalCommandError> {
     match args {
         SubCommand::Add(args) => add(args).await?,
         SubCommand::Remove(args) => remove(args).await?,
@@ -54,7 +54,7 @@ pub async fn execute(args: SubCommand) -> miette::Result<()> {
     Ok(())
 }
 
-pub async fn add(args: AddArgs) -> miette::Result<()> {
+pub async fn add(args: AddArgs) -> Result<(), GlobalCommandError> {
     let config = Config::try_with_cli_config(&args.config)?;
     let project_original = Project::discover_or_create()
         .await?
@@ -63,7 +63,7 @@ pub async fn add(args: AddArgs) -> miette::Result<()> {
     async fn apply_changes(
         args: &AddArgs,
         project: &mut Project,
-    ) -> Result<StateChanges, miette::Error> {
+    ) -> Result<StateChanges, GlobalCommandError> {
         let env_name = &args.environment;
         let mut state_changes = StateChanges::new_with_env(env_name.clone());
         for name in &args.packages {
@@ -88,7 +88,7 @@ pub async fn add(args: AddArgs) -> miette::Result<()> {
     }
 }
 
-pub async fn remove(args: RemoveArgs) -> miette::Result<()> {
+pub async fn remove(args: RemoveArgs) -> Result<(), GlobalCommandError> {
     let config = Config::try_with_cli_config(&args.config)?;
     let project_original = Project::discover_or_create()
         .await?
@@ -98,19 +98,17 @@ pub async fn remove(args: RemoveArgs) -> miette::Result<()> {
         shortcuts: Vec<PackageName>,
         env_name: &EnvironmentName,
         project: &mut Project,
-    ) -> Result<StateChanges, miette::Error> {
+    ) -> Result<StateChanges, GlobalCommandError> {
         let mut state_changes = StateChanges::new_with_env(env_name.clone());
 
         for shortcut in shortcuts {
             project
                 .manifest
                 .remove_shortcut(&shortcut, env_name)
-                .wrap_err_with(|| {
-                    format!(
-                        "Couldn't remove shortcut name '{}' from {} environment",
-                        shortcut.as_normalized(),
-                        env_name.fancy_display()
-                    )
+                .map_err(|err| GlobalCommandError::RemoveShortcut {
+                    shortcut: shortcut.as_normalized().to_string(),
+                    env: env_name.clone(),
+                    source: Box::new(err.into()),
                 })?;
         }
 
@@ -136,18 +134,12 @@ pub async fn remove(args: RemoveArgs) -> miette::Result<()> {
         .collect();
 
     if to_remove_shortcuts_map.is_empty() {
-        miette::bail!(
-            "No shortcuts found with name(s): {}",
-            console::style(
-                args.shortcuts
-                    .iter()
-                    .map(|s| s.as_normalized())
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-            .bold()
-            .yellow()
-        );
+        return Err(GlobalCommandError::NoShortcuts(
+            args.shortcuts
+                .iter()
+                .map(|s| s.as_normalized().to_string())
+                .collect(),
+        ));
     }
 
     let mut all_changes = StateChanges::default();
@@ -156,11 +148,9 @@ pub async fn remove(args: RemoveArgs) -> miette::Result<()> {
         let mut project = last_updated_project.clone();
         match apply_changes(shortcuts, &env_name, &mut project)
             .await
-            .wrap_err_with(|| {
-                format!(
-                    "Couldn't remove shortcuts from {}",
-                    env_name.fancy_display()
-                )
+            .map_err(|err| GlobalCommandError::RemoveShortcuts {
+                env: env_name.clone(),
+                source: Box::new(err),
             }) {
             Ok(state_changes) => {
                 all_changes |= state_changes;

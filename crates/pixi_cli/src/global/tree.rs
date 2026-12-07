@@ -1,4 +1,5 @@
 use crate::cli_interface::cli_global_context;
+use crate::global::GlobalCommandError;
 use crate::shared::tree::{Dependency, Package, PackageSource, print_requested_tree};
 use ahash::HashSet;
 use clap::Parser;
@@ -36,7 +37,7 @@ pub struct Args {
     pub json: bool,
 }
 
-pub async fn execute(args: Args) -> miette::Result<()> {
+pub async fn execute(args: Args) -> Result<(), GlobalCommandError> {
     let project = Project::discover_or_create().await?;
     let context = cli_global_context(project);
     let env_name = EnvironmentName::from_str(args.environment.as_str())?;
@@ -95,6 +96,6 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         args.regex.as_deref(),
         args.invert,
         args.json,
-    )
-    .map_err(miette::Report::new)
+    )?;
+    Ok(())
 }

@@ -1,5 +1,5 @@
 use crate::global::global_specs::GlobalSpecs;
-use crate::global::revert_environment_after_error;
+use crate::global::{GlobalCommandError, revert_environment_after_error};
 
 use clap::Parser;
 use pixi_config::{Config, ConfigCli};
@@ -34,17 +34,16 @@ pub struct Args {
     config: ConfigCli,
 }
 
-pub async fn execute(args: Args) -> miette::Result<()> {
+pub async fn execute(args: Args) -> Result<(), GlobalCommandError> {
     let config = Config::try_with_cli_config(&args.config)?;
     let project_original = Project::discover_or_create()
         .await?
         .with_cli_config(config.clone());
 
     let Some(environment) = project_original.environment(&args.environment) else {
-        miette::bail!(
-            "Environment {} doesn't exist. You can create a new environment with `pixi global install`.",
-            &args.environment
-        );
+        return Err(GlobalCommandError::EnvironmentNotFound(
+            args.environment.clone(),
+        ));
     };
     // Name inference solves the build backend against the channels of the
     // environment the packages are added to.
@@ -56,7 +55,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         specs: &[GlobalSpec],
         expose: &[Mapping],
         project: &mut Project,
-    ) -> miette::Result<StateChanges> {
+    ) -> Result<StateChanges, GlobalCommandError> {
         let mut state_changes = StateChanges::new_with_env(env_name.clone());
 
         // Add specs to the manifest
@@ -110,10 +109,10 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         }
         Err(err) => {
             revert_environment_after_error(&args.environment, &project_original).await;
-            Err(err.wrap_err(format!(
-                "Couldn't add packages to environment {}",
-                args.environment
-            )))
+            Err(GlobalCommandError::AddPackages {
+                env: args.environment,
+                source: Box::new(err),
+            })
         }
     }
 }

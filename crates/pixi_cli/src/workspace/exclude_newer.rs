@@ -4,19 +4,27 @@ use chrono::{DateTime, SubsecRound, TimeDelta, Utc};
 use clap::Parser;
 use indexmap::IndexMap;
 use itertools::Itertools;
+use pixi_api::workspace::SaveManifestError;
 use pixi_config::ConfigCli;
 use pixi_core::{
-    UpdateLockFileOptions, Workspace, WorkspaceLocator, environment::update_lock_file_after_edit,
+    UpdateLockFileOptions, Workspace, WorkspaceLocator,
+    environment::{LockFileAndPrefixesError, update_lock_file_after_edit},
     workspace::WorkspaceMut,
 };
 use pixi_manifest::{
-    ExcludeNewerExemption, FeaturesExt, ManifestDocument, ManifestKind, entry_as_written,
+    ExcludeNewerEditError, ExcludeNewerExemption, FeaturesExt, LoadManifestsError,
+    ManifestDocument, ManifestDocumentError, ManifestKind, ParseExemptionError, entry_as_written,
 };
 use pixi_pypi_spec::PypiPackageName;
 use pixi_spec::{BinarySpec, ExcludeNewer};
 use rattler_conda_types::{ChannelConfig, PackageName, VersionSpec};
 
-use crate::cli_config::{LockFileUpdateConfig, NoInstallConfig, WorkspaceConfig};
+use crate::{
+    cli_config::{
+        DeprecatedNoLockFileUpdateError, LockFileUpdateConfig, NoInstallConfig, WorkspaceConfig,
+    },
+    shared::stdout::StdoutError,
+};
 
 /// Commands to manage the `exclude-newer` configuration of the workspace.
 ///
@@ -102,8 +110,33 @@ pub(crate) enum ExcludeNewerError {
         packages: Vec<String>,
         target: &'static str,
     },
-    #[error("failed to save the manifest")]
-    Save(#[from] std::io::Error),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    ParseExemption(#[from] ParseExemptionError),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Edit(#[from] ExcludeNewerEditError),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Resolve(#[from] pixi_manifest::ExcludeNewerError),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Load(#[from] LoadManifestsError),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Document(#[from] ManifestDocumentError),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Save(#[from] SaveManifestError),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    LockFileUsage(#[from] DeprecatedNoLockFileUpdateError),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    LockFile(#[from] LockFileAndPrefixesError),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Stdout(#[from] StdoutError),
     #[error("'{0}' is not a valid exemption cutoff")]
     #[diagnostic(help(
         "use `now`, an RFC 3339 timestamp, a date like `2026-01-01`, or a duration like `7d`"
@@ -216,17 +249,21 @@ fn describe_exemption(spec: &str, cutoff: Option<ExcludeNewer>) -> String {
 ///
 /// A package has a single exemption, so several specs of the same package
 /// are rejected instead of silently keeping only the last one.
-pub(crate) fn add_exemptions(
+pub(crate) fn add_exemptions<E>(
     specs: &[String],
     cutoff: &ExemptionCutoffArgs,
     channel_config: &ChannelConfig,
-    mut add: impl FnMut(PackageName, ExcludeNewerExemption) -> miette::Result<()>,
-) -> miette::Result<String> {
+    mut add: impl FnMut(PackageName, ExcludeNewerExemption) -> Result<(), E>,
+) -> Result<String, E>
+where
+    E: From<ExcludeNewerError>,
+{
     // Parse every spec before adding any, so a duplicate is rejected before
     // any exemption is added.
     let mut parsed: IndexMap<PackageName, (&str, BinarySpec)> = IndexMap::new();
     for spec in specs {
-        let (name, binary) = pixi_manifest::parse_conda_exemption(spec, channel_config)?;
+        let (name, binary) = pixi_manifest::parse_conda_exemption(spec, channel_config)
+            .map_err(ExcludeNewerError::from)?;
         if let Some((first, _)) = parsed.get(&name) {
             return Err(ExcludeNewerError::DuplicateExemption {
                 package: name.as_normalized().to_string(),
@@ -256,11 +293,11 @@ pub(crate) fn add_exemptions(
 
 /// Removes the `stale` exemptions with `remove`, or only reports them on a
 /// dry run. Returns the success message if any exemption was removed.
-pub(crate) fn prune_exemptions(
+pub(crate) fn prune_exemptions<E>(
     stale: &[PackageName],
     dry_run: bool,
-    mut remove: impl FnMut(&PackageName) -> miette::Result<bool>,
-) -> miette::Result<Option<String>> {
+    mut remove: impl FnMut(&PackageName) -> Result<bool, E>,
+) -> Result<Option<String>, E> {
     let names = stale.iter().map(PackageName::as_source).join(", ");
     if stale.is_empty() {
         eprintln!("There are no stale exclude-newer exemptions.");
@@ -389,7 +426,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let (lock, pypi) = match &args.command {
         None | Some(Command::Get) => {
             let workspace = locator.locate().await?;
-            return print_config(&workspace);
+            return print_config(&workspace).map_err(miette::Report::new);
         }
         Some(Command::Set(SetArgs { update, .. }))
         | Some(Command::Unset(update))
@@ -401,6 +438,20 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         .with_cli_config(lock.config.clone())
         .locate()
         .await?;
+    let command = args.command.as_ref().expect("handled above");
+    Box::pin(edit(workspace, command, lock, pypi))
+        .await
+        .map_err(miette::Report::new)
+}
+
+/// Applies the editing `command` to the manifest of `workspace` and updates
+/// the lock file.
+async fn edit(
+    workspace: Workspace,
+    command: &Command,
+    lock: &LockUpdateArgs,
+    pypi: bool,
+) -> Result<(), ExcludeNewerError> {
     let channel_config = workspace.channel_config();
     let mut workspace = workspace.modify()?;
     let original = workspace.document().render().ok();
@@ -410,7 +461,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         "exclude-newer"
     };
 
-    let message = match args.command.as_ref().expect("handled above") {
+    let message = match command {
         Command::Get | Command::Prune(_) => unreachable!("handled above"),
         Command::Set(args) => {
             let mut manifest = workspace.manifest();
@@ -432,7 +483,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         }
         Command::Exempt(args) if pypi => {
             if args.cutoff.is_set() {
-                return Err(ExcludeNewerError::PypiExemptionCutoff.into());
+                return Err(ExcludeNewerError::PypiExemptionCutoff);
             }
             // Several spellings of one package are rejected, as for conda.
             let mut parsed: IndexMap<PypiPackageName, &str> = IndexMap::new();
@@ -443,8 +494,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                         package: name.as_normalized().to_string(),
                         first: first.to_string(),
                         second: spec.clone(),
-                    }
-                    .into());
+                    });
                 }
                 parsed.insert(name, spec);
             }
@@ -461,23 +511,24 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             &args.cutoff,
             &channel_config,
             |name, exemption| {
-                Ok(workspace
-                    .manifest()
-                    .add_exclude_newer_exemption(name, exemption)?)
+                Ok::<_, ExcludeNewerError>(
+                    workspace
+                        .manifest()
+                        .add_exclude_newer_exemption(name, exemption)?,
+                )
             },
         )?,
         Command::Unexempt(args) => {
             remove_exemptions(&args.packages, target, |package| {
                 if pypi {
-                    let name =
-                        PypiPackageName::from_str(package).map_err(ExcludeNewerError::from)?;
-                    Ok::<_, miette::Report>(
+                    let name = PypiPackageName::from_str(package)?;
+                    Ok::<_, ExcludeNewerError>(
                         workspace
                             .manifest()
                             .remove_pypi_exclude_newer_exemption(&name)?,
                     )
                 } else {
-                    let name = PackageName::from_str(package).map_err(ExcludeNewerError::from)?;
+                    let name = PackageName::from_str(package)?;
                     Ok(workspace.manifest().remove_exclude_newer_exemption(&name)?)
                 }
             })?;
@@ -496,11 +547,13 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     // Like `pixi add`, save Python-backed manifests before updating the lock
     // file so tools like `uv` observe the changes. Dropping `workspace` on an
     // error reverts the manifest.
+    let manifest_path = workspace.workspace().workspace.provenance.path.clone();
+    let save_error = |source| SaveManifestError {
+        path: manifest_path.clone(),
+        source,
+    };
     if workspace.workspace().workspace.provenance.kind == ManifestKind::Pyproject {
-        workspace
-            .save_inner()
-            .await
-            .map_err(ExcludeNewerError::from)?;
+        workspace.save_inner().await.map_err(save_error)?;
     }
 
     // The lock file is written before the environment is installed, so
@@ -512,7 +565,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             .save()
             .await
             .map(drop)
-            .map_err(|err| ExcludeNewerError::from(err).into()),
+            .map_err(|err| save_error(err).into()),
         Err(err) => Err(err),
     };
     if let Err(err) = result {
@@ -530,15 +583,25 @@ async fn prune(locator: WorkspaceLocator, args: &PruneArgs) -> miette::Result<()
         .with_cli_config(args.config.clone())
         .locate()
         .await?;
+    prune_workspace(workspace, args.dry_run)
+        .await
+        .map_err(miette::Report::new)
+}
+
+async fn prune_workspace(workspace: Workspace, dry_run: bool) -> Result<(), ExcludeNewerError> {
     let stale = stale_exemptions(&workspace)?;
     let mut workspace = workspace.modify()?;
-    let Some(message) = prune_exemptions(&stale, args.dry_run, |name| {
-        Ok(workspace.manifest().remove_exclude_newer_exemption(name)?)
+    let Some(message) = prune_exemptions(&stale, dry_run, |name| {
+        workspace.manifest().remove_exclude_newer_exemption(name)
     })?
     else {
         return Ok(());
     };
-    workspace.save().await.map_err(ExcludeNewerError::from)?;
+    let path = workspace.workspace().workspace.provenance.path.clone();
+    workspace
+        .save()
+        .await
+        .map_err(|source| SaveManifestError { path, source })?;
     print_success(&message);
     Ok(())
 }
@@ -559,20 +622,22 @@ async fn restore_lock_file(path: &Path, original: Option<Vec<u8>>) {
 
 /// Returns the exemptions of `exclude-newer` that are stale for every
 /// environment of the workspace.
-fn stale_exemptions(workspace: &Workspace) -> miette::Result<Vec<PackageName>> {
+fn stale_exemptions(
+    workspace: &Workspace,
+) -> Result<Vec<PackageName>, pixi_manifest::ExcludeNewerError> {
     let config = &workspace.workspace.value.workspace;
     let environments = workspace.environments();
     let channels = environments
         .iter()
         .map(|environment| environment.prioritized_channels())
         .collect::<Vec<_>>();
-    Ok(pixi_manifest::stale_exemptions(
+    pixi_manifest::stale_exemptions(
         &config.exclude_newer,
         channels.iter().map(|channels| channels.values().copied()),
         &workspace.channel_config(),
         &config.exclude_newer_package_overrides,
         Utc::now(),
-    )?)
+    )
 }
 
 /// Updates the lock file, so a stricter cutoff takes effect right away for
@@ -580,7 +645,10 @@ fn stale_exemptions(workspace: &Workspace) -> miette::Result<Vec<PackageName>> {
 /// re-solved. Like `pixi add`, the default environment is only installed when
 /// it is the only environment of the workspace. Otherwise, only resolve lock
 /// data; no runnable platform or prefix is needed.
-async fn update_lock_file(workspace: &WorkspaceMut, update: &LockUpdateArgs) -> miette::Result<()> {
+async fn update_lock_file(
+    workspace: &WorkspaceMut,
+    update: &LockUpdateArgs,
+) -> Result<(), ExcludeNewerError> {
     let progress = workspace.progress().cloned();
     let workspace = workspace.workspace();
     let no_install = update.no_install_config.no_install || workspace.environments().len() != 1;
@@ -594,7 +662,7 @@ async fn update_lock_file(workspace: &WorkspaceMut, update: &LockUpdateArgs) -> 
     Ok(())
 }
 
-fn print_config(workspace: &Workspace) -> miette::Result<()> {
+fn print_config(workspace: &Workspace) -> Result<(), ExcludeNewerError> {
     let document = ManifestDocument::from_provenance(&workspace.workspace.provenance)?;
     let entries = ["exclude-newer", "pypi-exclude-newer"]
         .into_iter()

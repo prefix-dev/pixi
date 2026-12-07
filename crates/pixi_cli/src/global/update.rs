@@ -1,7 +1,8 @@
 use crate::cli_interface::cli_global_context;
-use crate::global::{EnvironmentAction, report_failed_environment, report_failed_environments};
+use crate::global::{
+    EnvironmentAction, GlobalCommandError, report_failed_environment, report_failed_environments,
+};
 use clap::Parser;
-use miette::Report;
 use pixi_config::{Config, ConfigCli};
 use pixi_global::EnvironmentName;
 use pixi_global::report::EnvStatus;
@@ -20,7 +21,7 @@ pub struct Args {
     config: ConfigCli,
 }
 
-pub async fn execute(args: Args) -> miette::Result<()> {
+pub async fn execute(args: Args) -> Result<(), GlobalCommandError> {
     let config = Config::try_with_cli_config(&args.config)?;
     let project = pixi_global::Project::discover_or_create()
         .await?
@@ -36,7 +37,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     result.pruned.report(project).await;
 
     let mut unchanged = 0;
-    let mut errors: Vec<(EnvironmentName, Report)> = Vec::new();
+    let mut errors: Vec<(EnvironmentName, GlobalCommandError)> = Vec::new();
     for (env_name, outcome) in result.environments {
         match outcome {
             Ok(state_changes) => {

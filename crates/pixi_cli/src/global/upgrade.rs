@@ -1,7 +1,7 @@
 use clap::Parser;
 use rattler_conda_types::Subdir;
 
-use crate::{cli_config::ChannelsConfig, has_specs::HasSpecs};
+use crate::{cli_config::ChannelsConfig, global::GlobalCommandError, has_specs::HasSpecs};
 
 /// Upgrade specific package which is installed globally.
 /// This command has been removed, please use `pixi global update` instead
@@ -24,10 +24,6 @@ impl HasSpecs for Args {
     }
 }
 
-pub async fn execute(_args: Args) -> miette::Result<()> {
-    Err(
-        miette::miette!("You can call `pixi global update` for most use cases").wrap_err(
-            "`pixi global upgrade` has been removed, and will be re-added in future releases",
-        ),
-    )
+pub async fn execute(_args: Args) -> Result<(), GlobalCommandError> {
+    Err(GlobalCommandError::UpgradeRemoved)
 }
