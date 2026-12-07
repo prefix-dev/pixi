@@ -1,6 +1,9 @@
+use std::borrow::Borrow;
+
 use crate::global::revert_environment_after_error;
-use fancy_display::FancyDisplay;
 use indexmap::IndexMap;
+use itertools::Itertools;
+use miette::Diagnostic;
 use pixi_global::common::{InstallChange, check_all_exposed};
 #[cfg(unix)]
 use pixi_global::completions::CompletionsError;
@@ -16,12 +19,12 @@ use serde::Serialize;
 
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 pub enum UpdateError {
-    #[error("Couldn't update environment {}", .environment.fancy_display())]
+    #[error("couldn't update environment '{environment}'")]
     Environment {
         environment: EnvironmentName,
         #[source]
         #[diagnostic_source]
-        source: Box<dyn miette::Diagnostic + Send + Sync>,
+        source: Box<InstallUpdateError>,
     },
 
     #[error(transparent)]
@@ -39,6 +42,18 @@ pub enum UpdateError {
 
     #[error(transparent)]
     #[diagnostic(transparent)]
+    Expose(#[from] ExposeError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Shortcuts(#[from] ShortcutsError),
+}
+
+/// An error from installing the updated packages of a single environment.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub enum InstallUpdateError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
     InSync(#[from] EnvironmentInSyncError),
 
     #[error(transparent)]
@@ -51,7 +66,13 @@ pub enum UpdateError {
 
     #[error(transparent)]
     #[diagnostic(transparent)]
-    Shortcuts(#[from] ShortcutsError),
+    Manifest(#[from] ManifestError),
+}
+
+impl Borrow<dyn Diagnostic> for Box<InstallUpdateError> {
+    fn borrow(&self) -> &(dyn Diagnostic + 'static) {
+        self.as_ref()
+    }
 }
 
 pub struct UpdateResult {
@@ -134,7 +155,7 @@ struct EnvInstallResult {
 async fn install_and_determine_expose_type(
     project: &Project,
     env_name: &EnvironmentName,
-) -> Result<EnvInstallResult, UpdateError> {
+) -> Result<EnvInstallResult, InstallUpdateError> {
     let in_sync = project.environment_in_sync(env_name).await?;
 
     let pre_update_bins: Option<IndexMap<PackageName, Vec<Executable>>> = if in_sync {
@@ -282,7 +303,11 @@ pub async fn check_environment_updates(
                     .collect(),
             }),
             Err(err) => {
-                tracing::warn!("Couldn't check environment {env_name} for updates: {err}");
+                tracing::warn!(
+                    "couldn't check environment '{env_name}' for updates: {}",
+                    std::iter::successors(Some(&err as &dyn std::error::Error), |e| e.source())
+                        .format(": ")
+                );
                 None
             }
         }

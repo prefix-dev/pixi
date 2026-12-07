@@ -1613,7 +1613,7 @@ def test_list_env_no_dependencies(pixi: Path, tmp_path: Path, dummy_channel_1: s
     verify_cli_command(
         [pixi, "global", "list"],
         env=env,
-        stderr_contains="Environment test doesn't contain dependencies",
+        stderr_contains="skipping environment 'test' because it has no dependencies",
     )
 
 
