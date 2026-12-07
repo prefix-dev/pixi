@@ -25,6 +25,8 @@ pub struct Package {
     pub license: Option<String>,
     pub license_family: Option<String>,
     pub is_explicit: bool,
+    /// The `[dev]` entries whose source packages require this package.
+    pub dev_sources: Vec<String>,
     #[serde(skip_serializing_if = "serde_skip_is_editable")]
     pub is_editable: bool,
     pub md5: Option<String>,
@@ -55,6 +57,7 @@ impl Package {
     pub(crate) fn new<'a, 'b>(
         package: &'b PackageExt,
         requested_specs: &'a HashMap<String, String>,
+        dev_sources: &'a HashMap<String, Vec<String>>,
         registry_index: Option<&'a mut RegistryWheelIndex<'b>>,
     ) -> Self {
         let name = package.name().to_string();
@@ -213,6 +216,10 @@ impl Package {
 
         let requested_spec = requested_specs.get(&name).cloned();
         let is_explicit = requested_spec.is_some();
+        let dev_sources = match package {
+            PackageExt::Conda(_) => dev_sources.get(&name).cloned().unwrap_or_default(),
+            PackageExt::PyPI(_, _) => Vec::new(),
+        };
 
         let is_editable = match package {
             PackageExt::Conda(_) => false,
@@ -268,6 +275,7 @@ impl Package {
             license,
             license_family,
             is_explicit,
+            dev_sources,
             is_editable,
             md5,
             sha256,

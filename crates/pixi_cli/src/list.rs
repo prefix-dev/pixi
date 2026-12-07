@@ -193,7 +193,8 @@ pub struct Args {
     #[clap(flatten)]
     pub no_install_config: NoInstallConfig,
 
-    /// Only list packages that are explicitly defined in the workspace.
+    /// Only list packages that are explicitly defined in the workspace, or
+    /// that a source package in a `[dev]` table requires.
     #[arg(short = 'x', long)]
     pub explicit: bool,
 }
@@ -276,7 +277,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
 fn get_field_cell(package: &Package, field: Field) -> Cell {
     let mut cell = match field {
         Field::Name => {
-            let content = if package.is_explicit {
+            let mut content = if package.is_explicit {
                 let style = match package.kind {
                     PackageKind::Conda => consts::CONDA_PACKAGE_STYLE.clone().bold(),
                     PackageKind::Pypi => consts::PYPI_PACKAGE_STYLE.clone().bold(),
@@ -285,6 +286,10 @@ fn get_field_cell(package: &Package, field: Field) -> Cell {
             } else {
                 package.name.clone()
             };
+            if !package.dev_sources.is_empty() {
+                let label = format!("(dev: {})", package.dev_sources.join(", "));
+                content = format!("{content} {}", Style::new().magenta().apply_to(label));
+            }
             Cell::new(content)
         }
         Field::Version => Cell::new(package.version.as_deref().unwrap_or_default()),

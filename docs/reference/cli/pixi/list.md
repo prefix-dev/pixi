@@ -34,7 +34,7 @@ pixi list [OPTIONS] [REGEX]
 - <a id="arg---environment" href="#arg---environment">`--environment (-e) <ENVIRONMENT>`</a>
 :  The environment to list packages for. Defaults to the default environment
 - <a id="arg---explicit" href="#arg---explicit">`--explicit (-x)`</a>
-:  Only list packages that are explicitly defined in the workspace
+:  Only list packages that are explicitly defined in the workspace, or that a source package in a `[dev]` table requires
 
 ## Config Options
 - <a id="arg---no-config" href="#arg---no-config">`--no-config`</a>
