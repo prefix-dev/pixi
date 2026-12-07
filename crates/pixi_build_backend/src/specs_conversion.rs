@@ -43,6 +43,11 @@ pub enum SelectorConversionError {
     InvalidDependency { name: String, message: String },
 }
 
+/// Encode a source package location as a URL that survives rendering in a match spec.
+pub fn source_package_to_url(source_spec: SourcePackageSpec) -> Url {
+    EncodedSourceSpecUrl::from(source_spec).into()
+}
+
 pub fn from_source_url_to_source_package(source_url: Url) -> Option<SourcePackageSpec> {
     match source_url.scheme() {
         "source" => Some(EncodedSourceSpecUrl::from(source_url).into()),
@@ -490,7 +495,7 @@ pub(crate) fn source_package_spec_to_package_dependency(
 
     Ok(SourceMatchSpec {
         spec,
-        location: EncodedSourceSpecUrl::from(source_spec).into(),
+        location: source_package_to_url(source_spec),
     })
 }
 
