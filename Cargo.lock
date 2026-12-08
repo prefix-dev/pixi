@@ -7430,7 +7430,7 @@ dependencies = [
  "rattler_digest",
  "rattler_networking",
  "reqwest",
- "sevenz-rust2",
+ "sevenz-rust2 0.27.0",
  "tar",
  "tempfile",
  "thiserror 2.0.21",
@@ -7675,9 +7675,9 @@ checksum = "439ee305def115ba05938db6eb1644ff94165c5ab5e9420d1c1bcedbba909391"
 
 [[package]]
 name = "ppmd-rust"
-version = "1.4.0"
+version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "efca4c95a19a79d1c98f791f10aebd5c1363b473244630bb7dbde1dc98455a24"
+checksum = "cd4acc8d264ea385db64ccfdcdfd5909ee9eda0975666723d59f3bfec80b3611"
 
 [[package]]
 name = "ppv-lite86"
@@ -8367,7 +8367,7 @@ dependencies = [
  "reqwest",
  "serde",
  "serde_json",
- "sevenz-rust2",
+ "sevenz-rust2 0.25.0",
  "sha2 0.11.0",
  "sigstore-verify",
  "tar",
@@ -10266,6 +10266,24 @@ dependencies = [
  "getrandom 0.4.2",
  "js-sys",
  "lzma-rust2 0.25.0",
+ "ppmd-rust",
+ "sha2 0.11.0",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "sevenz-rust2"
+version = "0.27.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2e668242e054ba8b7360918104c30c6685bdedf847909a784cf267d002f40a6a"
+dependencies = [
+ "aes 0.9.0",
+ "bzip2 0.6.1",
+ "cbc 0.2.0",
+ "crc32fast",
+ "getrandom 0.4.2",
+ "js-sys",
+ "lzma-rust2 0.26.0",
  "ppmd-rust",
  "sha2 0.11.0",
  "wasm-bindgen",
