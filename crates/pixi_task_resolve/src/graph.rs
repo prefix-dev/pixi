@@ -1,3 +1,13 @@
+//! The graph of tasks one `pixi run` resolves to.
+//!
+//! [`TaskGraph::from_cmd_args`] turns a command line into a graph: the task
+//! it names, or the command itself when it names no task, and every task
+//! reachable through `depends-on`, each with its environment, the platform
+//! its definition was read for, and its arguments merged from the command
+//! line or the depending task. A task named twice with the same arguments
+//! and environment is one node. Nothing here runs a task or touches the
+//! machine; the graph's lifetime is the manifest's.
+
 use std::{
     borrow::Cow,
     collections::{HashMap, HashSet},
@@ -8,13 +18,8 @@ use std::{
 
 use itertools::Itertools;
 use miette::Diagnostic;
-use pixi_core::{
-    Workspace,
-    lock_file::UpdatePrefixError,
-    workspace::{Environment, platform_selection::ResolvedPlatform},
-};
 use pixi_manifest::{
-    EnvironmentName, Task, TaskName,
+    EnvironmentName, PixiPlatform, Task, TaskName, WithProvenance, WorkspaceManifest,
     task::{
         ArgValues, CmdArgs, Custom, TaskArg, TemplateStringError, TypedArg, TypedDependency,
         TypedDependencyArg,
@@ -23,34 +28,14 @@ use pixi_manifest::{
 use thiserror::Error;
 
 use crate::{
-    DisambiguationError, TaskDisambiguation,
+    DisambiguationError, ManifestEnvironment, PlatformResolver, TaskDisambiguation,
     error::{
         AmbiguousTaskError, InvalidArgValueError, MissingArgError, MissingTaskError,
         UnrunnableTaskError,
     },
-    task_environment::{
-        FindTaskError, FindTaskSource, SearchEnvironments, environments_defining_task,
-    },
+    search::{FindTaskError, FindTaskSource, SearchEnvironments, environments_defining_task},
+    step::join_args_with_single_quotes,
 };
-
-/// Joins command-line arguments into a single shell command string.
-///
-/// Uses single quotes to preserve backslashes literally. This avoids issues
-/// with deno_task_shell which doesn't unescape `\\` to `\` inside double
-/// quotes the way POSIX shells do (see issue #5054).
-///
-/// Single quotes within arguments are handled by ending the single-quoted
-/// section, adding a double-quoted single quote, and continuing:
-/// `it's` becomes `'it'"'"'s'`
-pub(crate) fn join_args_with_single_quotes<'a>(args: impl IntoIterator<Item = &'a str>) -> String {
-    args.into_iter()
-        .map(|arg| {
-            // Use single quotes, replacing any ' with '"'"'
-            // (end single quote, double-quoted single quote, start single quote)
-            format!("'{}'", arg.replace('\'', r#"'"'"'"#))
-        })
-        .join(" ")
-}
 
 /// Controls whether to prefer resolving commands as executables over Pixi tasks
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -68,7 +53,8 @@ pub enum PreferExecutable {
 #[derive(Debug, Clone, Copy, Eq, PartialOrd, PartialEq, Ord, Hash)]
 pub struct TaskId(usize);
 
-/// A dependency is a task name and a list of arguments along with the environment to run the task in.
+/// One edge of a [`TaskGraph`]: the task a node depends on, with the
+/// arguments and environment its `depends-on` entry gave.
 #[derive(Debug, Clone, Eq, PartialEq, PartialOrd, Ord)]
 pub struct GraphDependency(
     TaskId,
@@ -77,6 +63,7 @@ pub struct GraphDependency(
 );
 
 impl GraphDependency {
+    /// The node depended on.
     pub fn task_id(&self) -> TaskId {
         self.0
     }
@@ -89,7 +76,11 @@ pub struct TaskNode<'p> {
     pub name: Option<TaskName>,
 
     /// The environment to run the task in
-    pub run_environment: Environment<'p>,
+    pub run_environment: ManifestEnvironment<'p>,
+
+    /// The platform the [`PlatformResolver`] resolved `run_environment` for,
+    /// which the task's definition and templates were read for.
+    pub platform: Option<PixiPlatform>,
 
     /// A reference to a project task, or a owned custom task.
     pub task: Cow<'p, Task>,
@@ -178,12 +169,16 @@ impl TaskNode<'_> {
     }
 }
 
-/// A [`TaskGraph`] is a graph of tasks that defines the relationships between
-/// different executable tasks.
+/// The tasks one command line resolves to and the dependencies between them.
+///
+/// Nodes are indexed by [`TaskId`]; the root, the task or command the user
+/// named, is the first. Every node's environment was resolved by the
+/// [`PlatformResolver`] of the search that built the graph, and every
+/// dependency points at a node of the same graph.
 #[derive(Debug)]
 pub struct TaskGraph<'p> {
-    /// The project that this graph references
-    project: &'p Workspace,
+    /// The manifest the graph's tasks come from.
+    manifest: &'p WithProvenance<WorkspaceManifest>,
 
     /// The tasks in the graph
     nodes: Vec<TaskNode<'p>>,
@@ -208,8 +203,9 @@ impl<'p> Index<TaskId> for TaskGraph<'p> {
 }
 
 impl<'p> TaskGraph<'p> {
-    pub(crate) fn project(&self) -> &'p Workspace {
-        self.project
+    /// The manifest the graph's tasks come from.
+    pub fn manifest(&self) -> &'p WithProvenance<WorkspaceManifest> {
+        self.manifest
     }
 
     /// Constructs a new [`TaskGraph`] from a list of command line arguments.
@@ -219,18 +215,19 @@ impl<'p> TaskGraph<'p> {
     /// name exists. Instead, the arguments are treated as a custom command to
     /// execute within the environment, allowing running executables that
     /// collide with task names.
-    pub async fn from_cmd_args<D, F>(
-        project: &'p Workspace,
-        search_envs: &mut SearchEnvironments<'p, F, D>,
+    pub async fn from_cmd_args<R, D>(
+        search_envs: &mut SearchEnvironments<'p, R, D>,
         args: Vec<String>,
         skip_deps: bool,
         prefer_executable: PreferExecutable,
         templated: bool,
-    ) -> Result<Self, TaskGraphError>
+    ) -> Result<Self, TaskGraphError<R::Error>>
     where
+        R: PlatformResolver<'p>,
+        R::Error: std::error::Error + Diagnostic + 'static,
         D: TaskDisambiguation<'p>,
-        F: AsyncFn(&Environment<'p>) -> Result<ResolvedPlatform<'p>, UpdatePrefixError>,
     {
+        let manifest = search_envs.manifest();
         // Split 'args' into arguments if it's a single string, supporting commands
         // like: `"test 1 == 0 || echo failed"` or `"echo foo && echo bar"` or
         // `"echo 'Hello World'"` This prevents shell interpretation of pixi run
@@ -255,7 +252,7 @@ impl<'p> TaskGraph<'p> {
                 Err(FindTaskError::MissingTask(_)) => {
                     // The name may still be a task elsewhere (another env or
                     // platform); a shell fallback would say "command not found".
-                    let environments = environments_defining_task(project, &task_name);
+                    let environments = environments_defining_task(manifest, &task_name);
                     if !environments.is_empty() {
                         return Err(TaskGraphError::UnrunnableTask(UnrunnableTaskError {
                             task_name,
@@ -280,11 +277,15 @@ impl<'p> TaskGraph<'p> {
                 Ok((task_env, task)) => {
                     // If an explicit environment was specified and the task is from the default
                     // environment use the specified environment instead.
-                    let run_env = match search_envs.explicit_environment.clone() {
+                    let run_env = match search_envs.explicit_environment {
                         Some(explicit_env) if task_env.is_default() => explicit_env,
                         _ => task_env,
                     };
-                    search_envs.prepare_environment(&run_env).await?;
+                    search_envs
+                        .prepare_environment(&run_env)
+                        .await
+                        .map_err(TaskGraphError::PlatformResolution)?;
+                    let platform = search_envs.search_platform_for(&run_env).cloned();
 
                     let task_name = args.remove(0);
 
@@ -344,11 +345,12 @@ impl<'p> TaskGraph<'p> {
 
                     if skip_deps {
                         return Ok(Self {
-                            project,
+                            manifest,
                             nodes: vec![TaskNode {
                                 name: Some(task_name.into()),
                                 task: Cow::Borrowed(task),
                                 run_environment: run_env,
+                                platform,
                                 args: arg_values,
                                 dependencies: vec![],
                             }],
@@ -356,12 +358,13 @@ impl<'p> TaskGraph<'p> {
                     }
 
                     return Self::from_root(
-                        project,
+                        manifest,
                         search_envs,
                         TaskNode {
                             name: Some(task_name.into()),
                             task: Cow::Borrowed(task),
                             run_environment: run_env,
+                            platform,
                             args: arg_values,
                             dependencies: vec![],
                         },
@@ -379,9 +382,12 @@ impl<'p> TaskGraph<'p> {
         // When no task is found, just execute the command verbatim.
         let run_environment = search_envs
             .explicit_environment
-            .clone()
-            .unwrap_or_else(|| project.default_environment());
-        search_envs.prepare_environment(&run_environment).await?;
+            .unwrap_or_else(|| ManifestEnvironment::default_of(manifest));
+        search_envs
+            .prepare_environment(&run_environment)
+            .await
+            .map_err(TaskGraphError::PlatformResolution)?;
+        let platform = search_envs.search_platform_for(&run_environment).cloned();
 
         // For CLI arguments, we want to construct a proper shell command.
         // When we have multiple arguments from CLI, they've already been parsed by the shell
@@ -402,7 +408,7 @@ impl<'p> TaskGraph<'p> {
         };
 
         Self::from_root(
-            project,
+            manifest,
             search_envs,
             TaskNode {
                 name: None,
@@ -415,6 +421,7 @@ impl<'p> TaskGraph<'p> {
                     .into(),
                 ),
                 run_environment,
+                platform,
                 args: Some(ArgValues::FreeFormArgs(additional_args)),
                 dependencies: vec![],
             },
@@ -424,15 +431,16 @@ impl<'p> TaskGraph<'p> {
     }
 
     /// Constructs a new instance of a [`TaskGraph`] from a root task.
-    async fn from_root<D, F>(
-        project: &'p Workspace,
-        search_environments: &mut SearchEnvironments<'p, F, D>,
+    async fn from_root<R, D>(
+        manifest: &'p WithProvenance<WorkspaceManifest>,
+        search_environments: &mut SearchEnvironments<'p, R, D>,
         root: TaskNode<'p>,
         root_args: Option<Vec<TypedDependencyArg>>,
-    ) -> Result<Self, TaskGraphError>
+    ) -> Result<Self, TaskGraphError<R::Error>>
     where
+        R: PlatformResolver<'p>,
+        R::Error: std::error::Error + Diagnostic + 'static,
         D: TaskDisambiguation<'p>,
-        F: AsyncFn(&Environment<'p>) -> Result<ResolvedPlatform<'p>, UpdatePrefixError>,
     {
         let mut task_name_with_args_to_node: HashMap<TypedDependency, TaskId> =
             HashMap::from_iter(root.name.clone().into_iter().map(|name| {
@@ -454,13 +462,14 @@ impl<'p> TaskGraph<'p> {
             let dependencies = Vec::from_iter(node.task.depends_on().iter().cloned());
 
             // Collect all dependency data before modifying nodes
-            let mut deps_to_process: Vec<(TypedDependency, Environment<'p>, &Task)> = Vec::new();
+            let mut deps_to_process: Vec<(TypedDependency, ManifestEnvironment<'p>, &Task)> =
+                Vec::new();
 
             // Iterate over all the dependencies of the node and add them to the graph.
             let mut node_dependencies = Vec::with_capacity(dependencies.len());
             for dependency in dependencies {
                 let context = pixi_manifest::task::TaskRenderContext {
-                    platform: search_environments.search_platform_for(&node.run_environment),
+                    platform: node.platform.as_ref(),
                     environment_name: node.run_environment.name(),
                     manifest_path: None,
                     args: node.args.as_ref(),
@@ -489,8 +498,7 @@ impl<'p> TaskGraph<'p> {
 
                 let task_specific_environment =
                     dependency.environment.as_ref().map(|environment| {
-                        project
-                            .environment(environment)
+                        ManifestEnvironment::named(manifest, environment)
                             .expect("task environments are validated when the manifest is parsed")
                     });
 
@@ -528,6 +536,7 @@ impl<'p> TaskGraph<'p> {
                 nodes.push(TaskNode {
                     name: Some(dependency.task_name.clone()),
                     task: Cow::Borrowed(task_dependency),
+                    platform: search_environments.search_platform_for(&task_env).cloned(),
                     run_environment: task_env,
                     args: Some(Self::merge_args(
                         &dependency.task_name,
@@ -552,14 +561,14 @@ impl<'p> TaskGraph<'p> {
             next_node_to_visit += 1;
         }
 
-        Ok(Self { project, nodes })
+        Ok(Self { manifest, nodes })
     }
 
-    fn merge_args(
+    fn merge_args<E: std::error::Error + Diagnostic + 'static>(
         task_name: &TaskName,
         task_arguments: Option<&Vec<TaskArg>>,
         dep_args: Option<&Vec<TypedDependencyArg>>,
-    ) -> Result<ArgValues, TaskGraphError> {
+    ) -> Result<ArgValues, TaskGraphError<E>> {
         let task_arguments = match task_arguments {
             Some(args) => args,
             None => &Vec::new(),
@@ -711,8 +720,10 @@ impl<'p> TaskGraph<'p> {
     }
 }
 
+/// Why a task graph could not be built. `E` is the [`PlatformResolver`]'s
+/// error.
 #[derive(Debug, Error, Diagnostic)]
-pub enum TaskGraphError {
+pub enum TaskGraphError<E: std::error::Error + Diagnostic + 'static> {
     #[error(transparent)]
     MissingTask(#[from] MissingTaskError),
 
@@ -728,10 +739,14 @@ pub enum TaskGraphError {
     #[diagnostic(transparent)]
     Disambiguation(DisambiguationError),
 
+    /// The [`PlatformResolver`] failed for an environment the graph needs;
+    /// see [`FindTaskError::PlatformResolution`].
     #[error(transparent)]
     #[diagnostic(transparent)]
-    PlatformResolution(#[from] std::sync::Arc<UpdatePrefixError>),
+    PlatformResolution(std::sync::Arc<E>),
 
+    /// A command line given as one string does not split into words, e.g.
+    /// because of an unclosed quote.
     #[error("could not split task, assuming non valid task")]
     InvalidTask,
 
@@ -758,17 +773,17 @@ pub enum TaskGraphError {
 
 #[cfg(test)]
 mod test {
-    use std::path::Path;
-
     use assert_matches::assert_matches;
-    use pixi_core::Workspace;
     use pixi_manifest::EnvironmentName;
     use rattler_conda_types::Subdir;
 
     use crate::{
-        task_environment::search_for_test,
-        task_graph::{PreferExecutable, TaskGraph, TaskGraphError, join_args_with_single_quotes},
+        ManifestEnvironment, PreferExecutable, TaskGraph,
+        step::join_args_with_single_quotes,
+        testing::{TestError, manifest, search_for_test},
     };
+
+    type TaskGraphError = crate::TaskGraphError<TestError>;
 
     struct TaskGraphTest<'a> {
         workspace_str: &'a str,
@@ -829,16 +844,15 @@ mod test {
             self
         }
 
-        async fn build_graph(&self) -> Result<(Workspace, Vec<String>), TaskGraphError> {
-            let project = Workspace::from_str(Path::new("pixi.toml"), self.workspace_str).unwrap();
+        async fn build_graph(&self) -> Result<Vec<String>, TaskGraphError> {
+            let project = manifest(self.workspace_str);
             let environment = self
                 .environment_name
                 .as_ref()
-                .map(|name| project.environment(name).unwrap());
+                .map(|name| ManifestEnvironment::named(&project, name).unwrap());
             let named_platform = self.platform_name.as_deref().map(|name| {
                 let name = pixi_manifest::PixiPlatformName::try_from(name).unwrap();
                 project
-                    .workspace
                     .value
                     .workspace
                     .platform_by_name(&name)
@@ -851,7 +865,6 @@ mod test {
             );
 
             let graph = TaskGraph::from_cmd_args(
-                &project,
                 &mut search_envs,
                 self.run_args.iter().map(|arg| arg.to_string()).collect(),
                 self.skip_deps,
@@ -868,7 +881,7 @@ mod test {
                     let context = pixi_manifest::task::TaskRenderContext {
                         platform: search_envs.search_platform_for(&task.run_environment),
                         environment_name: task.run_environment.name(),
-                        manifest_path: Some(&project.workspace.provenance.path),
+                        manifest_path: Some(&project.provenance.path),
                         args: task.args.as_ref(),
                         init_cwd: None,
                     };
@@ -877,11 +890,11 @@ mod test {
                 .collect();
             drop(search_envs);
 
-            Ok((project, commands))
+            Ok(commands)
         }
 
         async fn commands_in_order(&self) -> Vec<String> {
-            self.build_graph().await.unwrap().1
+            self.build_graph().await.unwrap()
         }
 
         async fn expect_error(&self) -> TaskGraphError {
@@ -1244,8 +1257,7 @@ mod test {
         platforms = ["linux-64", "osx-64", "win-64", "osx-arm64", "linux-riscv64"]
         "#;
 
-        let project =
-            Workspace::from_str(Path::new("pixi.toml"), workspace_str).expect("valid workspace");
+        let project = manifest(workspace_str);
 
         let mut search_envs = search_for_test(&project, None, None);
 
@@ -1254,7 +1266,6 @@ mod test {
         //   pixi run echo '{{ hello }}'
         // becomes args = ["echo", "{{ hello }}"]
         let graph = TaskGraph::from_cmd_args(
-            &project,
             &mut search_envs,
             vec!["echo".to_string(), "{{ hello }}".to_string()],
             false,
@@ -1270,7 +1281,7 @@ mod test {
         let context = pixi_manifest::task::TaskRenderContext {
             platform: search_envs.search_platform_for(&task.run_environment),
             environment_name: task.run_environment.name(),
-            manifest_path: Some(&project.workspace.provenance.path),
+            manifest_path: Some(&project.provenance.path),
             args: task.args.as_ref(),
             init_cwd: None,
         };
@@ -1293,8 +1304,7 @@ mod test {
         platforms = ["linux-64", "osx-64", "win-64", "osx-arm64", "linux-riscv64"]
         "#;
 
-        let project =
-            Workspace::from_str(Path::new("pixi.toml"), workspace_str).expect("valid workspace");
+        let project = manifest(workspace_str);
 
         let mut search_envs = search_for_test(&project, None, None);
 
@@ -1303,7 +1313,6 @@ mod test {
         //   pixi run --templated echo '{{ pixi.platform }}'
         // becomes args = ["echo", "{{ pixi.platform }}"]
         let graph = TaskGraph::from_cmd_args(
-            &project,
             &mut search_envs,
             vec!["echo".to_string(), "{{ pixi.platform }}".to_string()],
             false,
@@ -1318,7 +1327,7 @@ mod test {
         let context = pixi_manifest::task::TaskRenderContext {
             platform: search_envs.search_platform_for(&task.run_environment),
             environment_name: task.run_environment.name(),
-            manifest_path: Some(&project.workspace.provenance.path),
+            manifest_path: Some(&project.provenance.path),
             args: task.args.as_ref(),
             init_cwd: None,
         };
@@ -1427,13 +1436,11 @@ mod test {
         foo = "echo from-task"
         "#;
 
-        let project =
-            Workspace::from_str(Path::new("pixi.toml"), workspace_str).expect("valid workspace");
+        let project = manifest(workspace_str);
 
         let mut search_envs = search_for_test(&project, None, None);
 
         let graph = TaskGraph::from_cmd_args(
-            &project,
             &mut search_envs,
             vec!["foo".to_string()],
             false,
@@ -1615,7 +1622,7 @@ mod test {
         );
 
         // Pinned to `local`, like `pixi run --platform local`.
-        let (_project, commands) = TaskGraphTest::new(&workspace_str, &["which-platform"])
+        let commands = TaskGraphTest::new(&workspace_str, &["which-platform"])
             .named_platform("local")
             .build_graph()
             .await
@@ -1624,7 +1631,7 @@ mod test {
 
         // Unpinned: the host's best declared platform is `generic` (declared
         // first, no extra virtual packages), so that is what renders.
-        let (_project, commands) = TaskGraphTest::new(&workspace_str, &["which-platform"])
+        let commands = TaskGraphTest::new(&workspace_str, &["which-platform"])
             .build_graph()
             .await
             .unwrap();

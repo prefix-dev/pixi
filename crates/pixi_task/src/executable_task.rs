@@ -18,7 +18,7 @@ use pixi_core::{
 };
 use pixi_manifest::{
     PixiPlatform, Task, TaskName,
-    task::{ArgValues, TaskRenderContext, TemplateStringError},
+    task::{ArgValues, TemplateStringError},
 };
 use pixi_progress::await_in_progress;
 use pixi_task_runner::{InvalidWorkingDirectory, ParseScriptError, RunOutput, StepError, TaskStep};
@@ -26,8 +26,8 @@ use pixi_utils::atomic_write::atomic_write;
 use rattler_lock::LockFile;
 use thiserror::Error;
 
-use crate::task_graph::{TaskGraph, TaskId, join_args_with_single_quotes};
 use crate::task_hash::{InputHashesError, NameHash, TaskCache, TaskHash};
+use pixi_task_resolve::{TaskGraph, TaskId, render_script};
 
 #[derive(Debug, Error, Diagnostic)]
 #[error("The task failed to parse")]
@@ -91,8 +91,10 @@ pub struct ExecutableTask<'p, 's> {
 }
 
 impl<'p, 's> ExecutableTask<'p, 's> {
-    /// Constructs a new executable task from a task graph node.
+    /// Constructs a new executable task from a node of a task graph resolved
+    /// from `workspace`'s manifest.
     pub fn from_task_graph(
+        workspace: &'p Workspace,
         task_graph: &TaskGraph<'p>,
         task_id: TaskId,
         init_cwd: Option<PathBuf>,
@@ -101,10 +103,12 @@ impl<'p, 's> ExecutableTask<'p, 's> {
         let node = &task_graph[task_id];
 
         Self {
-            workspace: task_graph.project(),
+            workspace,
             name: node.name.clone(),
             task: node.task.clone(),
-            run_environment: node.run_environment.clone(),
+            run_environment: workspace
+                .environment(node.run_environment.name())
+                .expect("the task graph was resolved from this workspace's manifest"),
             args: node.args.clone().unwrap_or_default(),
             init_cwd,
             platform,
@@ -143,47 +147,11 @@ impl<'p, 's> ExecutableTask<'p, 's> {
         }
     }
 
-    /// Returns the task as script.
-    ///
-    /// Multi-line task strings are passed verbatim to `deno_task_shell`, which
-    /// treats unquoted newlines as command separators (equivalent to `;`).
-    /// Pixi does not inject `set -e`; users that want fail-fast behavior can
-    /// add it to the top of their task body, chain commands with `&&`, or rely
-    /// on `set -o errexit`. See the `deno_task_shell` docs for details.
+    /// Returns the task as the script `deno_task_shell` runs, as
+    /// [`render_script`] renders it.
     fn as_script(&self) -> Result<Option<String>, FailedToParseShellScript> {
-        // Convert the task into an executable string
-        let context = self.render_context();
-        let task = self
-            .task
-            .as_single_command(&context)
-            .map_err(FailedToParseShellScript::ArgumentReplacement)?;
-        if let Some(task) = task {
-            // Get the export specific environment variables
-            let export = get_export_specific_task_env(self.task.as_ref(), &context)
-                .map_err(FailedToParseShellScript::ArgumentReplacement)?;
-
-            // Preserve command-line arguments as literal shell arguments.
-            let extra = self.args.extra_args();
-            let cli_args = if extra.is_empty() {
-                String::new()
-            } else {
-                format!(
-                    " {}",
-                    join_args_with_single_quotes(extra.iter().map(String::as_str))
-                )
-            };
-
-            // Skip the export if it's empty, to avoid leading blank lines.
-            let full_script = if export.is_empty() {
-                format!("{task}{cli_args}")
-            } else {
-                format!("{export}\n{task}{cli_args}")
-            };
-
-            Ok(Some(full_script))
-        } else {
-            Ok(None)
-        }
+        render_script(&self.task, &self.render_context())
+            .map_err(FailedToParseShellScript::ArgumentReplacement)
     }
 
     /// Returns the task resolved into a step that runs without the
@@ -462,30 +430,6 @@ impl Display for ExecutableTaskConsoleDisplay<'_, '_, '_> {
         }
     }
 }
-/// Task specific environment variables.
-///
-/// These are rendered as `export KEY=VALUE` statements and prepended to the
-/// task script. At runtime they are interpreted by `deno_task_shell`, not by an
-/// external OS shell, so `$VAR`-style expansion follows deno-task-shell’s
-/// semantics.
-fn get_export_specific_task_env(
-    task: &Task,
-    context: &TaskRenderContext,
-) -> Result<String, TemplateStringError> {
-    // Append the environment variables if they don’t exist
-    let mut export = String::new();
-    if let Some(env) = task.env() {
-        for (key, value) in env {
-            let rendered = value.render(context)?;
-            // Escape double quotes so the export statement remains valid shell.
-            let escaped = rendered.replace('"', "\\\"");
-            tracing::debug!("Setting environment variable: {}=\"{}\"", key, escaped);
-            export.push_str(&format!("export \"{key}={escaped}\";\n"));
-        }
-    }
-    Ok(export)
-}
-
 /// Determine the environment variables to use when executing a command. The
 /// method combines the activation environment with the system environment
 /// variables.
@@ -537,7 +481,7 @@ pub async fn get_task_env(
 mod tests {
     use super::*;
     use crate::task_hash::ComputationHash;
-    use pixi_manifest::task::{ArgValues, TypedArg};
+    use pixi_manifest::task::ArgValues;
     use std::path::Path;
 
     #[test]
@@ -653,99 +597,6 @@ mod tests {
         # Required to run tests
         platforms = ["linux-64", "osx-64", "win-64", "osx-arm64", "linux-ppc64le", "linux-aarch64"]
         "#;
-
-    #[test]
-    fn test_export_specific_task_env() {
-        let file_contents = r#"
-            [tasks]
-            test = {cmd = "test", cwd = "tests", env = {FOO = "bar", BAR = "$FOO"}}
-            "#;
-        let workspace = Workspace::from_str(
-            Path::new("pixi.toml"),
-            &format!("{PROJECT_BOILERPLATE}\n{file_contents}"),
-        )
-        .unwrap();
-
-        let task = workspace
-            .default_environment()
-            .task(&TaskName::from("test"), None)
-            .unwrap();
-
-        let context = TaskRenderContext::default();
-        let export = get_export_specific_task_env(task, &context).unwrap();
-
-        assert_eq!(export, "export \"FOO=bar\";\nexport \"BAR=$FOO\";\n");
-    }
-
-    #[test]
-    fn test_export_specific_task_env_with_template() {
-        let file_contents = r#"
-            [tasks]
-            test = {cmd = "test", env = {BACKEND = "{{ backend }}"}, args = [{arg = "backend", default = "Numba"}]}
-            "#;
-        let workspace = Workspace::from_str(
-            Path::new("pixi.toml"),
-            &format!("{PROJECT_BOILERPLATE}\n{file_contents}"),
-        )
-        .unwrap();
-
-        let task = workspace
-            .default_environment()
-            .task(&TaskName::from("test"), None)
-            .unwrap();
-
-        // Test with explicit arg value
-        let args = ArgValues::TypedArgs {
-            args: vec![TypedArg {
-                name: "backend".into(),
-                value: "CuPy".into(),
-            }],
-            extra: vec![],
-        };
-        let context = TaskRenderContext {
-            args: Some(&args),
-            ..Default::default()
-        };
-        let export = get_export_specific_task_env(task, &context).unwrap();
-        assert_eq!(export, "export \"BACKEND=CuPy\";\n");
-
-        // Test with default context (no args renders the default)
-        let default_args = ArgValues::TypedArgs {
-            args: vec![TypedArg {
-                name: "backend".into(),
-                value: "Numba".into(),
-            }],
-            extra: vec![],
-        };
-        let context = TaskRenderContext {
-            args: Some(&default_args),
-            ..Default::default()
-        };
-        let export = get_export_specific_task_env(task, &context).unwrap();
-        assert_eq!(export, "export \"BACKEND=Numba\";\n");
-    }
-
-    #[test]
-    fn test_export_env_escapes_double_quotes() {
-        let file_contents = r#"
-            [tasks]
-            test = {cmd = "test", env = {JSON = '{"key": "value"}'}}
-            "#;
-        let workspace = Workspace::from_str(
-            Path::new("pixi.toml"),
-            &format!("{PROJECT_BOILERPLATE}\n{file_contents}"),
-        )
-        .unwrap();
-
-        let task = workspace
-            .default_environment()
-            .task(&TaskName::from("test"), None)
-            .unwrap();
-
-        let context = TaskRenderContext::default();
-        let export = get_export_specific_task_env(task, &context).unwrap();
-        assert_eq!(export, "export \"JSON={\\\"key\\\": \\\"value\\\"}\";\n");
-    }
 
     #[test]
     fn test_as_script() {

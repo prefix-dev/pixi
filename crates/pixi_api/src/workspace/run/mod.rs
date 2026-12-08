@@ -32,8 +32,9 @@ use pixi_core::{
 use pixi_manifest::{EnvironmentName, PixiPlatformName};
 use pixi_task::{
     AmbiguousTask, CacheUpdateError, CanSkip, DisambiguationSource, ExecutableTask,
-    FailedToParseShellScript, InputHashesError, InvalidWorkingDirectory, PreferExecutable,
-    SearchEnvironments, StepError, TaskAndEnvironment, TaskGraph, TaskGraphError, get_task_env,
+    FailedToParseShellScript, InputHashesError, InvalidWorkingDirectory, ManifestEnvironment,
+    PreferExecutable, SearchEnvironments, StepError, TaskAndEnvironment, TaskGraph, TaskGraphError,
+    WorkspacePlatformResolver, get_task_env,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -106,7 +107,7 @@ pub enum RunError {
 
     #[error(transparent)]
     #[diagnostic(transparent)]
-    TaskGraph(#[from] TaskGraphError),
+    TaskGraph(#[from] TaskGraphError<UpdatePrefixError>),
 
     #[error(transparent)]
     CheckCache(std::io::Error),
@@ -163,8 +164,7 @@ pub async fn run<'p, I: Interface>(
         .environment
         .as_ref()
         .map(|name| {
-            workspace
-                .environment(name)
+            ManifestEnvironment::named(&workspace.workspace, name)
                 .ok_or_else(|| EnvironmentFromNameError::Unknown(name.clone()))
         })
         .transpose()?;
@@ -239,6 +239,7 @@ pub async fn run<'p, I: Interface>(
             .get(task_graph[task_id].run_environment.name())
             .expect("task graph environments have a resolved platform");
         let executable_task = ExecutableTask::from_task_graph(
+            workspace,
             &task_graph,
             task_id,
             init_cwd.clone(),
@@ -423,7 +424,7 @@ pub async fn run<'p, I: Interface>(
 async fn build_task_graph<'p, I: Interface>(
     interface: &I,
     workspace: &'p Workspace,
-    explicit_environment: Option<Environment<'p>>,
+    explicit_environment: Option<ManifestEnvironment<'p>>,
     options: &RunOptions,
     lock_file: &LockFileDerivedData<'p>,
 ) -> Result<
@@ -431,13 +432,10 @@ async fn build_task_graph<'p, I: Interface>(
         TaskGraph<'p>,
         HashMap<EnvironmentName, ResolvedPlatform<'p>>,
     ),
-    TaskGraphError,
+    TaskGraphError<UpdatePrefixError>,
 > {
-    let mut search_environment = SearchEnvironments::from_opt_env(
-        workspace,
-        explicit_environment,
-        options.platform.clone(),
-        async |environment: &Environment<'p>| {
+    let resolver =
+        WorkspacePlatformResolver::new(workspace, async |environment: &Environment<'p>| {
             lock_file
                 .resolve_platform(
                     environment,
@@ -449,14 +447,18 @@ async fn build_task_graph<'p, I: Interface>(
                     UpdateMode::QuickValidate,
                 )
                 .await
-        },
+        });
+    let mut search_environment = SearchEnvironments::new(
+        &workspace.workspace,
+        explicit_environment,
+        options.platform.clone(),
+        resolver,
     )
     .with_disambiguate_fn(async |problem: &AmbiguousTask<'p>| {
         disambiguate_task_interactive(interface, problem).await
     });
 
     let graph = TaskGraph::from_cmd_args(
-        workspace,
         &mut search_environment,
         options.task.clone(),
         options.skip_deps,
@@ -468,7 +470,7 @@ async fn build_task_graph<'p, I: Interface>(
         options.templated,
     )
     .await?;
-    Ok((graph, search_environment.into_platforms()))
+    Ok((graph, search_environment.into_resolver().into_platforms()))
 }
 
 /// Called to execute a single command. Returns its exit code.
@@ -507,7 +509,7 @@ async fn disambiguate_task_interactive<'p, I: Interface>(
             false
         }
     }) {
-        return Ok(Some(problem.environments[idx].clone()));
+        return Ok(Some(problem.environments[idx]));
     }
 
     let environment_names = problem
@@ -530,7 +532,7 @@ async fn disambiguate_task_interactive<'p, I: Interface>(
             &environment_names,
         )
         .await?;
-    Ok(selected.map(|idx| problem.environments[idx].clone()))
+    Ok(selected.map(|idx| problem.environments[idx]))
 }
 
 /// `dialoguer` doesn't clean up your term if it's aborted via e.g. `SIGINT` or

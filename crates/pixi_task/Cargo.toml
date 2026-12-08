@@ -13,7 +13,6 @@ license.workspace = true
 assert_matches = { workspace = true }
 crossbeam-channel = { workspace = true }
 deno_task_shell = { workspace = true }
-fancy_display = { workspace = true }
 fs-err = { workspace = true }
 itertools = { workspace = true }
 miette = { workspace = true }
@@ -22,14 +21,13 @@ pixi_core = { workspace = true }
 pixi_glob = { workspace = true }
 pixi_manifest = { workspace = true, features = ["rattler_lock"] }
 pixi_progress = { workspace = true }
+pixi_task_resolve = { workspace = true }
 pixi_task_runner = { workspace = true }
 pixi_utils = { workspace = true }
-rattler_conda_types = { workspace = true }
 rattler_lock = { workspace = true }
 rayon = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
-shlex = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }

@@ -1,31 +1,31 @@
+//! Finding the environment a task runs in.
+
 use std::{collections::HashMap, future::Future, sync::Arc};
 
 use miette::Diagnostic;
-use pixi_core::{
-    Workspace,
-    lock_file::UpdatePrefixError,
-    workspace::{
-        Environment,
-        platform_selection::{PlatformResolutionError, ResolvedPlatform},
-        virtual_packages::{EnvironmentRunnability, classify_resolved_platform_runnability},
-    },
-};
 use pixi_manifest::{
     EnvironmentName, FeaturesExt, HasWorkspaceManifest, PixiPlatform, PixiPlatformName, Task,
-    TaskName,
+    TaskName, WithProvenance, WorkspaceManifest,
 };
 use thiserror::Error;
 
-use crate::error::{AmbiguousTaskError, MissingTaskError};
+use crate::{
+    ManifestEnvironment, PlatformResolver, Unresolved,
+    error::{AmbiguousTaskError, MissingTaskError},
+};
 
-/// Defines where the task was defined when looking for a task.
+/// Where the task being searched for was named: on the command line, or in
+/// the `depends-on` of another task.
 #[derive(Debug, Clone)]
 pub enum FindTaskSource<'p> {
+    /// The user named the task to run.
     CmdArgs,
+    /// The `depends-on` of the named task, defined as given, named it.
     DependsOn(TaskName, &'p Task),
 }
 
-pub type TaskAndEnvironment<'p> = (Environment<'p>, &'p Task);
+/// A task together with the environment it was found in.
+pub type TaskAndEnvironment<'p> = (ManifestEnvironment<'p>, &'p Task);
 
 /// Why an ambiguous task couldn't be disambiguated, e.g. a failed prompt.
 pub type DisambiguationSource = Box<dyn std::error::Error + Send + Sync>;
@@ -33,14 +33,22 @@ pub type DisambiguationSource = Box<dyn std::error::Error + Send + Sync>;
 /// Picks the environment to run an ambiguous task in. `Ok(None)` leaves the
 /// task ambiguous.
 pub trait TaskDisambiguation<'p> {
+    /// The environment, and its definition of the task, to run `task` in.
+    ///
+    /// # Errors
+    /// When choosing failed, e.g. a prompt that could not be shown; the
+    /// search reports it as [`FindTaskError::Disambiguation`].
     fn disambiguate(
         &self,
         task: &AmbiguousTask<'p>,
     ) -> impl Future<Output = Result<Option<TaskAndEnvironment<'p>>, DisambiguationSource>>;
 }
 
+/// Never picks an environment, so an ambiguous task is an error.
 #[derive(Default)]
 pub struct NoDisambiguation;
+
+/// Picks the environment with a caller-supplied function, such as a prompt.
 pub struct DisambiguateFn<Fn>(Fn);
 
 impl<'p> TaskDisambiguation<'p> for NoDisambiguation {
@@ -65,22 +73,51 @@ impl<
     }
 }
 
-/// An object to help with searching for tasks.
-pub struct SearchEnvironments<'p, F, D: TaskDisambiguation<'p> = NoDisambiguation> {
-    pub project: &'p Workspace,
-    pub explicit_environment: Option<Environment<'p>>,
-    pub platform: Option<PixiPlatformName>,
-    pub disambiguate: D,
-    resolve_platform: F,
-    /// Each environment's platform resolution, made at most once.
-    resolutions: HashMap<EnvironmentName, Result<ResolvedPlatform<'p>, Arc<UpdatePrefixError>>>,
-    installed_ambiguity: HashMap<EnvironmentName, bool>,
+/// How a resolver's failure for one environment is remembered: the reason,
+/// shared because more than one search step may report it, and whether the
+/// environment merely cannot run here.
+struct Failure<E> {
+    error: Arc<E>,
+    not_runnable: bool,
 }
 
-/// Information about an task that was found when searching for a task
+/// Searches a workspace's environments for tasks.
+///
+/// Owns the rules for which environment a task name refers to: an explicit
+/// environment (`--environment`) confines the search to it; otherwise the
+/// default environment's task wins unless another environment that can make
+/// it ambiguous defines a different task of that name, or the task names a
+/// `default-environment`. A task several environments define is handed to the
+/// [`TaskDisambiguation`]. It also owns the platform each environment was
+/// resolved for, asking its [`PlatformResolver`] at most once per
+/// environment; [`Self::into_resolver`] hands the resolver back to a caller
+/// that kept more than the platform.
+pub struct SearchEnvironments<
+    'p,
+    R: PlatformResolver<'p>,
+    D: TaskDisambiguation<'p> = NoDisambiguation,
+> {
+    manifest: &'p WithProvenance<WorkspaceManifest>,
+    /// The environment the caller asked for, if any.
+    pub explicit_environment: Option<ManifestEnvironment<'p>>,
+    /// The platform the caller pinned the search to, if any. Only used to
+    /// explain why a task is not available.
+    pub platform: Option<PixiPlatformName>,
+    disambiguate: D,
+    resolver: R,
+    /// Each environment's platform, resolved at most once.
+    resolutions: HashMap<EnvironmentName, Result<PixiPlatform, Failure<R::Error>>>,
+}
+
+/// A task that more than one environment defines, waiting for the
+/// [`TaskDisambiguation`] to pick one.
 pub struct AmbiguousTask<'p> {
+    /// The task that was asked for.
     pub task_name: TaskName,
+    /// The task whose `depends-on` named it, when it was not named on the
+    /// command line.
     pub depended_on_by: Option<(TaskName, &'p Task)>,
+    /// Every environment that defines it, with its definition there.
     pub environments: Vec<TaskAndEnvironment<'p>>,
 }
 
@@ -97,21 +134,31 @@ impl<'p> From<AmbiguousTask<'p>> for AmbiguousTaskError {
     }
 }
 
+/// Why a task search found no single environment. `E` is the
+/// [`PlatformResolver`]'s error.
 #[derive(Debug, Diagnostic, Error)]
-pub enum FindTaskError {
+pub enum FindTaskError<E: std::error::Error + Diagnostic + 'static> {
+    /// No environment the search could use defines the task.
     #[error(transparent)]
     MissingTask(MissingTaskError),
 
+    /// Several environments define the task and the [`TaskDisambiguation`]
+    /// chose none.
     #[error(transparent)]
     AmbiguousTask(AmbiguousTaskError),
 
+    /// The [`TaskDisambiguation`] failed.
     #[error(transparent)]
     #[diagnostic(transparent)]
     Disambiguation(DisambiguationError),
 
+    /// The [`PlatformResolver`] failed for an environment the search could
+    /// not pass over: one it was confined to, or one whose failure was not
+    /// [`Unresolved::NotRunnableHere`]. Shared, because the resolver's
+    /// answer for an environment is kept and may be reported again.
     #[error(transparent)]
     #[diagnostic(transparent)]
-    PlatformResolution(#[from] Arc<UpdatePrefixError>),
+    PlatformResolution(Arc<E>),
 }
 
 /// Choosing the environment to run an ambiguous task in failed.
@@ -122,48 +169,41 @@ pub struct DisambiguationError {
     /// The task that is left ambiguous, whose help explains how to choose
     /// the environment instead.
     pub ambiguous: AmbiguousTaskError,
+    /// Why choosing failed.
     #[source]
     pub source: DisambiguationSource,
 }
 
-impl<'p, F> SearchEnvironments<'p, F, NoDisambiguation>
-where
-    F: AsyncFn(&Environment<'p>) -> Result<ResolvedPlatform<'p>, UpdatePrefixError>,
-{
-    // Determine which environments we are allowed to check for tasks.
-    //
-    // If the user specified an environment, look for tasks in the main environment
-    // and the user specified environment.
-    //
-    // If the user did not specify an environment, look for tasks in any
-    // environment.
-    pub fn from_opt_env(
-        project: &'p Workspace,
-        explicit_environment: Option<Environment<'p>>,
+impl<'p, R: PlatformResolver<'p>> SearchEnvironments<'p, R, NoDisambiguation> {
+    /// A search over `manifest`'s environments, confined to
+    /// `explicit_environment` when one is given, with `resolver` deciding each
+    /// environment's platform. `platform` is the platform the caller pinned
+    /// the search to, if any, and only explains why a task is unavailable.
+    pub fn new(
+        manifest: &'p WithProvenance<WorkspaceManifest>,
+        explicit_environment: Option<ManifestEnvironment<'p>>,
         platform: Option<PixiPlatformName>,
-        resolve_platform: F,
+        resolver: R,
     ) -> Self {
         Self {
-            project,
+            manifest,
             explicit_environment,
             platform,
             disambiguate: NoDisambiguation,
-            resolve_platform,
+            resolver,
             resolutions: HashMap::new(),
-            installed_ambiguity: HashMap::new(),
         }
     }
 }
 
 /// Environments that define `name` for any of their declared platforms or
-/// in a platform-independent target, regardless of whether this machine can
-/// run them.
+/// in a platform-independent target, regardless of whether they can run
+/// where the task would.
 pub(crate) fn environments_defining_task(
-    project: &Workspace,
+    manifest: &WithProvenance<WorkspaceManifest>,
     name: &TaskName,
-) -> Vec<pixi_manifest::EnvironmentName> {
-    project
-        .environments()
+) -> Vec<EnvironmentName> {
+    ManifestEnvironment::all(manifest)
         .into_iter()
         .filter(|env| {
             let env_platform_names = env.platforms();
@@ -175,123 +215,109 @@ pub(crate) fn environments_defining_task(
                 .filter(|platform| env_platform_names.contains(platform.name()));
             std::iter::once(None)
                 .chain(declared.map(Some))
-                .any(|platform| env.task(name, platform).is_ok())
+                .any(|platform| env.task(name, platform).is_some())
         })
         .map(|env| env.name().clone())
         .collect()
 }
 
-impl<'p, F, D> SearchEnvironments<'p, F, D>
+impl<'p, R, D> SearchEnvironments<'p, R, D>
 where
-    F: AsyncFn(&Environment<'p>) -> Result<ResolvedPlatform<'p>, UpdatePrefixError>,
+    R: PlatformResolver<'p>,
+    R::Error: std::error::Error + Diagnostic + 'static,
     D: TaskDisambiguation<'p>,
 {
-    /// Returns a new `SearchEnvironments` with the given disambiguation
-    /// function.
+    /// The same search, with `func` picking the environment of an ambiguous
+    /// task.
     pub fn with_disambiguate_fn<
         G: AsyncFn(&AmbiguousTask<'p>) -> Result<Option<TaskAndEnvironment<'p>>, DisambiguationSource>,
     >(
         self,
         func: G,
-    ) -> SearchEnvironments<'p, F, DisambiguateFn<G>> {
+    ) -> SearchEnvironments<'p, R, DisambiguateFn<G>> {
         SearchEnvironments {
-            project: self.project,
+            manifest: self.manifest,
             explicit_environment: self.explicit_environment,
             platform: self.platform,
             disambiguate: DisambiguateFn(func),
-            resolve_platform: self.resolve_platform,
+            resolver: self.resolver,
             resolutions: self.resolutions,
-            installed_ambiguity: self.installed_ambiguity,
         }
     }
 
-    fn resolved_platform(&self, env: &Environment<'p>) -> Option<&ResolvedPlatform<'p>> {
+    /// The manifest the search reads.
+    pub fn manifest(&self) -> &'p WithProvenance<WorkspaceManifest> {
+        self.manifest
+    }
+
+    /// The platform `env` was resolved for, or `None` when it was not
+    /// resolved or the resolver gave it none.
+    pub fn search_platform_for(&self, env: &ManifestEnvironment<'p>) -> Option<&PixiPlatform> {
         self.resolutions.get(env.name())?.as_ref().ok()
     }
 
-    pub fn search_platform_for(&self, env: &Environment<'p>) -> Option<&PixiPlatform> {
-        self.resolved_platform(env).map(ResolvedPlatform::platform)
+    /// The resolver, with whatever it kept about the environments it
+    /// resolved.
+    pub fn into_resolver(self) -> R {
+        self.resolver
     }
 
-    /// The platforms of the environments that resolved successfully.
-    pub fn into_platforms(self) -> HashMap<EnvironmentName, ResolvedPlatform<'p>> {
-        self.resolutions
-            .into_iter()
-            .filter_map(|(name, resolution)| Some((name, resolution.ok()?)))
-            .collect()
-    }
-
+    /// Resolves `env`'s platform unless it already was.
     pub(crate) async fn prepare_environment(
         &mut self,
-        env: &Environment<'p>,
-    ) -> Result<(), Arc<UpdatePrefixError>> {
+        env: &ManifestEnvironment<'p>,
+    ) -> Result<(), Arc<R::Error>> {
         if !self.resolutions.contains_key(env.name()) {
-            let resolution = (self.resolve_platform)(env).await.map_err(Arc::new);
+            let resolution = self.resolver.resolve(env).await.map_err(|unresolved| {
+                let not_runnable = matches!(unresolved, Unresolved::NotRunnableHere(_));
+                Failure {
+                    error: Arc::new(unresolved.into_inner()),
+                    not_runnable,
+                }
+            });
             self.resolutions.insert(env.name().clone(), resolution);
         }
         match &self.resolutions[env.name()] {
             Ok(_) => Ok(()),
-            Err(error) => Err(Arc::clone(error)),
+            Err(failure) => Err(Arc::clone(&failure.error)),
         }
     }
 
     /// Like [`Self::prepare_environment`], but `Ok(false)` when `env` cannot
-    /// run on this machine, so the caller can look for the task elsewhere.
-    /// Other failures are errors: skipping them would silently run the task in
-    /// a different environment.
-    async fn prepare_if_runnable(&mut self, env: &Environment<'p>) -> Result<bool, FindTaskError> {
+    /// run where the task would, so the caller can look for the task
+    /// elsewhere. Other failures are errors: skipping them would silently run
+    /// the task in a different environment.
+    async fn prepare_if_runnable(
+        &mut self,
+        env: &ManifestEnvironment<'p>,
+    ) -> Result<bool, FindTaskError<R::Error>> {
         match self.prepare_environment(env).await {
             Ok(()) => Ok(true),
-            Err(error)
-                if matches!(
-                    *error,
-                    UpdatePrefixError::PlatformResolution(
-                        PlatformResolutionError::UnsupportedPlatform(_)
-                            | PlatformResolutionError::RequirementsUnmet(_)
-                    )
-                ) =>
-            {
-                Ok(false)
-            }
-            Err(error) => Err(error.into()),
+            Err(error) => match &self.resolutions[env.name()] {
+                Err(failure) if failure.not_runnable => Ok(false),
+                _ => Err(FindTaskError::PlatformResolution(error)),
+            },
         }
     }
 
-    fn can_disambiguate(&mut self, environment: &Environment<'p>) -> bool {
-        let selection = self
-            .resolutions
-            .get(environment.name())
-            .and_then(|resolution| resolution.as_ref().ok());
-        match selection {
-            Some(
-                ResolvedPlatform::Explicit(_)
-                | ResolvedPlatform::HostMatch(_)
-                | ResolvedPlatform::HostBaseline(_),
-            ) => true,
-            Some(ResolvedPlatform::Installed(_)) => *self
-                .installed_ambiguity
-                .entry(environment.name().clone())
-                .or_insert_with(|| {
-                    matches!(
-                        classify_resolved_platform_runnability(environment, selection),
-                        EnvironmentRunnability::ByDesign | EnvironmentRunnability::NoDependencies
-                    )
-                }),
-            _ => false,
-        }
+    /// Whether `environment`, already resolved, may make a task ambiguous.
+    fn can_disambiguate(&mut self, environment: &ManifestEnvironment<'p>) -> bool {
+        matches!(self.resolutions.get(environment.name()), Some(Ok(_)))
+            && self.resolver.can_disambiguate(environment)
     }
 
     /// Check definitions before probing: an absent task or a sibling that only
     /// inherits the default task cannot affect task disambiguation.
     fn has_task_candidate(
         &self,
-        env: &Environment<'p>,
+        env: &ManifestEnvironment<'p>,
         name: &TaskName,
         inherited: Option<&Task>,
     ) -> bool {
         let is_candidate = |platform| {
-            env.task(name, platform)
-                .is_ok_and(|task| inherited.is_none_or(|inherited| !std::ptr::eq(task, inherited)))
+            env.task(name, platform).is_some_and(|task| {
+                inherited.is_none_or(|inherited| !std::ptr::eq(task, inherited))
+            })
         };
         let platforms = env.platforms();
         std::iter::once(None)
@@ -312,17 +338,15 @@ where
         &mut self,
         name: TaskName,
         source: FindTaskSource<'p>,
-        task_specific_environment: Option<Environment<'p>>,
-    ) -> Result<TaskAndEnvironment<'p>, FindTaskError> {
+        task_specific_environment: Option<ManifestEnvironment<'p>>,
+    ) -> Result<TaskAndEnvironment<'p>, FindTaskError<R::Error>> {
         // If no explicit environment was specified
         if self.explicit_environment.is_none() && task_specific_environment.is_none() {
-            let default_env = self.project.default_environment();
+            let default_env = ManifestEnvironment::default_of(self.manifest);
             let default_env_task = if self.has_task_candidate(&default_env, &name, None)
                 && self.prepare_if_runnable(&default_env).await?
             {
-                default_env
-                    .task(&name, self.search_platform_for(&default_env))
-                    .ok()
+                default_env.task(&name, self.search_platform_for(&default_env))
             } else {
                 None
             };
@@ -331,21 +355,19 @@ where
                 // and that environment exists and can run on this platform, prefer that
                 // environment instead of returning the default environment.
                 if let Some(default_env_name) = default_env_task.default_environment()
-                    && let Some(env) = self
-                        .project
-                        .environments()
+                    && let Some(env) = ManifestEnvironment::all(self.manifest)
                         .into_iter()
                         .find(|e| e.name() == default_env_name)
                     && self.has_task_candidate(&env, &name, None)
                     && self.prepare_if_runnable(&env).await?
-                    && let Ok(task_in_env) = env.task(&name, self.search_platform_for(&env))
+                    && let Some(task_in_env) = env.task(&name, self.search_platform_for(&env))
                 {
                     return Ok((env, task_in_env));
                 }
                 // If no other environment has the task name but a different task, return the
                 // default environment
                 let mut ambiguous = false;
-                for env in self.project.environments() {
+                for env in ManifestEnvironment::all(self.manifest) {
                     if env.name().is_default()
                         || !self.has_task_candidate(&env, &name, Some(default_env_task))
                     {
@@ -354,7 +376,7 @@ where
                     // Lock-only fallbacks and incompatible siblings do not make a default task ambiguous.
                     if self.prepare_environment(&env).await.is_ok()
                         && self.can_disambiguate(&env)
-                        && let Ok(task) = env.task(&name, self.search_platform_for(&env))
+                        && let Some(task) = env.task(&name, self.search_platform_for(&env))
                         && !std::ptr::eq(task, default_env_task)
                     {
                         ambiguous = true;
@@ -362,7 +384,7 @@ where
                     }
                 }
                 if !ambiguous {
-                    return Ok((self.project.default_environment(), default_env_task));
+                    return Ok((default_env, default_env_task));
                 }
             }
         }
@@ -378,11 +400,11 @@ where
             (None, Some(explicit_environment)) => {
                 // If an explicit environment was specified, only look for tasks in that
                 // environment and the default environment.
-                Vec::from([explicit_environment.clone()])
+                Vec::from([*explicit_environment])
             }
             _ => {
                 // If no specific environment was specified, look for tasks in all environments.
-                self.project.environments()
+                ManifestEnvironment::all(self.manifest)
             }
         };
 
@@ -395,28 +417,24 @@ where
             }
             if let Err(error) = self.prepare_environment(env).await {
                 if required_environment {
-                    return Err(error.into());
+                    return Err(FindTaskError::PlatformResolution(error));
                 }
                 first_error.get_or_insert(error);
                 continue;
             }
-            if let Some(task) = env
-                .tasks(self.search_platform_for(env))
-                .ok()
-                .and_then(|tasks| tasks.get(&name).copied())
-            {
-                tasks.push((env.clone(), task));
+            if let Some(task) = env.task(&name, self.search_platform_for(env)) {
+                tasks.push((*env, task));
             }
         }
 
         match tasks.len() {
-            0 if first_error.is_some() => Err(first_error.unwrap().into()),
+            0 if let Some(error) = first_error => Err(FindTaskError::PlatformResolution(error)),
             0 => Err(FindTaskError::MissingTask(MissingTaskError {
                 task_name: name,
             })),
             1 => {
                 let (env, task) = tasks.remove(0);
-                Ok((env.clone(), task))
+                Ok((env, task))
             }
             _ => {
                 let ambiguous_task = AmbiguousTask {
@@ -442,46 +460,9 @@ where
 }
 
 #[cfg(test)]
-pub(crate) fn search_for_test<'p>(
-    project: &'p Workspace,
-    environment: Option<Environment<'p>>,
-    platform: Option<&'p PixiPlatform>,
-) -> SearchEnvironments<
-    'p,
-    impl AsyncFn(&Environment<'p>) -> Result<ResolvedPlatform<'p>, UpdatePrefixError>,
-> {
-    SearchEnvironments::from_opt_env(
-        project,
-        environment,
-        platform.map(|platform| platform.name().clone()),
-        async move |env: &Environment<'p>| {
-            let selected = platform
-                .or_else(|| env.best_declared_platform())
-                .or_else(|| {
-                    let platforms = env.platforms();
-                    project
-                        .workspace_manifest()
-                        .workspace
-                        .platforms
-                        .iter()
-                        .find(|platform| platforms.contains(platform.name()))
-                });
-            Ok(match selected {
-                Some(platform) => ResolvedPlatform::HostMatch(platform),
-                None => ResolvedPlatform::HostBaseline(PixiPlatform::from_subdir(
-                    rattler_conda_types::Subdir::current()
-                        .unwrap_or(rattler_conda_types::Subdir::NoArch),
-                )),
-            })
-        },
-    )
-}
-
-#[cfg(test)]
 mod tests {
-    use std::path::Path;
-
     use super::*;
+    use crate::testing::{FnResolver, TestError, manifest, search_for_test};
 
     /// Task lookup uses the caller's explicit per-environment selection even
     /// when that environment's task targets differ from the host.
@@ -502,7 +483,7 @@ mod tests {
             [environments]
             riscv = ["riscv"]
         "#;
-        let project = Workspace::from_str(Path::new("pixi.toml"), manifest_str).unwrap();
+        let project = manifest(manifest_str);
         let mut search = search_for_test(&project, None, None);
         let (env, _task) = search
             .find_task("flash".into(), FindTaskSource::CmdArgs, None)
@@ -526,9 +507,8 @@ mod tests {
             [environments]
             test = ["test"]
         "#;
-        let project = Workspace::from_str(Path::new("pixi.toml"), manifest_str).unwrap();
-        let env = project.default_environment();
-        let mut search = search_for_test(&project, None, env.best_declared_platform());
+        let project = manifest(manifest_str);
+        let mut search = search_for_test(&project, None, None);
         let result = search
             .find_task("test".into(), FindTaskSource::CmdArgs, None)
             .await;
@@ -553,7 +533,7 @@ mod tests {
             [environments]
             test = ["test"]
         "#;
-        let project = Workspace::from_str(Path::new("pixi.toml"), manifest_str).unwrap();
+        let project = manifest(manifest_str);
         let mut search = search_for_test(&project, None, None);
         let result = search
             .find_task("test".into(), FindTaskSource::CmdArgs, None)
@@ -584,7 +564,7 @@ mod tests {
             [system-requirements]
             macos = "10.6"
         "#;
-        let project = Workspace::from_str(Path::new("pixi.toml"), manifest_str).unwrap();
+        let project = manifest(manifest_str);
         let mut search = search_for_test(&project, None, None);
         let result = search
             .find_task("test".into(), FindTaskSource::CmdArgs, None)
@@ -592,7 +572,11 @@ mod tests {
         assert!(matches!(result, Err(FindTaskError::AmbiguousTask(_))));
 
         // With explicit environment
-        let mut search = search_for_test(&project, Some(project.default_environment()), None);
+        let mut search = search_for_test(
+            &project,
+            Some(ManifestEnvironment::default_of(&project)),
+            None,
+        );
         let result = search
             .find_task("test".into(), FindTaskSource::CmdArgs, None)
             .await;
@@ -616,7 +600,7 @@ mod tests {
             a = ["a"]
             b = ["b"]
         "#;
-        let project = Workspace::from_str(Path::new("pixi.toml"), manifest_str).unwrap();
+        let project = manifest(manifest_str);
         let mut search = search_for_test(&project, None, None).with_disambiguate_fn(
             async |_: &AmbiguousTask| Err(std::io::Error::other("no answer").into()),
         );
@@ -645,27 +629,23 @@ mod tests {
             [environments]
             other = ["other"]
         "#;
-        let project = Workspace::from_str(Path::new("pixi.toml"), manifest_str).unwrap();
+        let project = manifest(manifest_str);
         for unrunnable in [true, false] {
-            let mut search = SearchEnvironments::from_opt_env(
+            let mut search = SearchEnvironments::new(
                 &project,
                 None,
                 None,
-                async |env: &Environment<'_>| {
+                FnResolver(|env: &ManifestEnvironment<'_>| {
                     if !env.name().is_default() {
-                        return Ok(ResolvedPlatform::HostMatch(
-                            &env.workspace_manifest().workspace.platforms[0],
-                        ));
+                        return Ok(env.workspace_manifest().workspace.platforms[0].clone());
                     }
+                    let error = TestError(format!("cannot resolve '{}'", env.name()));
                     Err(if unrunnable {
-                        PlatformResolutionError::UnsupportedPlatform(Box::new(
-                            env.unsupported_platform_error(),
-                        ))
-                        .into()
+                        Unresolved::NotRunnableHere(error)
                     } else {
-                        UpdatePrefixError::LockFileMissingEnv(env.name().clone())
+                        Unresolved::Failed(error)
                     })
-                },
+                }),
             );
             let result = search
                 .find_task("test".into(), FindTaskSource::CmdArgs, None)
@@ -676,7 +656,7 @@ mod tests {
                 assert!(matches!(
                     result.map(|(env, _)| env.name().clone()),
                     Err(FindTaskError::PlatformResolution(error))
-                        if matches!(*error, UpdatePrefixError::LockFileMissingEnv(_))
+                        if error.0 == "cannot resolve 'default'"
                 ));
             }
         }
@@ -705,7 +685,7 @@ mod tests {
             [system-requirements]
             macos = "10.6"
         "#;
-        let project = Workspace::from_str(Path::new("pixi.toml"), manifest_str).unwrap();
+        let project = manifest(manifest_str);
         let mut search = search_for_test(&project, None, None);
         let result = search
             .find_task("test".into(), FindTaskSource::CmdArgs, None)
@@ -713,8 +693,14 @@ mod tests {
         assert!(result.unwrap().0.name().is_default());
 
         // With explicit environment
-        let mut search =
-            search_for_test(&project, Some(project.environment("prod").unwrap()), None);
+        let mut search = search_for_test(
+            &project,
+            Some(
+                ManifestEnvironment::named(&project, &EnvironmentName::Named("prod".into()))
+                    .unwrap(),
+            ),
+            None,
+        );
         let result = search
             .find_task("test".into(), FindTaskSource::CmdArgs, None)
             .await;
@@ -738,7 +724,7 @@ mod tests {
             [environments]
             other = ["other"]
         "#;
-        let project = Workspace::from_str(Path::new("pixi.toml"), manifest_str).unwrap();
+        let project = manifest(manifest_str);
         let mut search = search_for_test(&project, None, None);
         let result = search
             .find_task("bla".into(), FindTaskSource::CmdArgs, None)
@@ -778,7 +764,7 @@ mod tests {
             seven = { features = ["test2"], no-default-feature = true }
         "#;
 
-        let project = Workspace::from_str(Path::new("pixi.toml"), manifest_str).unwrap();
+        let project = manifest(manifest_str);
 
         // Build a SearchEnvironments that will prefer a candidate environment
         // whose task declares a `default-environment` matching the env name.
@@ -826,11 +812,12 @@ mod tests {
             three = ["test"]
         "#;
 
-        let project = Workspace::from_str(Path::new("pixi.toml"), manifest_str).unwrap();
+        let project = manifest(manifest_str);
 
         // If the user explicitly requests `two`, that should be preferred even
         // though the task has a `default-environment` set to `three`.
-        let explicit_env = project.environment("two").unwrap();
+        let explicit_env =
+            ManifestEnvironment::named(&project, &EnvironmentName::Named("two".into())).unwrap();
         let mut search = search_for_test(&project, Some(explicit_env), None);
         let result = search
             .find_task("test3".into(), FindTaskSource::CmdArgs, None)
@@ -855,7 +842,7 @@ mod tests {
             test = ["test"]
         "#;
 
-        let project = Workspace::from_str(Path::new("pixi.toml"), manifest_str).unwrap();
+        let project = manifest(manifest_str);
 
         // Build a SearchEnvironments that will apply default behavior.
         let mut search = search_for_test(&project, None, None);
