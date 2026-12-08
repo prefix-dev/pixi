@@ -1,5 +1,5 @@
 use crate::cli_interface::cli_global_context;
-use crate::shared::tree::{Dependency, Package, PackageSource, print_requested_tree};
+use crate::shared::tree::{Dependency, Package, PackageId, PackageSource, print_requested_tree};
 use ahash::HashSet;
 use clap::Parser;
 use console::Color;
@@ -43,7 +43,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let environment = context.get_environment(&env_name).await?;
 
     // Contains all the dependencies under conda-meta
-    let packages: HashMap<String, Package> = environment
+    let packages: HashMap<PackageId, Package> = environment
         .records
         .iter()
         .map(|record| {
@@ -76,19 +76,24 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                     .filter(|dep_name| !dep_name.starts_with("__")) // Filter virtual packages
                     .unique() // A package may be listed with multiple constraints
                     .map(|name| Dependency {
-                        name,
+                        id: PackageId {
+                            name,
+                            source: PackageSource::Conda,
+                        },
                         via_extras: Vec::new(),
                     })
                     .collect(),
                 needed_by: Vec::new(),
                 source: PackageSource::Conda, // Global environments can only manage Conda packages
             };
-            (name, package)
+            (package.id(), package)
         })
         .collect();
 
-    let direct_deps =
-        HashSet::from_iter(environment.dependencies.iter().map(|dep| dep.name.clone()));
+    let direct_deps = HashSet::from_iter(environment.dependencies.iter().map(|dep| PackageId {
+        name: dep.name.clone(),
+        source: PackageSource::Conda,
+    }));
     print_requested_tree(
         &packages,
         &direct_deps,

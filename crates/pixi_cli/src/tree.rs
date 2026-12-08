@@ -1,13 +1,15 @@
 use crate::cli_config::{
     LockFileUpdateConfig, NoInstallConfig, ScriptWorkspaceConfig, script_lock_file_usage,
 };
-use crate::shared::tree::{Dependency, Package, PackageSource, print_requested_tree};
+use crate::shared::tree::{Dependency, Package, PackageId, PackageSource, print_requested_tree};
 use ahash::HashSet;
 use clap::Parser;
 use console::Color;
 use fancy_display::FancyDisplay;
 use pep508_rs::{ExtraName, MarkerEnvironment, Requirement};
-use pixi_core::lock_file::{UpdateLockFileOptions, resolve_lock_platform_for};
+use pixi_core::lock_file::{
+    PypiPackageIdentifier, UpdateLockFileOptions, resolve_lock_platform_for,
+};
 use pixi_core::workspace::Environment;
 use pixi_core::workspace::platform_selection::{PrefixPolicy, resolve_operational_platform};
 use pixi_manifest::{FeaturesExt, PixiPlatform, PixiPlatformName};
@@ -127,8 +129,9 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         })
         .unwrap_or_default();
 
-    let dep_map = DependencyMapBuilder::new(&environment, platform, &locked_deps).build();
-    let direct_deps = direct_dependencies(&environment, platform, &dep_map);
+    let builder = DependencyMapBuilder::new(&environment, platform, &locked_deps);
+    let dep_map = builder.build();
+    let direct_deps = builder.direct_dependencies(&environment, platform, &dep_map);
 
     if !environment.is_default() {
         eprintln!("Environment: {}", environment.name().fancy_display());
@@ -284,6 +287,10 @@ impl PypiExtrasResolver {
 pub(crate) struct DependencyMapBuilder<'a> {
     locked_deps: &'a [&'a LockedPackage],
     resolver: PypiExtrasResolver,
+    /// Names of the conda packages that provide a PyPI distribution, keyed by
+    /// the distribution's dist-info name, so that `requires_dist` edges reach
+    /// conda packages whose name differs (`charset-normalizer`, `pytorch`).
+    conda_by_pypi_name: HashMap<String, Vec<String>>,
 }
 
 impl<'a> DependencyMapBuilder<'a> {
@@ -295,10 +302,80 @@ impl<'a> DependencyMapBuilder<'a> {
         Self {
             locked_deps,
             resolver: PypiExtrasResolver::new(environment, platform, locked_deps),
+            conda_by_pypi_name: Self::conda_by_pypi_name(locked_deps),
         }
     }
 
-    pub fn build(self) -> HashMap<String, Package> {
+    /// Maps PyPI names to all conda packages whose `purls` provide them, in
+    /// lock order. Distributions that are locked from PyPI themselves are left
+    /// out, since `requires_dist` edges to them already resolve.
+    fn conda_by_pypi_name(locked_deps: &[&LockedPackage]) -> HashMap<String, Vec<String>> {
+        let locked_pypi: HashSet<String> = locked_deps
+            .iter()
+            .filter_map(|p| p.as_pypi())
+            .map(|p| p.name().as_dist_info_name().into_owned())
+            .collect();
+        let mut out: HashMap<String, Vec<String>> = HashMap::new();
+        for conda in locked_deps.iter().filter_map(|p| p.as_conda()) {
+            let Ok(identifiers) = PypiPackageIdentifier::from_locked_conda(conda) else {
+                continue;
+            };
+            for identifier in identifiers {
+                let pypi_name = identifier
+                    .name
+                    .as_normalized()
+                    .as_dist_info_name()
+                    .into_owned();
+                if !locked_pypi.contains(&pypi_name) {
+                    out.entry(pypi_name)
+                        .or_default()
+                        .push(conda.name().as_normalized().to_string());
+                }
+            }
+        }
+        out
+    }
+
+    /// Extracts the direct conda and PyPI dependencies of the environment.
+    /// A PyPI dependency that a conda package provides marks that conda
+    /// package as direct.
+    pub fn direct_dependencies(
+        &self,
+        environment: &Environment<'_>,
+        platform: &PixiPlatform,
+        dep_map: &HashMap<PackageId, Package>,
+    ) -> HashSet<PackageId> {
+        let mut project_dependency_ids = environment
+            .combined_dependencies(Some(platform))
+            .names()
+            .map(|p| PackageId {
+                name: p.as_source().to_string(),
+                source: PackageSource::Conda,
+            })
+            .collect::<HashSet<_>>();
+
+        for (name, _) in environment.pypi_dependencies(Some(platform)) {
+            let name = name.as_normalized().as_dist_info_name().into_owned();
+            match self.conda_by_pypi_name.get(&name) {
+                Some(conda_names) => {
+                    project_dependency_ids.extend(conda_names.iter().map(|conda_name| PackageId {
+                        name: conda_name.clone(),
+                        source: PackageSource::Conda,
+                    }))
+                }
+                None => {
+                    project_dependency_ids.insert(PackageId {
+                        name,
+                        source: PackageSource::Pypi,
+                    });
+                }
+            }
+        }
+        project_dependency_ids.retain(|id| dep_map.contains_key(id));
+        project_dependency_ids
+    }
+
+    pub fn build(&self) -> HashMap<PackageId, Package> {
         let mut out = HashMap::new();
         for &package in self.locked_deps {
             let Some((name, source, edges)) = self.package_view(package) else {
@@ -309,17 +386,15 @@ impl<'a> DependencyMapBuilder<'a> {
                 LockedPackage::Pypi(p) => p.version().map(ToString::to_string),
             };
             let dependencies =
-                Self::merge_edges(edges.into_iter().filter(|e| !e.name.starts_with("__")));
-            out.insert(
-                name.clone(),
-                Package {
-                    name,
-                    version,
-                    dependencies,
-                    needed_by: Vec::new(),
-                    source,
-                },
-            );
+                Self::merge_edges(edges.into_iter().filter(|e| !e.id.name.starts_with("__")));
+            let package = Package {
+                name,
+                version,
+                dependencies,
+                needed_by: Vec::new(),
+                source,
+            };
+            out.insert(package.id(), package);
         }
         out
     }
@@ -334,9 +409,12 @@ impl<'a> DependencyMapBuilder<'a> {
                 .depends()
                 .iter()
                 .map(|d| Dependency {
-                    name: PackageName::from_matchspec_str_unchecked(d)
-                        .as_normalized()
-                        .to_string(),
+                    id: PackageId {
+                        name: PackageName::from_matchspec_str_unchecked(d)
+                            .as_normalized()
+                            .to_string(),
+                        source: PackageSource::Conda,
+                    },
                     via_extras: Vec::new(),
                 })
                 .collect();
@@ -347,7 +425,7 @@ impl<'a> DependencyMapBuilder<'a> {
             let edges = pypi
                 .requires_dist()
                 .iter()
-                .filter_map(|req| {
+                .flat_map(|req| {
                     if !self.resolver.is_active(req, parent_extras) {
                         tracing::info!(
                             "Skipping {} specified by {} due to marker {:?}",
@@ -355,16 +433,35 @@ impl<'a> DependencyMapBuilder<'a> {
                             name,
                             req.marker
                         );
-                        return None;
+                        return Vec::new();
                     }
-                    Some(Dependency {
-                        name: req.name.as_dist_info_name().into_owned(),
-                        via_extras: self
-                            .resolver
-                            .activating_extras(req, parent_extras)
-                            .map(ToString::to_string)
+                    let target = req.name.as_dist_info_name().into_owned();
+                    // One edge to every conda package that provides the
+                    // distribution, or to the PyPI package of that name.
+                    let ids: Vec<PackageId> = match self.conda_by_pypi_name.get(&target) {
+                        Some(conda_names) => conda_names
+                            .iter()
+                            .map(|conda_name| PackageId {
+                                name: conda_name.clone(),
+                                source: PackageSource::Conda,
+                            })
                             .collect(),
-                    })
+                        None => vec![PackageId {
+                            name: target,
+                            source: PackageSource::Pypi,
+                        }],
+                    };
+                    let via_extras: Vec<String> = self
+                        .resolver
+                        .activating_extras(req, parent_extras)
+                        .map(ToString::to_string)
+                        .collect();
+                    ids.into_iter()
+                        .map(|id| Dependency {
+                            id,
+                            via_extras: via_extras.clone(),
+                        })
+                        .collect()
                 })
                 .collect();
             Some((name, PackageSource::Pypi, edges))
@@ -376,9 +473,9 @@ impl<'a> DependencyMapBuilder<'a> {
     /// Dedup by name, preserving `requires_dist` order. Base edges win over
     /// extra-gated duplicates; extras are unioned otherwise.
     fn merge_edges<I: IntoIterator<Item = Dependency>>(edges: I) -> Vec<Dependency> {
-        let mut by_name: indexmap::IndexMap<String, Dependency> = indexmap::IndexMap::new();
+        let mut by_name: indexmap::IndexMap<PackageId, Dependency> = indexmap::IndexMap::new();
         for edge in edges {
-            if let Some(existing) = by_name.get_mut(&edge.name) {
+            if let Some(existing) = by_name.get_mut(&edge.id) {
                 if existing.via_extras.is_empty() || edge.via_extras.is_empty() {
                     existing.via_extras.clear();
                     continue;
@@ -389,52 +486,20 @@ impl<'a> DependencyMapBuilder<'a> {
                     }
                 }
             } else {
-                by_name.insert(edge.name.clone(), edge);
+                by_name.insert(edge.id.clone(), edge);
             }
         }
         by_name.into_values().collect()
     }
 }
 
-/// Extract the direct Conda and PyPI dependencies from the environment
-pub fn direct_dependencies(
-    environment: &Environment<'_>,
-    platform: &PixiPlatform,
-    dep_map: &HashMap<String, Package>,
-) -> HashSet<String> {
-    let mut project_dependency_names = environment
-        .combined_dependencies(Some(platform))
-        .names()
-        .filter(|p| {
-            if let Some(value) = dep_map.get(p.as_source()) {
-                value.source == PackageSource::Conda
-            } else {
-                false
-            }
-        })
-        .map(|p| p.as_source().to_string())
-        .collect::<HashSet<_>>();
-
-    project_dependency_names.extend(
-        environment
-            .pypi_dependencies(Some(platform))
-            .into_iter()
-            .filter(|(name, _)| {
-                if let Some(value) = dep_map.get(&*name.as_normalized().as_dist_info_name()) {
-                    value.source == PackageSource::Pypi
-                } else {
-                    false
-                }
-            })
-            .map(|(name, _)| name.as_normalized().as_dist_info_name().into_owned()),
-    );
-    project_dependency_names
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::shared::tree::{Tree, build_dependency_tree, print_tree, print_tree_json};
+    use crate::shared::tree::{
+        Tree, build_dependency_tree, build_inverted_dependency_tree, build_reverse_dependency_map,
+        print_tree, print_tree_json,
+    };
     use pixi_core::Workspace;
     use pixi_manifest::HasWorkspaceManifest as _;
     use rattler_conda_types::Subdir;
@@ -460,13 +525,13 @@ mod tests {
             })
             .unwrap_or_default();
 
-        let dep_map: HashMap<String, Package> =
-            DependencyMapBuilder::new(&environment, pixi_platform, &pkgs)
-                .build()
-                .into_iter()
-                .filter(|(_, p)| p.source == PackageSource::Pypi)
-                .collect();
-        let mut direct_deps = direct_dependencies(&environment, pixi_platform, &dep_map);
+        let builder = DependencyMapBuilder::new(&environment, pixi_platform, &pkgs);
+        let dep_map: HashMap<PackageId, Package> = builder
+            .build()
+            .into_iter()
+            .filter(|(_, p)| p.source == PackageSource::Pypi)
+            .collect();
+        let mut direct_deps = builder.direct_dependencies(&environment, pixi_platform, &dep_map);
         direct_deps.retain(|n| dep_map.contains_key(n));
 
         build_dependency_tree(&dep_map, &direct_deps, None).unwrap()
@@ -494,6 +559,251 @@ mod tests {
                 insta::assert_snapshot!(render_pypi_tree(manifest, Subdir::Linux64));
             }
         );
+    }
+
+    /// Renders the tree of a workspace given as a manifest and a lock file:
+    /// inverted for `invert_pattern`, or the full tree without one.
+    fn render_tree(manifest: &str, lock: &str, invert_pattern: Option<&str>) -> String {
+        let workspace = Workspace::from_str(std::path::Path::new("pixi.toml"), manifest).unwrap();
+        let environment = workspace.default_environment();
+        let pixi_platform = (&workspace)
+            .workspace_manifest()
+            .workspace
+            .platforms
+            .iter()
+            .next()
+            .unwrap();
+        let lock_file = LockFile::from_str_with_base_directory(lock, None).unwrap();
+        let pkgs: Vec<&LockedPackage> = lock_file
+            .default_environment()
+            .unwrap()
+            .packages(resolve_lock_platform_for(&lock_file, pixi_platform).unwrap())
+            .unwrap()
+            .collect();
+        let builder = DependencyMapBuilder::new(&environment, pixi_platform, &pkgs);
+        let dep_map = builder.build();
+        let direct_deps = builder.direct_dependencies(&environment, pixi_platform, &dep_map);
+        let tree = match invert_pattern {
+            Some(pattern) => build_inverted_dependency_tree(
+                &build_reverse_dependency_map(&dep_map),
+                &direct_deps,
+                pattern,
+            ),
+            None => build_dependency_tree(&dep_map, &direct_deps, None),
+        }
+        .unwrap();
+
+        console::set_colors_enabled(false);
+        let mut buf: Vec<u8> = Vec::new();
+        print_tree(&mut buf, &tree).unwrap();
+        String::from_utf8(buf)
+            .unwrap()
+            .trim_start()
+            .lines()
+            .map(str::trim_end)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// PyPI packages that require a distribution provided by a conda package
+    /// are listed as its dependents, also when the names differ or several
+    /// conda packages provide the distribution. Records
+    /// without `purls` (older lock files) provide their own name.
+    #[test]
+    fn inverted_tree_links_pypi_dependents_through_purls() {
+        let manifest = r#"
+            [workspace]
+            channels = ["conda-forge"]
+            platforms = ["linux-64"]
+
+            [dependencies]
+            charset-normalizer = "*"
+            pytorch = "*"
+            typing-extensions = "*"
+
+            [pypi-dependencies]
+            pydantic = "*"
+            requests = "*"
+            torchmetrics = "*"
+        "#;
+        // spellchecker:off
+        let lock = r#"
+version: 7
+platforms:
+- name: linux-64
+environments:
+  default:
+    channels:
+    - url: https://conda.anaconda.org/conda-forge/
+    indexes:
+    - https://pypi.org/simple
+    packages:
+      linux-64:
+      - conda: https://conda.anaconda.org/conda-forge/noarch/charset-normalizer-3.5.3-h1114479_0.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/pytorch-2.15.0-cpu_h161a38f_102.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/pytorch-gpu-2.15.0-cuda_h0a1b2c3_102.conda
+      - conda: https://conda.anaconda.org/conda-forge/noarch/typing-extensions-4.16.0-pyhd8ed1ab_0.conda
+      - pypi: https://files.pythonhosted.org/packages/pydantic-2.13.0-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/requests-2.34.2-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/torchmetrics-1.9.0-py3-none-any.whl
+packages:
+- conda: https://conda.anaconda.org/conda-forge/noarch/charset-normalizer-3.5.3-h1114479_0.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  purls:
+  - pkg:pypi/charset-normalizer
+- conda: https://conda.anaconda.org/conda-forge/linux-64/pytorch-2.15.0-cpu_h161a38f_102.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  purls:
+  - pkg:pypi/torch
+- conda: https://conda.anaconda.org/conda-forge/linux-64/pytorch-gpu-2.15.0-cuda_h0a1b2c3_102.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  purls:
+  - pkg:pypi/torch
+- conda: https://conda.anaconda.org/conda-forge/noarch/typing-extensions-4.16.0-pyhd8ed1ab_0.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+- pypi: https://files.pythonhosted.org/packages/pydantic-2.13.0-py3-none-any.whl
+  name: pydantic
+  version: 2.13.0
+  requires_dist:
+  - typing-extensions>=4.14.1
+- pypi: https://files.pythonhosted.org/packages/requests-2.34.2-py3-none-any.whl
+  name: requests
+  version: 2.34.2
+  requires_dist:
+  - charset-normalizer>=2,<4
+- pypi: https://files.pythonhosted.org/packages/torchmetrics-1.9.0-py3-none-any.whl
+  name: torchmetrics
+  version: 1.9.0
+  requires_dist:
+  - torch>=2.0.0
+"#;
+        // spellchecker:on
+        insta::assert_snapshot!(
+            render_tree(
+                manifest,
+                lock,
+                Some("^(charset-normalizer|pytorch|pytorch-gpu|typing-extensions)$")
+            ),
+            @"
+        charset-normalizer 3.5.3
+        └── requests 2.34.2
+
+        pytorch 2.15.0
+        └── torchmetrics 1.9.0
+
+        pytorch-gpu 2.15.0
+        └── torchmetrics 1.9.0  (*)
+
+        typing-extensions 4.16.0
+        └── pydantic 2.13.0
+        "
+        );
+    }
+
+    /// A conda and a PyPI package with the same name stay separate packages,
+    /// each with its own dependents.
+    #[test]
+    fn inverted_tree_keeps_conda_and_pypi_packages_with_the_same_name() {
+        let manifest = r#"
+            [workspace]
+            channels = ["conda-forge"]
+            platforms = ["linux-64"]
+
+            [dependencies]
+            cmake = "*"
+
+            [pypi-dependencies]
+            cmake = "*"
+            zstd = "*"
+        "#;
+        let lock = r#"
+version: 7
+platforms:
+- name: linux-64
+environments:
+  default:
+    channels:
+    - url: https://conda.anaconda.org/conda-forge/
+    indexes:
+    - https://pypi.org/simple
+    packages:
+      linux-64:
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/cmake-4.5.1-h35f8eb4_1.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.6.0-h5c3369b_0.conda
+      - pypi: https://files.pythonhosted.org/packages/cmake-4.0.0-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/zstd-1.5.7.2-cp312-cp312-manylinux_2_14_x86_64.whl
+packages:
+- conda: https://conda.anaconda.org/conda-forge/linux-64/cmake-4.5.1-h35f8eb4_1.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  depends:
+  - zstd >=1.6.0,<1.7.0a0
+  purls: []
+- conda: https://conda.anaconda.org/conda-forge/linux-64/zstd-1.6.0-h5c3369b_0.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  purls: []
+- pypi: https://files.pythonhosted.org/packages/cmake-4.0.0-py3-none-any.whl
+  name: cmake
+  version: 4.0.0
+- pypi: https://files.pythonhosted.org/packages/zstd-1.5.7.2-cp312-cp312-manylinux_2_14_x86_64.whl
+  name: zstd
+  version: 1.5.7.2
+"#;
+        insta::assert_snapshot!(
+            render_tree(manifest, lock, Some("^(cmake|zstd)$")),
+            @"
+        cmake 4.5.1
+
+        cmake 4.0.0
+
+        zstd 1.6.0
+        └── cmake 4.5.1  (*)
+
+        zstd 1.5.7.2
+        "
+        );
+    }
+
+    /// A PyPI manifest dependency that a conda package provides makes that
+    /// conda package a direct dependency.
+    #[test]
+    fn pypi_dependency_provided_by_conda_is_direct() {
+        let manifest = r#"
+            [workspace]
+            channels = ["conda-forge"]
+            platforms = ["linux-64"]
+
+            [pypi-dependencies]
+            torch = "*"
+        "#;
+        let lock = r#"
+version: 7
+platforms:
+- name: linux-64
+environments:
+  default:
+    channels:
+    - url: https://conda.anaconda.org/conda-forge/
+    indexes:
+    - https://pypi.org/simple
+    packages:
+      linux-64:
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/libtorch-2.15.0-cpu_hd931567_102.conda
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/pytorch-2.15.0-cpu_h161a38f_102.conda
+packages:
+- conda: https://conda.anaconda.org/conda-forge/linux-64/libtorch-2.15.0-cpu_hd931567_102.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  purls: []
+- conda: https://conda.anaconda.org/conda-forge/linux-64/pytorch-2.15.0-cpu_h161a38f_102.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  depends:
+  - libtorch 2.15.0
+  purls:
+  - pkg:pypi/torch
+"#;
+        insta::assert_snapshot!(render_tree(manifest, lock, None), @"
+        └── pytorch 2.15.0
+            └── libtorch 2.15.0
+        ");
     }
 
     #[test]
