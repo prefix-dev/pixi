@@ -1,7 +1,8 @@
 use clap::Parser;
 use fs_err as fs;
-use miette::IntoDiagnostic;
 use pixi_global::Project;
+
+use crate::global::GlobalCommandError;
 
 /// Edit the global manifest file
 ///
@@ -14,15 +15,14 @@ pub struct Args {
     pub editor: Option<String>,
 }
 
-pub async fn execute(args: Args) -> miette::Result<()> {
+pub async fn execute(args: Args) -> Result<(), GlobalCommandError> {
     let manifest_path = Project::default_manifest_path()?;
 
     // Make sure directory exists to avoid errors when opening the file
-    let dir = manifest_path.parent().ok_or(miette::miette!(
-        "Failed to get parent directory of manifest file"
-    ))?;
-    fs::create_dir_all(dir)
-        .map_err(|e| miette::miette!("Failed to create directory for manifest file: {e}"))?;
+    let dir = manifest_path
+        .parent()
+        .ok_or_else(|| GlobalCommandError::NoManifestDir(manifest_path.clone()))?;
+    fs::create_dir_all(dir).map_err(GlobalCommandError::CreateManifestDir)?;
 
     let editor = args.editor.unwrap_or_else(|| {
         if cfg!(windows) {
@@ -32,19 +32,23 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         }
     });
 
+    let editor_error = |source| GlobalCommandError::Editor {
+        editor: editor.clone(),
+        source,
+    };
     let mut child = if cfg!(windows) {
         std::process::Command::new("cmd")
             .arg("/C")
             .arg(editor.as_str())
             .arg(&manifest_path)
             .spawn()
-            .into_diagnostic()?
+            .map_err(editor_error)?
     } else {
         std::process::Command::new(editor.as_str())
             .arg(&manifest_path)
             .spawn()
-            .into_diagnostic()?
+            .map_err(editor_error)?
     };
-    child.wait().into_diagnostic()?;
+    child.wait().map_err(editor_error)?;
     Ok(())
 }

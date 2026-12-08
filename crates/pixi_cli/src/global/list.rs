@@ -3,7 +3,6 @@ use fancy_display::FancyDisplay;
 use human_bytes::human_bytes;
 use indexmap::IndexSet;
 use itertools::Itertools;
-use miette::IntoDiagnostic;
 use pixi_api::global::{
     EnvironmentName, GlobalDependency, GlobalEnvironment, GlobalExposedMapping, ListError, Project,
 };
@@ -14,7 +13,11 @@ use rattler_conda_types::PackageName;
 use serde::Serialize;
 use std::str::FromStr;
 
-use crate::cli_interface::cli_global_context;
+use crate::{
+    cli_interface::cli_global_context,
+    global::GlobalCommandError,
+    shared::stdout::{self, StdoutError},
+};
 
 /// List all global environments, or when using `--environment` list all packages in a global environment.
 ///
@@ -60,7 +63,7 @@ pub enum GlobalSortBy {
     Name,
 }
 
-pub async fn execute(args: Args) -> miette::Result<()> {
+pub async fn execute(args: Args) -> Result<(), GlobalCommandError> {
     let config = Config::try_with_cli_config(&args.config)?;
     let project = Project::discover_or_create()
         .await?
@@ -134,7 +137,7 @@ struct GlobalEnvironmentJson {
 }
 
 /// Print global environments as JSON to stdout
-fn print_environments_json(environments: &[GlobalEnvironment]) -> miette::Result<()> {
+fn print_environments_json(environments: &[GlobalEnvironment]) -> Result<(), GlobalCommandError> {
     let environments = environments
         .iter()
         .map(|env| GlobalEnvironmentJson {
@@ -151,8 +154,8 @@ fn print_environments_json(environments: &[GlobalEnvironment]) -> miette::Result
 }
 
 /// Write a line to stdout, treating a closed pipe as a normal end of output
-fn write_stdout(line: &str) -> miette::Result<()> {
-    Ok(crate::shared::stdout::println(line)?)
+fn write_stdout(line: &str) -> Result<(), GlobalCommandError> {
+    Ok(stdout::println(line)?)
 }
 
 fn format_mapping(mapping: &GlobalExposedMapping) -> Item {
@@ -219,7 +222,7 @@ fn print_specific_global_environment(
     environment: &GlobalEnvironment,
     sort_by_size: bool,
     regex: Option<String>,
-) -> miette::Result<()> {
+) -> Result<(), GlobalCommandError> {
     let mut report = state_report(environment);
 
     if !environment.channels.is_empty() {
@@ -286,14 +289,15 @@ fn print_specific_global_environment(
         packages_to_output.sort_by(|a, b| a.name.cmp(&b.name));
     }
 
-    crate::shared::stdout::ignore_broken_pipe(print_package_table(packages_to_output))
-        .into_diagnostic()?;
+    stdout::ignore_broken_pipe(print_package_table(packages_to_output)).map_err(StdoutError)?;
 
     Ok(())
 }
 
 /// Print all environments in the global environment
-fn print_all_global_environments(environments: &[GlobalEnvironment]) -> miette::Result<()> {
+fn print_all_global_environments(
+    environments: &[GlobalEnvironment],
+) -> Result<(), GlobalCommandError> {
     if environments.is_empty() {
         return write_stdout("No global environments found.");
     }

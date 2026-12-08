@@ -2,13 +2,14 @@ use std::str::FromStr;
 
 use chrono::Utc;
 use clap::Parser;
+use itertools::Itertools;
 use pixi_config::{Config, ConfigCli};
 use pixi_global::Project;
 use pixi_manifest::entry_as_written;
 use rattler_conda_types::PackageName;
 
 use crate::{
-    global::sync,
+    global::{GlobalCommandError, sync},
     workspace::exclude_newer::{
         ExcludeNewerError, ExemptionCutoffArgs, add_exemptions, print_success, prune_exemptions,
         remove_exemptions,
@@ -131,7 +132,7 @@ pub struct PruneArgs {
     pub config: ConfigCli,
 }
 
-pub async fn execute(args: Args) -> miette::Result<()> {
+pub async fn execute(args: Args) -> Result<(), GlobalCommandError> {
     let update = match &args.command {
         None | Some(Command::Get) => {
             let project = Project::discover_or_create().await?;
@@ -167,11 +168,15 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         Command::Set(args) => {
             project
                 .manifest
-                .set_exclude_newer_cutoff(Some(args.cutoff.trim()))?;
+                .set_exclude_newer_cutoff(Some(args.cutoff.trim()))
+                .map_err(ExcludeNewerError::from)?;
             format!("Set the exclude-newer cutoff to '{}'.", args.cutoff.trim())
         }
         Command::Unset(_) => {
-            project.manifest.set_exclude_newer_cutoff(None)?;
+            project
+                .manifest
+                .set_exclude_newer_cutoff(None)
+                .map_err(ExcludeNewerError::from)?;
             "Removed the exclude-newer cutoff.".to_string()
         }
         Command::Exempt(args) => {
@@ -181,16 +186,18 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                 &args.cutoff,
                 &channel_config,
                 |name, exemption| {
-                    Ok(project
-                        .manifest
-                        .add_exclude_newer_exemption(name, exemption)?)
+                    Ok::<_, ExcludeNewerError>(
+                        project
+                            .manifest
+                            .add_exclude_newer_exemption(name, exemption)?,
+                    )
                 },
             )?
         }
         Command::Unexempt(args) => {
             remove_exemptions(&args.packages, "exclude-newer", |package| {
-                let name = PackageName::from_str(package).map_err(ExcludeNewerError::from)?;
-                Ok::<_, miette::Report>(project.manifest.remove_exclude_newer_exemption(&name)?)
+                let name = PackageName::from_str(package)?;
+                Ok::<_, ExcludeNewerError>(project.manifest.remove_exclude_newer_exemption(&name)?)
             })?;
             format!(
                 "Removed the exclude-newer exemptions of {}.",
@@ -218,9 +225,13 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         original.manifest.save().await?;
         if let Err(revert_err) = sync::execute(sync::Args { config }).await {
             tracing::warn!("Reverting of the operation failed");
-            tracing::info!("Reversion error: {:?}", revert_err);
+            tracing::info!(
+                "Reversion error: {}",
+                std::iter::successors(Some(&revert_err as &dyn std::error::Error), |e| e.source())
+                    .format(": ")
+            );
         }
-        return Err(err.wrap_err("Couldn't update the exclude-newer configuration"));
+        return Err(GlobalCommandError::UpdateExcludeNewer(Box::new(err)));
     }
 
     print_success(&message);
@@ -228,14 +239,17 @@ pub async fn execute(args: Args) -> miette::Result<()> {
 }
 
 /// Removes the stale exemptions of `exclude-newer` from the manifest.
-async fn prune(args: &PruneArgs) -> miette::Result<()> {
+async fn prune(args: &PruneArgs) -> Result<(), GlobalCommandError> {
     let mut project = Project::discover_or_create()
         .await?
         .with_cli_config(Config::try_with_cli_config(&args.config)?);
-    let stale = project.stale_exclude_newer_exemptions(Utc::now())?;
+    let stale = project
+        .stale_exclude_newer_exemptions(Utc::now())
+        .map_err(ExcludeNewerError::from)?;
     let Some(message) = prune_exemptions(&stale, args.dry_run, |name| {
-        Ok(project.manifest.remove_exclude_newer_exemption(name)?)
-    })?
+        project.manifest.remove_exclude_newer_exemption(name)
+    })
+    .map_err(ExcludeNewerError::from)?
     else {
         return Ok(());
     };

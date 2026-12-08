@@ -599,7 +599,7 @@ def test_install_with_basic(pixi: Path, tmp_path: Path, dummy_channel_1: str) ->
         ],
         ExitCode.FAILURE,
         env=env,
-        stderr_contains="Can't add packages with `--with` for more than one environment",
+        stderr_contains="can't add packages with `--with` for more than one environment",
     )
 
     verify_cli_command(
@@ -1095,7 +1095,7 @@ def test_install_expose_multiple_packages(pixi: Path, tmp_path: Path, dummy_chan
         ],
         ExitCode.FAILURE,
         env=env,
-        stderr_contains="Can't add exposed mappings with `--exposed` for more than one environment",
+        stderr_contains="can't add exposed mappings with `--expose` for more than one environment",
     )
 
     # But it does work with multiple packages and a single environment
@@ -2237,7 +2237,7 @@ def test_add(pixi: Path, tmp_path: Path, dummy_channel_1: str) -> None:
         [pixi, "global", "add", "--environment", "dummy-a", "dummy-b"],
         ExitCode.FAILURE,
         env=env,
-        stderr_contains="Environment dummy-a doesn't exist",
+        stderr_contains="environment 'dummy-a' doesn't exist",
     )
 
     verify_cli_command(
@@ -2359,7 +2359,7 @@ def test_remove_dependency(pixi: Path, tmp_path: Path, dummy_channel_1: str) -> 
         [pixi, "global", "remove", "--environment", "dummy-a", "dummy-a"],
         ExitCode.FAILURE,
         env=env,
-        stderr_contains="Environment dummy-a doesn't exist",
+        stderr_contains="environment 'dummy-a' doesn't exist",
     )
 
 

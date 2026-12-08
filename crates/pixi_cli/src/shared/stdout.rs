@@ -9,7 +9,7 @@ use std::{
 /// closed pipe, such as a full disk.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 #[error("failed to write to stdout")]
-pub struct StdoutError(#[source] io::Error);
+pub struct StdoutError(#[source] pub(crate) io::Error);
 
 /// Treat a closed output pipe as successful completion.
 pub(crate) fn ignore_broken_pipe(result: io::Result<()>) -> io::Result<()> {

@@ -187,14 +187,19 @@ pub struct LockFileUpdateConfig {
     pub lock_file_usage: super::LockFileUsageConfig,
 }
 
+/// The removed `--no-lockfile-update` flag was passed.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[error("the '--no-lockfile-update' flag is deprecated")]
+#[diagnostic(help(
+    "It behaved inconsistently across commands and will be removed in a future version.\nUse '--frozen' to skip lock file updates.\nUse '--no-install' to skip installation."
+))]
+pub struct DeprecatedNoLockFileUpdateError;
+
 impl LockFileUpdateConfig {
-    pub fn lock_file_usage(&self) -> miette::Result<LockFileUsage> {
+    pub fn lock_file_usage(&self) -> Result<LockFileUsage, DeprecatedNoLockFileUpdateError> {
         // Error on deprecated flag usage
         if self.no_lock_file_update {
-            return Err(miette::miette!(
-                help = "Use '--frozen' to skip lock file updates.\nUse '--no-install' to skip installation.",
-                "The '--no-lockfile-update' flag has been deprecated due to inconsistent behavior across commands. This flag will be removed in a future version."
-            ));
+            return Err(DeprecatedNoLockFileUpdateError);
         }
 
         Ok(self.lock_file_usage.to_usage())
@@ -242,7 +247,9 @@ impl LockAndInstallConfig {
     }
 
     /// Get the effective lock file usage based on the configuration
-    pub fn lock_file_usage(&self) -> miette::Result<pixi_core::environment::LockFileUsage> {
+    pub fn lock_file_usage(
+        &self,
+    ) -> Result<pixi_core::environment::LockFileUsage, DeprecatedNoLockFileUpdateError> {
         // If --as-is is set this is equivalent to --frozen and --no-install
         if self.as_is {
             return Ok(LockFileUsage::Frozen);

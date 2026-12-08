@@ -1,10 +1,11 @@
 use clap::Parser;
 use itertools::Itertools;
-use miette::Context;
 use pixi_config::{Config, ConfigCli};
 use pixi_global::{self, EnvironmentName, ExposedName, Mapping, StateChanges};
 
-use crate::global::{report_failed_environment, revert_environment_after_error};
+use crate::global::{
+    GlobalCommandError, report_failed_environment, revert_environment_after_error,
+};
 
 /// Add exposed binaries from an environment to your global environment
 ///
@@ -61,7 +62,7 @@ pub enum SubCommand {
 }
 
 /// Expose some binaries
-pub async fn execute(args: SubCommand) -> miette::Result<()> {
+pub async fn execute(args: SubCommand) -> Result<(), GlobalCommandError> {
     match args {
         SubCommand::Add(args) => add(args).await?,
         SubCommand::Remove(args) => remove(args).await?,
@@ -69,7 +70,7 @@ pub async fn execute(args: SubCommand) -> miette::Result<()> {
     Ok(())
 }
 
-pub async fn add(args: AddArgs) -> miette::Result<()> {
+pub async fn add(args: AddArgs) -> Result<(), GlobalCommandError> {
     let config = Config::try_with_cli_config(&args.config)?;
     let project_original = pixi_global::Project::discover_or_create()
         .await?
@@ -78,7 +79,7 @@ pub async fn add(args: AddArgs) -> miette::Result<()> {
     async fn apply_changes(
         args: &AddArgs,
         project: &mut pixi_global::Project,
-    ) -> Result<StateChanges, miette::Error> {
+    ) -> Result<StateChanges, GlobalCommandError> {
         let env_name = &args.environment;
         let mut state_changes = StateChanges::new_with_env(env_name.clone());
         for mapping in &args.mappings {
@@ -104,7 +105,7 @@ pub async fn add(args: AddArgs) -> miette::Result<()> {
     }
 }
 
-pub async fn remove(args: RemoveArgs) -> miette::Result<()> {
+pub async fn remove(args: RemoveArgs) -> Result<(), GlobalCommandError> {
     let config = Config::try_with_cli_config(&args.config)?;
     let project_original = pixi_global::Project::discover_or_create()
         .await?
@@ -114,7 +115,7 @@ pub async fn remove(args: RemoveArgs) -> miette::Result<()> {
         exposed_name: &ExposedName,
         env_name: &EnvironmentName,
         project: &mut pixi_global::Project,
-    ) -> Result<StateChanges, miette::Error> {
+    ) -> Result<StateChanges, GlobalCommandError> {
         let mut state_changes = StateChanges::new_with_env(env_name.clone());
         project
             .manifest
@@ -146,8 +147,10 @@ pub async fn remove(args: RemoveArgs) -> miette::Result<()> {
         let mut project = last_updated_project.clone();
         match apply_changes(&exposed_name, &env_name, &mut project)
             .await
-            .wrap_err_with(|| format!("Couldn't remove exposed name {exposed_name}"))
-        {
+            .map_err(|err| GlobalCommandError::RemoveExposedName {
+                name: exposed_name.clone(),
+                source: Box::new(err),
+            }) {
             Ok(state_changes) => {
                 all_changes |= state_changes;
             }

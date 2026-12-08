@@ -8,8 +8,7 @@ use std::{
     sync::Arc,
 };
 
-pub use environment::EnvironmentName;
-use environment::ParseEnvironmentNameError;
+pub use environment::{EnvironmentName, ParseEnvironmentNameError};
 use fancy_display::FancyDisplay;
 use fs::tokio as tokio_fs;
 use fs_err as fs;
