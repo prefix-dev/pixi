@@ -10,7 +10,6 @@ repository.workspace = true
 license.workspace = true
 
 [dependencies]
-anyhow = { workspace = true }
 assert_matches = { workspace = true }
 crossbeam-channel = { workspace = true }
 deno_task_shell = { workspace = true }
@@ -23,6 +22,7 @@ pixi_core = { workspace = true }
 pixi_glob = { workspace = true }
 pixi_manifest = { workspace = true, features = ["rattler_lock"] }
 pixi_progress = { workspace = true }
+pixi_task_runner = { workspace = true }
 pixi_utils = { workspace = true }
 rattler_conda_types = { workspace = true }
 rattler_lock = { workspace = true }

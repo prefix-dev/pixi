@@ -33,7 +33,7 @@ use pixi_manifest::{EnvironmentName, PixiPlatformName};
 use pixi_task::{
     AmbiguousTask, CacheUpdateError, CanSkip, DisambiguationSource, ExecutableTask,
     FailedToParseShellScript, InputHashesError, InvalidWorkingDirectory, PreferExecutable,
-    SearchEnvironments, TaskAndEnvironment, TaskGraph, TaskGraphError, get_task_env,
+    SearchEnvironments, StepError, TaskAndEnvironment, TaskGraph, TaskGraphError, get_task_env,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -137,6 +137,15 @@ pub enum RunError {
     #[error(transparent)]
     #[diagnostic(transparent)]
     CacheUpdate(#[from] CacheUpdateError),
+}
+
+impl From<StepError> for RunError {
+    fn from(error: StepError) -> Self {
+        match error {
+            StepError::InvalidWorkingDirectory(error) => error.into(),
+            StepError::ParseScript(error) => FailedToParseShellScript::from(error).into(),
+        }
+    }
 }
 
 pub async fn run<'p, I: Interface>(
@@ -469,20 +478,18 @@ async fn execute_task(
     kill_signal: KillSignal,
     custom_commands: &HashMap<String, Rc<dyn ShellCommand>>,
 ) -> Result<i32, RunError> {
-    let Some(script) = task.as_deno_script()? else {
+    let Some(step) = task.to_step()? else {
         return Ok(0);
     };
-    let cwd = task.working_directory()?;
-    let execute_future = deno_task_shell::execute(
-        script,
+    let execute_future = step.execute(
+        task.project().root(),
         command_env.clone(),
-        cwd,
         custom_commands.clone(),
         kill_signal.clone(),
     );
 
     // Execute the process and forward signals.
-    Ok(run_future_forwarding_signals(kill_signal, execute_future).await)
+    Ok(run_future_forwarding_signals(kill_signal, execute_future).await?)
 }
 
 /// Called to disambiguate between environments to run a task in.

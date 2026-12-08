@@ -1,0 +1,25 @@
+[package]
+name = "pixi_task_runner"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+description = "Runs resolved Pixi task steps with deno_task_shell"
+readme.workspace = true
+homepage.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = { workspace = true }
+deno_task_shell = { workspace = true }
+miette = { workspace = true }
+serde = { workspace = true, features = ["derive"] }
+thiserror = { workspace = true }
+tokio = { workspace = true }
+
+[dev-dependencies]
+fs-err = { workspace = true }
+insta = { workspace = true }
+serde_json = { workspace = true }
+tempfile = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }
