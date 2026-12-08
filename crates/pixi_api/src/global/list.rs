@@ -1,4 +1,3 @@
-use fancy_display::FancyDisplay;
 use indexmap::IndexSet;
 use pixi_consts::consts;
 use pixi_global::{
@@ -155,10 +154,7 @@ pub async fn list(
 
     project_envs.retain(|env_name, parsed_environment| {
         if parsed_environment.dependencies.specs.is_empty() {
-            tracing::warn!(
-                "Environment {} doesn't contain dependencies. Skipping.",
-                env_name.fancy_display()
-            );
+            tracing::warn!("skipping environment '{env_name}' because it has no dependencies");
             false
         } else {
             true
