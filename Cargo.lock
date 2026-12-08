@@ -4836,6 +4836,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "lzma-rust2"
+version = "0.26.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c7861572250348d13073a9035c6a83f3e583ec9a76a65ce92f338fe1107d8f5"
+dependencies = [
+ "sha2 0.11.0",
+]
+
+[[package]]
 name = "marked-yaml"
 version = "0.8.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7414,7 +7423,7 @@ dependencies = [
  "futures",
  "hex",
  "indicatif",
- "lzma-rust2",
+ "lzma-rust2 0.26.0",
  "pixi_record",
  "pixi_spec",
  "pixi_utils",
@@ -8350,7 +8359,7 @@ dependencies = [
  "hex",
  "indicatif",
  "jiff 0.2.46",
- "lzma-rust2",
+ "lzma-rust2 0.25.0",
  "md-5",
  "rattler_build_networking",
  "rattler_git",
@@ -10256,7 +10265,7 @@ dependencies = [
  "crc32fast",
  "getrandom 0.4.2",
  "js-sys",
- "lzma-rust2",
+ "lzma-rust2 0.25.0",
  "ppmd-rust",
  "sha2 0.11.0",
  "wasm-bindgen",
