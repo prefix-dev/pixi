@@ -699,14 +699,16 @@ pub fn pixi_home() -> Option<PathBuf> {
 /// - If that is not set, the default cache directory of
 ///   [`rattler::default_cache_dir`] is used.
 pub fn get_cache_dir() -> Result<PathBuf, CacheDirError> {
-    resolve_cache_root(&GLOBAL_CACHE_CONFIG)
-        .map(|(path, _)| path)
-        .ok_or(CacheDirError)
+    resolve_cache_root(&GLOBAL_CACHE_CONFIG).map(|(path, _)| path)
 }
 
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
-#[error("could not determine default cache directory")]
-pub struct CacheDirError;
+pub enum CacheDirError {
+    #[error("could not determine default cache directory")]
+    NoDefault,
+    #[error("`{key}` must be an absolute path, got: {}", path.display())]
+    NotAbsolute { key: &'static str, path: PathBuf },
+}
 
 /// A path in the config that cannot be used as configured.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
@@ -1092,11 +1094,19 @@ fn env_var_for(kind: CacheKind) -> &'static str {
     }
 }
 
-/// Read the per-kind path override from the environment, if set.
-fn env_path_for(kind: CacheKind) -> Option<PathBuf> {
-    std::env::var_os(env_var_for(kind))
+/// Read a selected override without requiring the directory to exist.
+fn cache_env_path(key: &'static str) -> Result<Option<PathBuf>, CacheDirError> {
+    std::env::var_os(key)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
+        .map(|path| {
+            if path.is_absolute() {
+                Ok(path)
+            } else {
+                Err(CacheDirError::NotAbsolute { key, path })
+            }
+        })
+        .transpose()
 }
 
 /// Read the netfs-redirect policy from the environment. An unset or
@@ -1121,14 +1131,14 @@ fn resolve_cache_kind_dir(
 ) -> Result<PathBuf, CacheDirError> {
     // Env vars override TOML for per-kind paths. Setting one bypasses the
     // redirect logic for that kind, mirroring the TOML field's semantics.
-    if let Some(p) = env_path_for(kind) {
+    if let Some(p) = cache_env_path(env_var_for(kind))? {
         return Ok(p);
     }
     if let Some(p) = cache_cfg.path_for(kind) {
         return Ok(p.to_path_buf());
     }
 
-    let (base, source) = resolve_cache_root(cache_cfg).ok_or(CacheDirError)?;
+    let (base, source) = resolve_cache_root(cache_cfg)?;
     let pinned = matches!(source, CacheDirSource::UserPinned);
 
     let redirect_mode = env_netfs_redirect().unwrap_or(cache_cfg.netfs_redirect);
@@ -1169,25 +1179,26 @@ fn resolve_cache_kind_dir(
 
 /// Resolve the cache root, consulting (in order): `PIXI_CACHE_DIR`,
 /// `RATTLER_CACHE_DIR`, `[cache.root]` in config, XDG, rattler default.
-fn resolve_cache_root(cache_cfg: &CacheConfig) -> Option<(PathBuf, CacheDirSource)> {
-    if let Ok(dir) = std::env::var("PIXI_CACHE_DIR") {
-        return Some((PathBuf::from(dir), CacheDirSource::UserPinned));
-    }
-    if let Ok(dir) = std::env::var("RATTLER_CACHE_DIR") {
-        return Some((PathBuf::from(dir), CacheDirSource::UserPinned));
+fn resolve_cache_root(cache_cfg: &CacheConfig) -> Result<(PathBuf, CacheDirSource), CacheDirError> {
+    for key in ["PIXI_CACHE_DIR", "RATTLER_CACHE_DIR"] {
+        if let Some(dir) = cache_env_path(key)? {
+            return Ok((dir, CacheDirSource::UserPinned));
+        }
     }
     if let Some(root) = &cache_cfg.root {
-        return Some((root.clone(), CacheDirSource::UserPinned));
+        return Ok((root.clone(), CacheDirSource::UserPinned));
     }
     if let Some(xdg) = dirs::cache_dir()
         .map(|d| d.join(consts::PIXI_DIR))
         .and_then(|d| d.exists().then_some(d))
     {
-        return Some((xdg, CacheDirSource::Default));
+        return Ok((xdg, CacheDirSource::Default));
     }
     rattler::default_cache_dir()
         .ok()
+        .filter(|p| p.is_absolute())
         .map(|p| (p, CacheDirSource::Default))
+        .ok_or(CacheDirError::NoDefault)
 }
 
 #[derive(Parser, Debug, Default, Clone)]
@@ -3536,16 +3547,11 @@ impl Config {
     }
 
     /// Constructs a [`GatewayBuilder`] with preconfigured settings.
-    pub fn gateway(&self) -> GatewayBuilder {
-        let repodata_cache = self.cache_dir_for(CacheKind::Repodata).unwrap_or_else(|e| {
-            tracing::error!("failed to determine repodata cache directory: {e}");
-            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("./"))
-        });
-
-        Gateway::builder()
-            .with_cache_dir(repodata_cache)
+    pub fn gateway(&self) -> Result<GatewayBuilder, CacheDirError> {
+        Ok(Gateway::builder()
+            .with_cache_dir(self.cache_dir_for(CacheKind::Repodata)?)
             .with_channel_config(self.into())
-            .with_max_concurrent_requests(self.max_concurrent_downloads())
+            .with_max_concurrent_requests(self.max_concurrent_downloads()))
     }
 
     pub fn compute_s3_config(&self) -> HashMap<String, s3_middleware::S3Config> {

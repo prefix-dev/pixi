@@ -265,6 +265,10 @@ pub enum EnvironmentFromNameError {
 pub enum CommandDispatcherBuilderError {
     #[error(transparent)]
     #[diagnostic(transparent)]
+    Gateway(#[from] crate::repodata::GatewayInitError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
     CacheDir(#[from] CacheDirError),
 
     #[error(transparent)]

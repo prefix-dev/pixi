@@ -44,7 +44,7 @@ use pixi_core::host::{
 use pixi_core::lock_file::virtual_packages::{
     VirtualPackageRequirements, required_virtual_package_specs,
 };
-use pixi_core::repodata::Repodata;
+use pixi_core::repodata::{GatewayInitError, Repodata};
 use pixi_core::workspace::stdlib_variants::{StdlibVersionPin, derive_stdlib_variants};
 use pixi_manifest::platform::host::{host_subdir, platform_from_detected};
 use pixi_manifest::{
@@ -303,6 +303,10 @@ pub enum InstallEnvironmentError {
     #[error(transparent)]
     #[diagnostic(transparent)]
     Client(#[from] ReqwestClientError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Gateway(#[from] GatewayInitError),
 
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -2541,13 +2545,13 @@ fn inline_packages_for_environment(
 
 impl Repodata for Project {
     /// Returns the [`Gateway`] used by this project.
-    fn repodata_gateway(&self) -> Result<&Gateway, ReqwestClientError> {
+    fn repodata_gateway(&self) -> Result<&Gateway, GatewayInitError> {
         self.repodata_gateway.get_or_try_init(|| {
             let client = self.authenticated_client()?.clone();
             let concurrent_downloads = self.concurrent_downloads_semaphore();
             Ok(self
                 .config()
-                .gateway()
+                .gateway()?
                 .with_client(client)
                 .with_max_concurrent_requests(concurrent_downloads)
                 .finish())

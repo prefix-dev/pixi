@@ -14,6 +14,10 @@ use thiserror::Error;
 pub enum SearchError {
     #[error(transparent)]
     #[diagnostic(transparent)]
+    CacheDir(#[from] pixi_config::CacheDirError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
     Client(#[from] ReqwestClientError),
 
     #[error("failed to query the channels")]
@@ -61,7 +65,7 @@ pub async fn search(
         build_lazy_reqwest_clients(Some(&config), None)?.1
     };
 
-    let gateway = config.gateway().with_client(client).finish();
+    let gateway = config.gateway()?.with_client(client).finish();
 
     let run_query = |specs: Vec<MatchSpec>| {
         let gateway = &gateway;
