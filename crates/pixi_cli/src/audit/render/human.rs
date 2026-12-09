@@ -35,8 +35,6 @@ pub(in crate::audit) struct Options {
     pub hyperlinks: bool,
     /// Show every vulnerability and every affected package.
     pub all: bool,
-    /// The report describes the result of `pixi audit fix`.
-    pub after_fix: bool,
 }
 
 impl Options {
@@ -616,7 +614,7 @@ fn actions(active: &[&Vulnerability<'_>], policy: &Policy, options: &Options) ->
         .iter()
         .filter(|v| v.fix() != FixCoverage::None)
         .count();
-    if fixable > 0 && !options.after_fix {
+    if fixable > 0 {
         suggest(
             format!(
                 "{} {} a reported fix. To try updating the lockfile, run:",

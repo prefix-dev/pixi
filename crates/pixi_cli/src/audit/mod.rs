@@ -406,7 +406,6 @@ impl Output<'_> {
                         colors: console::colors_enabled(),
                         hyperlinks: supports_hyperlinks::on(supports_hyperlinks::Stream::Stdout),
                         all: self.args.all,
-                        after_fix: self.state != ReportState::Current,
                     },
                 )
             }
@@ -427,6 +426,11 @@ impl Output<'_> {
             });
         }
 
+        self.write_notices(report, policy);
+        Ok(())
+    }
+
+    fn write_notices(&self, report: &AuditReport, policy: &Policy) {
         // The table states this itself.
         let unscored = policy.evaluate(report).unscored;
         if self.args.format() != Format::Table && unscored > 0 {
@@ -442,7 +446,6 @@ impl Output<'_> {
         if annotations::on_github_actions() {
             eprint!("{}", annotations::github_annotations(report, policy));
         }
-        Ok(())
     }
 }
 
