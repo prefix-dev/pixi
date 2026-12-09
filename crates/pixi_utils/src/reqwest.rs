@@ -362,14 +362,14 @@ pub fn build_reqwest_middleware_stack(
 
     // Reacts to `WWW-Authenticate` challenges
     let config = config.clone();
-    let flow = rattler_networking::trusted_publishing::PrefixAuthAmbientFlow::with_client_factory(
-        move || {
+    let flow = rattler_networking::trusted_publishing::PrefixAuthAmbientFlow::with_lazy_client(
+        rattler_networking::LazyClient::new_fallible(move || {
             configured_client_builder(&config)
                 .map_err(rattler_networking::AuthFlowError::new)?
                 .build()
                 .map(ClientWithMiddleware::from)
                 .map_err(rattler_networking::AuthFlowError::new)
-        },
+        }),
     );
     result.push(Arc::new(AuthChallengeMiddleware::new(vec![Arc::new(flow)])));
 
