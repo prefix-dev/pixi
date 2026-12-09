@@ -5430,7 +5430,7 @@ UNUSED = "unused"
     }
 
     impl ScopedEnv {
-        fn set(key: &'static str, value: &str) -> Self {
+        fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
             let prev = std::env::var_os(key);
             // SAFETY: tests take NETFS_ENV_LOCK before touching the process env,
             // so no other thread is reading/writing env simultaneously.
@@ -5489,13 +5489,14 @@ UNUSED = "unused"
         let _guard = NETFS_ENV_LOCK.lock().unwrap();
         // Even with force-redirect set, an explicit user pin must win.
         let _force = ScopedEnv::set("PIXI_FORCE_NETFS_REDIRECT", "1");
-        let _pin = ScopedEnv::set("PIXI_CACHE_DIR", "/some/user/path");
+        let root = std::env::temp_dir().join("pinned");
+        let _pin = ScopedEnv::set("PIXI_CACHE_DIR", &root);
         let _rattler = ScopedEnv::unset("RATTLER_CACHE_DIR");
 
         let got = Config::default()
             .cache_dir_for(CacheKind::PypiMapping)
             .unwrap();
-        assert_eq!(got, PathBuf::from("/some/user/path/conda-pypi-mapping"));
+        assert_eq!(got, root.join("conda-pypi-mapping"));
     }
 
     #[test]
@@ -5743,18 +5744,19 @@ UNUSED = "unused"
         // wins and bypasses redirect.
         let _force = ScopedEnv::set("PIXI_FORCE_NETFS_REDIRECT", "1");
         let _disable = ScopedEnv::unset("PIXI_DISABLE_NETFS_REDIRECT");
-        let _env = ScopedEnv::set("PIXI_CACHE_PYPI_MAPPING_DIR", "/from/env/mapping");
+        let mapping = std::env::temp_dir().join("env-mapping");
+        let _env = ScopedEnv::set("PIXI_CACHE_PYPI_MAPPING_DIR", &mapping);
 
         let config = Config {
             cache: CacheConfig {
-                pypi_mapping: Some(PathBuf::from("/from/toml/mapping")),
+                pypi_mapping: Some(std::env::temp_dir().join("toml-mapping")),
                 ..CacheConfig::default()
             },
             ..Config::default()
         };
 
         let got = config.cache_dir_for(CacheKind::PypiMapping).unwrap();
-        assert_eq!(got, PathBuf::from("/from/env/mapping"));
+        assert_eq!(got, mapping);
     }
 
     #[test]
@@ -5762,22 +5764,23 @@ UNUSED = "unused"
         let _guard = NETFS_ENV_LOCK.lock().unwrap();
         let _force = ScopedEnv::unset("PIXI_FORCE_NETFS_REDIRECT");
         let _disable = ScopedEnv::unset("PIXI_DISABLE_NETFS_REDIRECT");
-        let _cache = ScopedEnv::set("PIXI_CACHE_DIR", "/pinned/root");
+        let root = std::env::temp_dir().join("pinned");
+        let repodata = std::env::temp_dir().join("env-repodata");
+        let _cache = ScopedEnv::set("PIXI_CACHE_DIR", &root);
         let _rattler = ScopedEnv::unset("RATTLER_CACHE_DIR");
-        let _env = ScopedEnv::set("PIXI_CACHE_REPODATA_DIR", "/from/env/repodata");
+        let _env = ScopedEnv::set("PIXI_CACHE_REPODATA_DIR", &repodata);
 
         // Repodata uses the env-var path verbatim.
         let got_repo = Config::default()
             .cache_dir_for(CacheKind::Repodata)
             .unwrap();
-        assert_eq!(got_repo, PathBuf::from("/from/env/repodata"));
+        assert_eq!(got_repo, repodata);
 
         // Other kinds keep their default subdir under the pinned root.
         let got_wheels = Config::default()
             .cache_dir_for(CacheKind::PypiWheels)
             .unwrap();
-        assert!(got_wheels.starts_with("/pinned/root"));
-        assert!(!got_wheels.starts_with("/from/env"));
+        assert_eq!(got_wheels, root.join(consts::PYPI_CACHE_DIR));
     }
 
     #[test]
