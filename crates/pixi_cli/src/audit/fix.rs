@@ -570,8 +570,13 @@ async fn run(
         .filter(|m| planned.contains(&m.package.name))
         .collect();
     eprintln!(
-        "{}Solving with temporary constraints: {}",
+        "{}{} with temporary constraints: {}",
         console::style(console::Emoji("i ", "i ")).blue(),
+        match scope {
+            UpgradeScope::None => "Solving within current manifest requirements",
+            UpgradeScope::Targeted => "Trying upgrades to affected direct dependencies",
+            UpgradeScope::All => "Trying upgrades to all direct dependencies",
+        },
         sanitize(&plan.constraints.iter().join(", "))
     );
 
@@ -734,8 +739,8 @@ fn fix_json(
     }
 }
 
-/// Writes the outcome of a fix: the diff for JSON, the audit of the
-/// resulting lock file otherwise.
+/// Human output describes the remediation attempt; only machine formats
+/// include the report data.
 fn write(
     output: &Output<'_>,
     session: &Session,
@@ -744,8 +749,13 @@ fn write(
     lock_file: &LockFile,
 ) -> miette::Result<()> {
     let policy = &session.policy.policy;
-    if output.args.format() != Format::Json {
-        return output.write(report, policy);
+    match output.args.format() {
+        Format::Table => {
+            output.write_notices(report, policy);
+            return Ok(());
+        }
+        Format::Sarif => return output.write(report, policy),
+        Format::Json => {}
     }
     let json = fix_json(
         &session.workspace,

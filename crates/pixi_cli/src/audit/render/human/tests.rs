@@ -135,7 +135,6 @@ fn options(width: usize) -> Options {
         colors: false,
         hyperlinks: false,
         all: false,
-        after_fix: false,
     }
 }
 
