@@ -835,7 +835,9 @@ PROMPT_COMMAND=record_activation
     master, slave = pty.openpty()
     try:
         subprocess.run(
-            [pixi, "shell", "--frozen", "--no-install", "--manifest-path", tmp_pixi_workspace],
+            # Pixi prefers its parent shell over $SHELL. Keep bash as its
+            # parent even when pytest itself was started from another shell.
+            ["/bin/bash", "-c", '"$@"; exit $?', "bash", pixi, "shell", "--frozen", "--no-install"],
             cwd=tmp_pixi_workspace,
             env=os.environ
             | {"CONDA_OVERRIDE_CUDA": "", "SHELL": "/bin/bash", "HOME": str(home), "TERM": "dumb"},
