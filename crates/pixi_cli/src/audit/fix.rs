@@ -43,7 +43,8 @@ use super::{
 /// rule covers, also below the failure threshold and for vulnerabilities
 /// without an EPSS percentile. By default, solves once with temporary
 /// constraints without editing the manifest. With `--upgrade`, may also
-/// upgrade manifest requirements. Nothing is installed. Audits the
+/// upgrade manifest requirements. PyPI source resolution can use a temporary
+/// build environment, without installing into project environments. Audits the
 /// whole result. The lock file is replaced only when the result resolves at
 /// least one vulnerability, introduces none, keeps every package audited,
 /// and is audited completely. Run `pixi install` afterwards. The
@@ -54,8 +55,8 @@ use super::{
 /// applied, or when no fix could be applied safely.
 #[derive(Debug, Parser)]
 pub struct Args {
-    /// Allow manifest upgrades: first affected direct dependencies, then all
-    /// upgradable dependencies if the targeted attempt cannot produce a safe fix.
+    /// Allow manifest upgrades if current requirements block a fix: first
+    /// affected direct dependencies, then all upgradable dependencies if needed.
     #[arg(long)]
     pub upgrade: bool,
 
@@ -550,61 +551,83 @@ async fn run(
     let workspace = edits
         .as_ref()
         .map_or(workspace, |(edited, _)| edited.workspace());
-    let plan = pixi_audit::remediation::plan(&targets, &manifest_requirements(workspace));
-    if plan.constraints.is_empty() {
-        return Ok(FixOutcome::Rejected(FixRejected::Blocked(plan.blockers)));
-    }
-    for blocker in &plan.blockers {
-        tracing::warn!("cannot fix: {}", sanitize(&blocker.to_string()));
-    }
-    let planned: BTreeSet<PackageName> = plan
-        .constraints
-        .iter()
-        .map(|constraint| match constraint {
-            TemporaryConstraint::Conda { name, .. } => PackageName::Conda(name.clone()),
-            TemporaryConstraint::Pypi { name, .. } => PackageName::Pypi(name.clone()),
-        })
-        .collect();
+    let requirements = manifest_requirements(workspace);
+    let mut plan = pixi_audit::remediation::plan(&targets, &requirements);
+    let mut retried = false;
+    let candidate = loop {
+        let rejection = if plan.constraints.is_empty() {
+            FixRejected::Blocked(plan.blockers.clone())
+        } else {
+            for blocker in &plan.blockers {
+                tracing::warn!("cannot fix: {}", sanitize(&blocker.to_string()));
+            }
+            eprintln!(
+                "{}{} with temporary constraints: {}",
+                console::style(console::Emoji("i ", "i ")).blue(),
+                match scope {
+                    UpgradeScope::None => "Solving within current manifest requirements",
+                    UpgradeScope::Targeted => "Trying upgrades to affected direct dependencies",
+                    UpgradeScope::All => "Trying upgrades to all direct dependencies",
+                },
+                sanitize(&plan.constraints.iter().join(", "))
+            );
+
+            let (conda, pypi) = workspace_constraints(workspace, &plan.constraints)?;
+            let constrained = workspace
+                .clone()
+                .with_temporary_prefixes()
+                .map_err(|err| {
+                    miette::miette!("could not create temporary resolver prefix: {err}")
+                })?
+                .with_extra_constraints(conda)
+                .with_extra_pypi_constraints(pypi);
+            let progress = pixi_reporters::TopLevelProgress::from_global();
+            let clear_progress = pixi_reporters::TopLevelProgress::clear_when_done(Some(&progress));
+            let solved = constrained
+                .update_lock_file_from_lock_file(
+                    Some(progress.clone()),
+                    UpdateLockFileOptions {
+                        lock_file_usage: LockFileUsage::DryRun,
+                        no_install: false,
+                        upgrade_lock_file_format: false,
+                        max_concurrent_solves: constrained.config().max_concurrent_solves(),
+                    },
+                    preferences.clone(),
+                )
+                .await;
+            drop(clear_progress);
+            match solved {
+                Ok((derived, _)) => break derived.into_lock_file(),
+                Err(err) => FixRejected::Solve(err),
+            }
+        };
+        if retried || !rejection.requirements_block_fix() {
+            return Ok(FixOutcome::Rejected(rejection));
+        }
+        // Relax the failed solve, not unrelated targets that were skipped.
+        let retry_targets: Vec<_> = targets
+            .iter()
+            .copied()
+            .filter(|m| plan.constraints.is_empty() || plan.includes(&m.package.name))
+            .collect();
+        let next = pixi_audit::remediation::plan_candidates(
+            &retry_targets,
+            &requirements,
+            pixi_audit::remediation::UnboundedFix::TryLater,
+        );
+        if next.constraints == plan.constraints || next.constraints.is_empty() {
+            return Ok(FixOutcome::Rejected(rejection));
+        }
+        eprintln!(
+            "Exact reported fixes could not be solved together. Trying later releases for fixes without a range; the candidate lock file must pass re-audit."
+        );
+        retried = true;
+        plan = next;
+    };
     let targets: Vec<&Match> = targets
         .into_iter()
-        .filter(|m| planned.contains(&m.package.name))
+        .filter(|m| plan.includes(&m.package.name))
         .collect();
-    eprintln!(
-        "{}{} with temporary constraints: {}",
-        console::style(console::Emoji("i ", "i ")).blue(),
-        match scope {
-            UpgradeScope::None => "Solving within current manifest requirements",
-            UpgradeScope::Targeted => "Trying upgrades to affected direct dependencies",
-            UpgradeScope::All => "Trying upgrades to all direct dependencies",
-        },
-        sanitize(&plan.constraints.iter().join(", "))
-    );
-
-    let (conda, pypi) = workspace_constraints(workspace, &plan.constraints)?;
-    let constrained = workspace
-        .clone()
-        .with_extra_constraints(conda)
-        .with_extra_pypi_constraints(pypi);
-    let progress = pixi_reporters::TopLevelProgress::from_global();
-    let clear_progress = pixi_reporters::TopLevelProgress::clear_when_done(Some(&progress));
-    let solved = constrained
-        .update_lock_file_from_lock_file(
-            Some(progress.clone()),
-            UpdateLockFileOptions {
-                lock_file_usage: LockFileUsage::DryRun,
-                no_install: true,
-                upgrade_lock_file_format: false,
-                max_concurrent_solves: constrained.config().max_concurrent_solves(),
-            },
-            preferences,
-        )
-        .await;
-    drop(clear_progress);
-    let candidate = match solved {
-        Ok((derived, _)) => derived.into_lock_file(),
-        Err(err) => return Ok(FixOutcome::Rejected(FixRejected::Solve(err))),
-    };
-
     let manifest = if let Some((mut edited, pending)) = edits.take() {
         for update in pending {
             edited.finish_dependency_update(update, &candidate)?;
@@ -876,17 +899,27 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
         state: ReportState::Current,
     };
 
-    let scope = if args.upgrade {
-        UpgradeScope::Targeted
-    } else {
-        UpgradeScope::None
-    };
-    let mut outcome = run(&session, &auditor, &baseline, selection, scope).await?;
+    let mut outcome = run(&session, &auditor, &baseline, selection, UpgradeScope::None).await?;
     if args.upgrade
-        && matches!(&outcome, FixOutcome::Rejected(reason) if reason.try_broader_upgrade())
+        && matches!(&outcome, FixOutcome::Rejected(reason) if reason.requirements_block_fix())
     {
-        eprintln!("Targeted upgrade could not produce a verified fix; trying all dependencies.");
-        outcome = run(&session, &auditor, &baseline, selection, UpgradeScope::All).await?;
+        eprintln!(
+            "Current requirements block the fix; trying upgrades to affected direct dependencies."
+        );
+        outcome = run(
+            &session,
+            &auditor,
+            &baseline,
+            selection,
+            UpgradeScope::Targeted,
+        )
+        .await?;
+        if matches!(&outcome, FixOutcome::Rejected(reason) if reason.try_broader_upgrade()) {
+            eprintln!(
+                "Targeted upgrade could not produce a verified fix; trying all dependencies."
+            );
+            outcome = run(&session, &auditor, &baseline, selection, UpgradeScope::All).await?;
+        }
     }
     match outcome {
         FixOutcome::NothingToFix => {

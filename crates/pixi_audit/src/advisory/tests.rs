@@ -73,13 +73,11 @@ fn basilisk_fix_doc(conda_publication: &str) -> OsvVulnerability {
                     "applicability": "evaluated",
                     "comparator": "conda",
                     "matcher_version": "nvd_cpe@3",
-                    "fix_version": "2.8.2",
-                    "conda_publication": conda_publication,
                     "reported_fixes": [{
                         "source_kind": "nvd",
                         "source_advisory_id": "CVE-2026-50219",
-                        "reported_fix": "9.9.9",
-                        "conda_publication": "published"
+                        "reported_fix": "2.8.2",
+                        "conda_publication": conda_publication
                     }]
                 }
             }
@@ -508,7 +506,7 @@ fn pnpm_shaped_doc() -> OsvVulnerability {
                     "fix_version": "11.4.0",
                     "matcher_version": "v8",
                     "matched_identity": {"kind": "purl", "value": "pkg:npm/pnpm"},
-                    "reported_fixes": []
+                    "reported_fixes": [{"source_kind":"nvd","reported_fix":"11.4.0","conda_publication":"not_published"}]
                 }}
             }
         ]
@@ -658,8 +656,7 @@ fn cpe_identity_admits_no_cross_ecosystem_fixes() {
 fn cpe_identity_keeps_basilisk_project_fix() {
     let doc = libpq_shaped_doc(serde_json::json!({
         "applicability": "evaluated",
-        "fix_version": "16.1",
-        "conda_publication": "not_published",
+        "reported_fixes": [{"source_kind":"nvd","reported_fix":"16.1","conda_publication":"not_published"}],
         "matched_identity": {"kind": "cpe", "value": "cpe:2.3:a:postgresql:postgresql:*:*:*:*:*:*:*:*"}
     }));
     let FixedVersions {
@@ -914,7 +911,7 @@ fn merged_form_keeps_fix_metadata_top_level_and_tolerates_null_comparator() {
         ],
         "fix_version": "16.1",
         "conda_publication": "not_published",
-        "reported_fixes": []
+        "reported_fixes": [{"source_kind":"nvd","reported_fix":"16.1","conda_publication":"not_published"}]
     }));
     assert_eq!(
         basilisk_match(&doc, &conda_name("libpq"), "conda-forge"),

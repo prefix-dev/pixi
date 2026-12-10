@@ -126,8 +126,7 @@ fn vuln_doc_with_basilisk_upstream_release() -> serde_json::Value {
             "package": {"ecosystem": "conda-forge", "name": "openssl"},
             "versions": ["3.1.0"],
             "database_specific": {"basilisk": {
-                "fix_version": "3.1.1",
-                "conda_publication": "not_published"
+                "reported_fixes": [{"source_kind":"nvd","reported_fix":"3.1.1","conda_publication":"not_published"}]
             }}
         }]
     })

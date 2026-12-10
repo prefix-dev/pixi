@@ -684,8 +684,7 @@ pub enum RangeSource {
     Ecosystem,
     /// An OSV `SEMVER` range.
     Semver,
-    /// Basilisk's fix metadata for a release with a conda-forge build: every
-    /// version before the fix is affected.
+    /// A published conda-forge fix, optionally paired with its source interval.
     BasiliskFix,
 }
 
@@ -694,6 +693,7 @@ pub enum RangeSource {
 #[serde(rename_all = "kebab-case")]
 pub enum RangeEvent {
     Introduced(String),
+    IntroducedAfter(String),
     Fixed(String),
     LastAffected(String),
 }
