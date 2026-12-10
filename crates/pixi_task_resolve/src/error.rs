@@ -1,3 +1,11 @@
+//! Why a task name or its arguments do not resolve.
+//!
+//! These errors describe a problem with what the user asked for, in terms
+//! they can act on: their messages and help name the task, the environments
+//! and the arguments involved. They hold names and rendered values, never
+//! references into the manifest, so they outlive the resolution that raised
+//! them.
+
 use std::fmt::{Display, Formatter};
 
 use fancy_display::FancyDisplay;
@@ -8,9 +16,11 @@ use thiserror::Error;
 
 use pixi_manifest::{EnvironmentName, PixiPlatformName, TaskName};
 
+/// No environment that a search looked at defines the task.
 #[derive(Debug, Error, Diagnostic)]
 #[error("could not find the task '{0}'", task_name.fancy_display())]
 pub struct MissingTaskError {
+    /// The task that was asked for.
     pub task_name: TaskName,
 }
 
@@ -19,6 +29,7 @@ pub struct MissingTaskError {
 /// don't apply to the selected platform / this machine.
 #[derive(Debug, Error)]
 pub struct UnrunnableTaskError {
+    /// The task that was asked for.
     pub task_name: TaskName,
     /// Environments that define the task, for any of their platforms.
     pub environments: Vec<EnvironmentName>,
@@ -60,10 +71,14 @@ impl Diagnostic for UnrunnableTaskError {
     }
 }
 
-// TODO: We should make this error much better
+/// More than one environment defines the task differently, and nothing
+/// chose between them. Its help lists the environments and how to pick one
+/// with `--environment`.
 #[derive(Debug, Error)]
 pub struct AmbiguousTaskError {
+    /// The task that was asked for.
     pub task_name: TaskName,
+    /// Every environment that defines the task; at least two.
     pub environments: Vec<EnvironmentName>,
 }
 
@@ -89,10 +104,14 @@ impl Diagnostic for AmbiguousTaskError {
     }
 }
 
+/// A typed argument of a task received no value and has no default.
 #[derive(Debug, Error)]
 pub struct MissingArgError {
+    /// The argument's name.
     pub arg: String,
+    /// The task that declares the argument.
     pub task: String,
+    /// The values the argument accepts, comma-separated, when it limits them.
     pub choices: Option<String>,
 }
 
@@ -111,11 +130,16 @@ impl Display for MissingArgError {
     }
 }
 
+/// A typed argument received a value outside the `choices` it declares.
 #[derive(Debug, Error)]
 pub struct InvalidArgValueError {
+    /// The argument's name.
     pub arg: String,
+    /// The task that declares the argument.
     pub task: String,
+    /// The value it received.
     pub value: String,
+    /// The values the argument accepts, comma-separated.
     pub choices: String,
 }
 

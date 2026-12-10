@@ -7342,7 +7342,6 @@ dependencies = [
  "assert_matches",
  "crossbeam-channel",
  "deno_task_shell",
- "fancy_display",
  "fs-err",
  "itertools 0.15.0",
  "miette 7.6.0",
@@ -7351,20 +7350,38 @@ dependencies = [
  "pixi_glob",
  "pixi_manifest",
  "pixi_progress",
+ "pixi_task_resolve",
  "pixi_task_runner",
  "pixi_utils",
- "rattler_conda_types",
  "rattler_lock",
  "rayon",
  "serde",
  "serde_json",
- "shlex",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
  "uv-threads",
  "xxhash-rust",
+]
+
+[[package]]
+name = "pixi_task_resolve"
+version = "0.1.0"
+dependencies = [
+ "assert_matches",
+ "fancy_display",
+ "indexmap 2.14.2",
+ "itertools 0.15.0",
+ "miette 7.6.0",
+ "pixi_consts",
+ "pixi_manifest",
+ "pixi_task_runner",
+ "rattler_conda_types",
+ "shlex",
+ "thiserror 2.0.21",
+ "tokio",
+ "tracing",
 ]
 
 [[package]]
