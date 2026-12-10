@@ -15,7 +15,7 @@ pixi audit fix [OPTIONS]
 
 ## Options
 - <a id="arg---upgrade" href="#arg---upgrade">`--upgrade`</a>
-:  Allow manifest upgrades: first affected direct dependencies, then all upgradable dependencies if the targeted attempt cannot produce a safe fix
+:  Allow manifest upgrades if current requirements block a fix: first affected direct dependencies, then all upgradable dependencies if needed
 - <a id="arg---dry-run" href="#arg---dry-run">`--dry-run`</a>
 :  Show the verified manifest and lock file changes without writing either file
 - <a id="arg---min-percentile" href="#arg---min-percentile">`--min-percentile <PERCENTILE>`</a>
@@ -40,7 +40,7 @@ pixi audit fix [OPTIONS]
 ## Description
 Update the lock file to fixed releases of vulnerable packages.
 
-Without `--min-percentile`, attempts every available fix that no ignore rule covers, also below the failure threshold and for vulnerabilities without an EPSS percentile. By default, solves once with temporary constraints without editing the manifest. With `--upgrade`, may also upgrade manifest requirements. Nothing is installed. Audits the whole result. The lock file is replaced only when the result resolves at least one vulnerability, introduces none, keeps every package audited, and is audited completely. Run `pixi install` afterwards. The constraints are not saved, so a later unconstrained solve can select an affected release again. Covers every environment and platform.
+Without `--min-percentile`, attempts every available fix that no ignore rule covers, also below the failure threshold and for vulnerabilities without an EPSS percentile. By default, solves once with temporary constraints without editing the manifest. With `--upgrade`, may also upgrade manifest requirements. PyPI source resolution can use a temporary build environment, without installing into project environments. Audits the whole result. The lock file is replaced only when the result resolves at least one vulnerability, introduces none, keeps every package audited, and is audited completely. Run `pixi install` afterwards. The constraints are not saved, so a later unconstrained solve can select an affected release again. Covers every environment and platform.
 
 Exits with 1 when the audit policy fails afterwards, even if fixes were applied, or when no fix could be applied safely.
 

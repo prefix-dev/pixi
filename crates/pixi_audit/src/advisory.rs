@@ -13,8 +13,11 @@ use crate::{
 
 #[derive(Debug, Deserialize)]
 struct BasiliskFixMetadata {
-    fix_version: String,
+    reported_fix: String,
     conda_publication: CondaForgeBuild,
+    source_kind: String,
+    source_range: Option<serde_json::Value>,
+    source_event_index: Option<usize>,
 }
 
 /// The `basilisk` block of an affected entry's `database_specific`.
@@ -22,9 +25,61 @@ fn basilisk_block(database_specific: Option<&serde_json::Value>) -> Option<&serd
     database_specific?.get("basilisk")
 }
 
-fn basilisk_fix_metadata(block: &serde_json::Value) -> Option<BasiliskFixMetadata> {
-    let metadata: BasiliskFixMetadata = serde_json::from_value(block.clone()).ok()?;
-    (!metadata.fix_version.trim().is_empty()).then_some(metadata)
+fn reported_fixes(affected: &OsvAffected) -> impl Iterator<Item = BasiliskFixMetadata> {
+    basilisk_block(affected.database_specific.as_ref())
+        .and_then(|b| b.get("reported_fixes"))
+        .and_then(|v| v.as_array())
+        .into_iter()
+        .flatten()
+        .filter_map(|v| serde_json::from_value::<BasiliskFixMetadata>(v.clone()).ok())
+        .filter(|f| !f.reported_fix.trim().is_empty() && f.is_release())
+}
+
+impl BasiliskFixMetadata {
+    fn is_release(&self) -> bool {
+        match self.source_kind.as_str() {
+            "nvd" => true,
+            "osv" => self
+                .source_range
+                .as_ref()
+                .and_then(|r| r["type"].as_str())
+                .is_some_and(|t| matches!(t, "ECOSYSTEM" | "SEMVER")),
+            _ => false,
+        }
+    }
+
+    /// Only pair a fix with its own start. Without a usable start, the fix
+    /// is an exact candidate, not an interval covering all earlier versions.
+    fn start(&self) -> Option<RangeEvent> {
+        let range = self.source_range.as_ref()?;
+        match self.source_kind.as_str() {
+            "nvd" if range["versionEndExcluding"].as_str()? == self.reported_fix => {
+                if let Some(start) = range["versionStartIncluding"].as_str() {
+                    Some(RangeEvent::Introduced(start.into()))
+                } else if let Some(start) = range["versionStartExcluding"].as_str() {
+                    Some(RangeEvent::IntroducedAfter(start.into()))
+                } else {
+                    // A wildcard CPE with only an exclusive upper bound is
+                    // an interval, unlike a bare reported_fix without a range.
+                    let cpe = range["criteria"].as_str()?;
+                    (!cpe.contains('\\')
+                        && cpe.starts_with("cpe:2.3:")
+                        && cpe.split(':').nth(5) == Some("*"))
+                    .then(|| RangeEvent::Introduced("0".into()))
+                }
+            }
+            "osv" => {
+                let events = range["events"].as_array()?;
+                let index = self.source_event_index?;
+                if events.get(index)?["fixed"].as_str()? != self.reported_fix {
+                    return None;
+                }
+                let start = events.get(index.checked_sub(1)?)?["introduced"].as_str()?;
+                Some(RangeEvent::Introduced(start.into()))
+            }
+            _ => None,
+        }
+    }
 }
 
 /// How basilisk matched an advisory to the queried conda-forge package.
@@ -299,16 +354,11 @@ pub(crate) fn fixed_versions(
             }
         }
 
-        if is_explicit_conda_forge_match(affected, package, ecosystem)
-            && let Some(metadata) =
-                basilisk_block(affected.database_specific.as_ref()).and_then(basilisk_fix_metadata)
-        {
-            // A CPE-matched fix is the project's own release; only a
-            // conda-forge build makes it a fixed version here.
-            match metadata.conda_publication {
-                CondaForgeBuild::Available => fixes.push_same_ecosystem(&metadata.fix_version),
-                conda_forge_build => {
-                    fixes.push_upstream_release(&metadata.fix_version, conda_forge_build)
+        if is_explicit_conda_forge_match(affected, package, ecosystem) {
+            for metadata in reported_fixes(affected) {
+                match metadata.conda_publication {
+                    CondaForgeBuild::Available => fixes.push_same_ecosystem(&metadata.reported_fix),
+                    state => fixes.push_upstream_release(&metadata.reported_fix, state),
                 }
             }
         }
@@ -366,18 +416,20 @@ pub(crate) fn evidence(
             evidence.ranges.push(AffectedRange { source, events });
         }
         evidence.versions.extend(affected.versions.iter().cloned());
-        if is_explicit_conda_forge_match(affected, package, ecosystem)
-            && let Some(metadata) =
-                basilisk_block(affected.database_specific.as_ref()).and_then(basilisk_fix_metadata)
-            && metadata.conda_publication == CondaForgeBuild::Available
-        {
-            evidence.ranges.push(AffectedRange {
-                source: RangeSource::BasiliskFix,
-                events: vec![
-                    RangeEvent::Introduced("0".to_string()),
-                    RangeEvent::Fixed(metadata.fix_version),
-                ],
-            });
+        if is_explicit_conda_forge_match(affected, package, ecosystem) {
+            for fix in reported_fixes(affected)
+                .filter(|f| f.conda_publication == CondaForgeBuild::Available)
+            {
+                let events = fix
+                    .start()
+                    .into_iter()
+                    .chain([RangeEvent::Fixed(fix.reported_fix)])
+                    .collect();
+                evidence.ranges.push(AffectedRange {
+                    source: RangeSource::BasiliskFix,
+                    events,
+                });
+            }
         }
     }
     evidence

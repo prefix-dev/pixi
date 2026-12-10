@@ -151,9 +151,38 @@ pub struct RemediationPlan {
     pub blockers: Vec<PlanBlocker>,
 }
 
+impl RemediationPlan {
+    pub fn includes(&self, package: &PackageName) -> bool {
+        self.constraints
+            .iter()
+            .any(|constraint| match (constraint, package) {
+                (TemporaryConstraint::Conda { name, .. }, PackageName::Conda(n)) => name == n,
+                (TemporaryConstraint::Pypi { name, .. }, PackageName::Pypi(n)) => name == n,
+                _ => false,
+            })
+    }
+}
+
 /// Derives temporary constraints for `targets`, one per package, together
 /// with the blockers of the packages that cannot be constrained.
 pub fn plan(targets: &[&Match], requirements: &[ManifestRequirement]) -> RemediationPlan {
+    plan_candidates(targets, requirements, UnboundedFix::Exact)
+}
+
+/// When the source names a fix but gives no usable interval, prefer the
+/// documented release. Later releases are candidates for a verified retry,
+/// not releases the advisory claims are safe.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum UnboundedFix {
+    Exact,
+    TryLater,
+}
+
+pub fn plan_candidates(
+    targets: &[&Match],
+    requirements: &[ManifestRequirement],
+    mode: UnboundedFix,
+) -> RemediationPlan {
     let mut by_package: BTreeMap<&PackageName, Vec<&Match>> = BTreeMap::new();
     for vuln_match in targets {
         by_package
@@ -171,19 +200,24 @@ pub fn plan(targets: &[&Match], requirements: &[ManifestRequirement]) -> Remedia
             .collect();
         let advisories = advisory_ids(&findings);
         let result = match package {
-            PackageName::Conda(name) => {
-                plan_package::<CondaVersion>(package, &findings, &requirement_specs, Shape::Union)
-                    .map(|components| TemporaryConstraint::Conda {
-                        name: name.clone(),
-                        version: conda_spec(&components),
-                        advisories,
-                    })
-            }
+            PackageName::Conda(name) => plan_package::<CondaVersion>(
+                package,
+                &findings,
+                &requirement_specs,
+                Shape::Union,
+                mode,
+            )
+            .map(|components| TemporaryConstraint::Conda {
+                name: name.clone(),
+                version: conda_spec(&components),
+                advisories,
+            }),
             PackageName::Pypi(name) => plan_package::<PypiVersion>(
                 package,
                 &findings,
                 &requirement_specs,
                 Shape::SingleRange,
+                mode,
             )
             .map(|components| TemporaryConstraint::Pypi {
                 name: name.clone(),
@@ -299,6 +333,7 @@ fn pypi_requirement(specifier: &VersionSpecifier) -> Option<IntervalSet<PypiVers
 /// What one advisory record says, in versions of one ecosystem.
 struct Interpretation<V> {
     affected: IntervalSet<V>,
+    exact_fixes: Vec<V>,
     /// Lower bounds of the versions after a documented boundary: `[fixed`,
     /// or `(last_affected`, after which the record reports no affected
     /// version.
@@ -316,9 +351,16 @@ fn parse<V: FromStr>(version: &str) -> Result<V, String> {
 fn interpret<V: EcosystemVersion>(
     evidence: &AdvisoryEvidence,
 ) -> Result<Interpretation<V>, String> {
+    let mut exact_fixes = Vec::new();
     let mut intervals = Vec::new();
     let mut fix_boundaries = Vec::new();
     for range in &evidence.ranges {
+        if matches!(range.source, crate::report::RangeSource::BasiliskFix)
+            && let [RangeEvent::Fixed(version)] = range.events.as_slice()
+        {
+            exact_fixes.push(parse::<V>(version)?);
+            continue;
+        }
         let mut events = Vec::with_capacity(range.events.len());
         for event in &range.events {
             let (kind, version) = match event {
@@ -326,6 +368,7 @@ fn interpret<V: EcosystemVersion>(
                     (EventKind::Introduced, None)
                 }
                 RangeEvent::Introduced(version) => (EventKind::Introduced, Some(version)),
+                RangeEvent::IntroducedAfter(version) => (EventKind::IntroducedAfter, Some(version)),
                 RangeEvent::Fixed(version) => (EventKind::Fixed, Some(version)),
                 RangeEvent::LastAffected(version) => (EventKind::LastAffected, Some(version)),
             };
@@ -343,6 +386,9 @@ fn interpret<V: EcosystemVersion>(
                     if open.is_none() {
                         open = Some(version.map_or(Bound::Unbounded, Bound::Included));
                     }
+                }
+                (EventKind::IntroducedAfter, Some(version)) => {
+                    open = Some(Bound::Excluded(version));
                 }
                 (EventKind::Fixed, Some(version)) => {
                     fix_boundaries.push(Bound::Included(version.clone()));
@@ -362,7 +408,7 @@ fn interpret<V: EcosystemVersion>(
                         });
                     }
                 }
-                (EventKind::Fixed | EventKind::LastAffected, None) => {
+                (EventKind::IntroducedAfter | EventKind::Fixed | EventKind::LastAffected, None) => {
                     unreachable!("only introduced events can be unversioned")
                 }
             }
@@ -384,6 +430,7 @@ fn interpret<V: EcosystemVersion>(
     }
     Ok(Interpretation {
         affected,
+        exact_fixes,
         fix_boundaries,
     })
 }
@@ -391,6 +438,7 @@ fn interpret<V: EcosystemVersion>(
 #[derive(Debug, Clone, Copy)]
 enum EventKind {
     Introduced,
+    IntroducedAfter,
     Fixed,
     LastAffected,
 }
@@ -402,11 +450,13 @@ fn plan_package<V: EcosystemVersion>(
     findings: &[&Match],
     requirement_specs: &[&str],
     shape: Shape,
+    mode: UnboundedFix,
 ) -> Result<Vec<Component<V>>, Vec<PlanBlocker>> {
     let mut blockers = Vec::new();
     let mut affected = IntervalSet::<V>::empty();
     // The documented fixes of each finding, across its records.
     let mut fixes_per_finding: Vec<Vec<Bound<V>>> = Vec::with_capacity(findings.len());
+    let mut exact_candidates = IntervalSet::empty();
     for finding in findings {
         if finding.match_confidence == MatchConfidence::VersionUnbounded {
             blockers.push(PlanBlocker::VersionUnbounded {
@@ -432,10 +482,24 @@ fn plan_package<V: EcosystemVersion>(
             }
         };
         let mut fix_boundaries = Vec::new();
+        let mut has_exact = false;
         let blocked_before = blockers.len();
         for evidence in &finding.advisories {
             match interpret::<V>(evidence) {
                 Ok(interpretation) => {
+                    for version in interpretation.exact_fixes {
+                        if locked.as_ref().is_some_and(|locked| version > *locked) {
+                            let candidates = match mode {
+                                UnboundedFix::Exact => IntervalSet::point(version),
+                                UnboundedFix::TryLater => IntervalSet::from_intervals([Interval {
+                                    lo: Bound::Included(version),
+                                    hi: Bound::Unbounded,
+                                }]),
+                            };
+                            exact_candidates = exact_candidates.union(&candidates);
+                            has_exact = true;
+                        }
+                    }
                     affected = affected.union(&interpretation.affected);
                     // Only a fix after the locked version fixes it: the fix
                     // of an older release branch would be a downgrade.
@@ -456,7 +520,7 @@ fn plan_package<V: EcosystemVersion>(
                 }),
             }
         }
-        if fix_boundaries.is_empty() && blockers.len() == blocked_before {
+        if !has_exact && fix_boundaries.is_empty() && blockers.len() == blocked_before {
             blockers.push(PlanBlocker::NoFixedRelease {
                 package: package.clone(),
                 version: finding.package.version.clone(),
@@ -474,8 +538,8 @@ fn plan_package<V: EcosystemVersion>(
     // every such fix, or merely not mentioned, are not remediation. Ranges
     // stay separate per release branch, so findings locked on different
     // branches can each move to the fix of their own branch.
-    let justified: Vec<Component<V>> = affected
-        .complement()
+    let allowed = affected.complement();
+    let justified = allowed
         .components()
         .into_iter()
         .filter(|component| {
@@ -485,7 +549,10 @@ fn plan_package<V: EcosystemVersion>(
                     .any(|fix| ranges::cmp_lo(fix, &component.lo).is_le())
             })
         })
-        .collect();
+        .fold(exact_candidates.intersect(&allowed), |set, component| {
+            set.union(&component.as_set())
+        })
+        .components();
     if justified.is_empty() {
         return Err(vec![PlanBlocker::NoSafeRelease {
             package: package.clone(),
@@ -551,6 +618,11 @@ fn conda_spec(components: &[Component<CondaVersion>]) -> VersionSpec {
         components
             .iter()
             .map(|component| {
+                if let (Bound::Included(lo), Bound::Included(hi)) = (&component.lo, &component.hi)
+                    && lo == hi
+                {
+                    return VersionSpec::Exact(EqualityOperator::Equals, lo.clone());
+                }
                 let mut parts = Vec::new();
                 match &component.lo {
                     Bound::Included(version) => {

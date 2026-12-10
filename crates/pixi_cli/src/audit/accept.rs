@@ -222,6 +222,7 @@ fn interactive_review(
         eprintln!("No matching policy failures without a known fix.");
         return Ok(vec![]);
     }
+    eprintln!("Use ↑/↓ to move, Space to toggle, Enter to continue, or Esc to cancel.");
     let Some(selected) = MultiSelect::new()
         .with_prompt("Select risks to accept until fixed")
         .items(rules.iter().map(|r| sanitize(&r.to_string())))

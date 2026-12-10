@@ -507,6 +507,22 @@ async fn fix_applies_only_verified_improvements() {
     assert!(lock.contains_match_spec("default", platform, "openssl ==3.1.1"));
     assert!(lock.contains_match_spec("other", platform, "zlib ==1.3"));
 
+    // Permission to upgrade must not discard the verified lockfile-only
+    // update, even when its policy verdict is a failure.
+    fs_err::write(
+        workspace.pixi.workspace_path().join("pixi.lock"),
+        &original_lock,
+    )
+    .unwrap();
+    let upgrade_err = audit(&workspace.pixi, &partial.url, &["fix", "--upgrade"])
+        .await
+        .expect_err("the same unfixable finding still fails the policy");
+    assert_eq!(upgrade_err.to_string(), err.to_string());
+    assert_eq!(
+        snapshot(&workspace.pixi),
+        (manifest.clone(), lock_after.clone())
+    );
+
     // Nothing left to fix: the lock file stays as it is.
     let fixable = audit_services(
         &[("openssl==3.1.0", &["BSLK-1"])],

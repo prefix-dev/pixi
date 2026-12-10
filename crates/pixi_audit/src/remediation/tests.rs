@@ -137,6 +137,72 @@ fn a_single_fix_becomes_a_lower_bound() {
 }
 
 #[test]
+fn basilisk_branch_fixes_constrain_the_solver() {
+    use serde_json::json;
+    let package = conda("openssl");
+    let fixes = [("3.6.0", "3.6.5"), ("4.0.0", "4.0.3")].map(|(start, end)| {
+        json!({
+            "source_kind": "nvd", "reported_fix": end, "conda_publication": "published",
+            "source_range": {"versionStartIncluding": start, "versionEndExcluding": end}
+        })
+    });
+    let check = |fixes: serde_json::Value, locked, spec| {
+        let doc = serde_json::from_value(json!({"id":"CVE-2026-35189", "affected":[{
+            "package":{"name":"openssl", "ecosystem":"conda-forge"},
+            "database_specific":{"basilisk":{"reported_fixes": fixes}}
+        }]}))
+        .unwrap();
+        let evidence = crate::advisory::evidence(&doc, &package, "conda-forge");
+        planned(
+            vec![finding(package.clone(), locked, vec![evidence])],
+            &[requirement(package.clone(), spec)],
+        )
+    };
+    assert_eq!(
+        check(json!(fixes), "3.6.3", "<4"),
+        "openssl >=3.6.5,<4.0.0|>=4.0.3"
+    );
+    assert_eq!(check(json!(fixes), "4.0.2", "*"), "openssl >=4.0.3");
+    let mut no_range = json!(fixes);
+    for fix in no_range.as_array_mut().unwrap() {
+        fix.as_object_mut().unwrap().remove("source_range");
+    }
+    assert_eq!(check(no_range, "3.6.3", "<4"), "openssl ==3.6.5|==4.0.3");
+}
+
+#[test]
+fn sqlite_upper_bound_and_missing_range_are_distinct() {
+    use serde_json::json;
+    let package = conda("libsqlite");
+    for (range, first) in [
+        (
+            Some(
+                json!({"criteria": "cpe:2.3:a:sqlite:sqlite:*:*:*:*:*:*:*:*", "versionEndExcluding":"3.54.0"}),
+            ),
+            "libsqlite >=3.54.0",
+        ),
+        (None, "libsqlite ==3.54.0"),
+    ] {
+        let doc = serde_json::from_value(json!({"id":"CVE-1", "affected":[{
+            "package":{"name":"libsqlite", "ecosystem":"conda-forge"},
+            "database_specific":{"basilisk":{"reported_fixes":[{
+                "source_kind":"nvd", "reported_fix":"3.54.0", "conda_publication":"published", "source_range":range
+            }]}}
+        }]})).unwrap();
+        let m = finding(
+            package.clone(),
+            "3.53.3",
+            vec![crate::advisory::evidence(&doc, &package, "conda-forge")],
+        );
+        assert_eq!(plan(&[&m], &[]).constraints[0].to_string(), first);
+        assert_eq!(
+            plan_candidates(&[&m], &[], UnboundedFix::TryLater).constraints[0].to_string(),
+            "libsqlite >=3.54.0"
+        );
+    }
+}
+
+#[test]
 fn release_branches_stay_separate() {
     // Conda can express both safe ranges; PEP 440 gets the highest one.
     assert_eq!(
