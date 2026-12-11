@@ -245,7 +245,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     }
 
     if packages_to_output.is_empty() && !args.json {
-        miette::bail!(
+        println!(
             "no packages found in '{}' environment for '{}' platform",
             environment.name(),
             selected_platform,
