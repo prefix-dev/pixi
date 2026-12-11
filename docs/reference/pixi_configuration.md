@@ -369,12 +369,26 @@ Now `proxy-config` table supports the following options:
 
 ### `package-cache`
 
-Pixi searches these layers in order before its own conda package cache, including for offline solves and `pixi exec`.
+#### Validation
+
+The default, `"skip"`, checks the package directory and its `index.json` but not individual files.
+Use `"fast"` to check that files exist or `"full"` to also verify their hashes.
+Each layer inherits this setting unless it sets its own `validation`.
 
 ```toml
 [package-cache]
-validation = "skip" # default; use "fast" to check files or "full" to also verify hashes
+validation = "full"
+```
 
+```shell
+pixi config set package-cache.validation full
+```
+
+#### Cache layers
+
+Pixi searches the listed layers in order before its own conda package cache, including for offline solves and `pixi exec`.
+
+```toml
 [[package-cache.layers]]
 path = "/shared/conda/pkgs"
 writable = false
@@ -385,7 +399,6 @@ include = ["pytorch"]
 writable = true
 ```
 
-Each layer inherits `package-cache.validation` unless it sets its own `validation`.
 In this example, Pixi uses `/scratch/team/pkgs` only to read or write `pytorch` packages.
 Other packages skip that layer. Both `include` and `exclude` accept conda match specs; `exclude` takes precedence.
 
@@ -400,7 +413,6 @@ To replace the list from the command line:
 
 ```shell
 pixi config set package-cache.layers '[{"path":"/shared/conda/pkgs","writable":false}]'
-pixi config set package-cache.validation full
 ```
 
 A higher-precedence `layers` list replaces the inherited list. Set it to `[]` to disable inherited layers;
