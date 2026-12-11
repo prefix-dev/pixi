@@ -62,6 +62,52 @@ In order for this workflow to work, you need to set "Allow GitHub Actions to cre
 ![Allow GitHub Actions PRs](../../assets/allow-github-actions-prs-light.png#only-light)
 ![Allow GitHub Actions PRs](../../assets/allow-github-actions-prs-dark.png#only-dark)
 
+## Fixing vulnerabilities
+
+[`pixi audit fix`](../../reference/cli/pixi/audit/fix.md) updates the lock file to fixed releases of vulnerable packages.
+With `--json`, it prints the same diff as `pixi update --json`, plus the vulnerabilities of the previous lock file and whether each was resolved, which `pixi-diff-to-markdown` renders as a table above the dependencies.
+
+```yaml title=".github/workflows/fix-vulnerabilities.yml"
+name: Fix vulnerabilities
+
+permissions:
+  contents: write
+  pull-requests: write
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: 0 5 * * 1
+
+jobs:
+  pixi-audit-fix:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up pixi
+        uses: prefix-dev/setup-pixi@v0.8.3
+        with:
+          run-install: false
+      - name: Fix vulnerabilities
+        run: |
+          set -o pipefail
+          pixi audit fix --json --succeed-on-update | pixi exec pixi-diff-to-markdown >> diff.md # (1)!
+      - name: Create pull request
+        uses: peter-evans/create-pull-request@v7
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: Fix vulnerabilities in pixi lock file
+          title: Fix vulnerabilities in pixi lock file
+          body-path: diff.md
+          branch: pixi-audit-fix
+          base: main
+          labels: pixi
+          delete-branch: true
+          add-paths: pixi.lock
+```
+
+1. `--succeed-on-update` lets the job continue to the pull request when the lock file was updated but some vulnerabilities still fail the audit policy. Without an update, the exit status follows the policy as usual.
+
 ## Triggering CI in automated PRs
 
 In order to prevent accidental recursive GitHub Workflow runs, GitHub decided to not trigger any workflows on automated PRs when using the default `GITHUB_TOKEN`.
