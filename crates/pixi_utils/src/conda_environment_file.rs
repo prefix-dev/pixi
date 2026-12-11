@@ -2,7 +2,7 @@ use itertools::Itertools;
 use miette::{Diagnostic, NamedSource, SourceSpan};
 use pixi_config::Config;
 use rattler_conda_types::{
-    MatchSpec, NamedChannelOrUrl, ParseMatchSpecError, ParseStrictness::Lenient,
+    MatchSpec, MultiChannels, NamedChannelOrUrl, ParseMatchSpecError, ParseStrictness::Lenient,
 };
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -159,7 +159,7 @@ impl CondaEnvFile {
         config: &Config,
     ) -> Result<ParsedDependencies, CondaEnvFileError> {
         // TODO: should we be applying `config.channel_config` for parsed channels too?
-        let mut channels = parse_channels(self.channels().clone());
+        let mut channels = parse_channels(self.channels().clone(), &config.multichannels);
         let (conda_deps, pip_deps, extra_channels) =
             parse_dependencies(self.dependencies().clone())?;
 
@@ -220,10 +220,16 @@ fn parse_dependencies(deps: Vec<CondaEnvDep>) -> Result<ParsedDependencies, Cond
     Ok((conda_deps, pip_deps, picked_up_channels))
 }
 
-fn parse_channels(channels: Vec<NamedChannelOrUrl>) -> Vec<NamedChannelOrUrl> {
+/// Expands `defaults` into the channels conda uses for it, unless
+/// `multichannels` defines it, in which case the name refers to that
+/// multichannel and is kept.
+fn parse_channels(
+    channels: Vec<NamedChannelOrUrl>,
+    multichannels: &MultiChannels,
+) -> Vec<NamedChannelOrUrl> {
     let mut new_channels = vec![];
     for channel in channels {
-        if channel.as_str() == "defaults" {
+        if channel.as_str() == "defaults" && !multichannels.contains("defaults") {
             // https://docs.anaconda.com/free/working-with-conda/reference/default-repositories/#active-default-channels
             new_channels.push(NamedChannelOrUrl::Name("main".to_string()));
             new_channels.push(NamedChannelOrUrl::Name("r".to_string()));
@@ -242,6 +248,33 @@ mod tests {
     use rattler_conda_types::{Channel, ChannelConfig, MatchSpec, ParseStrictness::Strict};
 
     use super::*;
+
+    #[test]
+    fn test_defaults_is_kept_when_configured_as_multichannel() {
+        let channels = vec![
+            NamedChannelOrUrl::from_str("defaults").unwrap(),
+            NamedChannelOrUrl::from_str("conda-forge").unwrap(),
+        ];
+        let names = |channels: Vec<NamedChannelOrUrl>| {
+            channels.iter().map(|c| c.to_string()).collect::<Vec<_>>()
+        };
+
+        // Without a definition `defaults` expands into conda's channels.
+        assert_eq!(
+            names(parse_channels(channels.clone(), &MultiChannels::new())),
+            vec!["main", "r", "msys2", "conda-forge"]
+        );
+
+        // With one it refers to the configured multichannel.
+        let multichannels = MultiChannels::from_iter([(
+            "defaults".to_string(),
+            vec![NamedChannelOrUrl::from_str("https://repo.anaconda.com/pkgs/main").unwrap()],
+        )]);
+        assert_eq!(
+            names(parse_channels(channels, &multichannels)),
+            vec!["defaults", "conda-forge"]
+        );
+    }
 
     #[test]
     fn test_parse_conda_env_file() {
@@ -362,7 +395,7 @@ mod tests {
                 snapshot_name,
                 (
                     parse_dependencies(env_info.dependencies().clone()).unwrap(),
-                    parse_channels(env_info.channels().clone()),
+                    parse_channels(env_info.channels().clone(), &MultiChannels::new()),
                     env_info.name()
                 )
             );

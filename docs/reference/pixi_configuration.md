@@ -363,6 +363,7 @@ A name in `default-channels`, or passed with `--channel` to `pixi exec`, `pixi s
 
 Workspaces don't read these definitions, so a workspace solves the same on every machine.
 Instead, `pixi init` copies the definition of every multichannel that its channels name into the [`multichannels`](pixi_manifest.md#multichannels-optional) table of the new manifest.
+`pixi init --import environment.yml` keeps `defaults` as one multichannel when you define `defaults` here, instead of expanding it into conda's `main`, `r` and `msys2` channels.
 
 When several configuration files define a multichannel with the same name, the later file replaces the whole definition.
 The format is shared with other rattler-based tools, so one `config.toml` can serve them all.
