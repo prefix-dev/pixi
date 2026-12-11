@@ -386,7 +386,7 @@ writable = true
 ```
 
 Use literal absolute paths (`C:\cache\pkgs` on Windows); Pixi does not expand `~` or environment variables.
-On a cache miss, Pixi tries each matching layer in order:
+On a cache miss, `writable` controls what Pixi does at each matching layer:
 
 - `false`: never write to this layer.
 - `true`: write here or report the error.

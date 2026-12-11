@@ -245,7 +245,7 @@ static CONFIG_OPTION_DESCRIPTIONS: &[ConfigOptionDescription] = &[
     },
     ConfigOptionDescription {
         key: "package-cache",
-        description: "Configuration for the conda package cache. Can be set as a JSON object.",
+        description: "Conda package cache layers and validation. Accepts a JSON object.",
         value_type: "table",
         default: "(empty)",
     },
@@ -257,7 +257,7 @@ static CONFIG_OPTION_DESCRIPTIONS: &[ConfigOptionDescription] = &[
     },
     ConfigOptionDescription {
         key: "package-cache.validation",
-        description: "Default validation for conda package cache entries.",
+        description: "How to validate cached packages unless a layer overrides this setting.",
         value_type: "one of `skip`, `fast`, `full`",
         default: "(unset)",
     },
