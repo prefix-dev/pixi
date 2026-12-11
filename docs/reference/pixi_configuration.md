@@ -399,8 +399,9 @@ include = ["pytorch"]
 writable = true
 ```
 
-In this example, Pixi uses `/scratch/team/pkgs` only to read or write `pytorch` packages.
-Other packages skip that layer. Both `include` and `exclude` accept conda match specs; `exclude` takes precedence.
+`include = ["pytorch"]` matches only the exact conda package name `pytorch`, regardless of version, build, or architecture.
+Pixi skips `/scratch/team/pkgs` for other package names, including `torchvision` and `pytorch-cuda`.
+Both `include` and `exclude` accept conda match specs; `exclude` takes precedence.
 
 Use literal absolute paths (`C:\cache\pkgs` on Windows); Pixi does not expand `~` or environment variables.
 On a cache miss, `writable` controls what Pixi does at each matching layer:
