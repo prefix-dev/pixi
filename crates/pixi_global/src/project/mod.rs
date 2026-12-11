@@ -283,6 +283,9 @@ pub enum InstallEnvironmentError {
     Channel(#[from] ParseChannelError),
 
     #[error(transparent)]
+    MultiChannel(#[from] rattler_conda_types::MultiChannelError),
+
+    #[error(transparent)]
     #[diagnostic(transparent)]
     ExcludeNewer(#[from] ExcludeNewerError),
 
@@ -1149,15 +1152,23 @@ impl Project {
         let environment = self
             .environment(env_name)
             .ok_or_else(|| ManifestError::EnvironmentNotFound(env_name.clone()))?;
-        let channels = environment
+        // Channel names resolve against the multichannels of the global
+        // configuration, e.g. `defaults`.
+        let resolved_channels = environment
             .channels()
             .into_iter()
             .map(|channel| {
-                channel
-                    .clone()
-                    .into_channel(self.config.global_channel_config())
+                channel.clone().into_channel_or_multi_channel(
+                    &self.config.multichannels,
+                    self.config.global_channel_config(),
+                )
             })
             .collect::<Result<Vec<_>, _>>()?;
+        let channels = resolved_channels
+            .iter()
+            .flat_map(|channel| channel.channels())
+            .cloned()
+            .collect::<Vec<_>>();
 
         let exclude_newer = self.resolved_exclude_newer(&environment.channels)?;
 
@@ -1215,10 +1226,7 @@ impl Project {
 
         let command_dispatcher = self.command_dispatcher()?;
 
-        let channels = channels
-            .into_iter()
-            .map(|channel| channel.base_url.clone())
-            .collect::<Vec<_>>();
+        let (channels, multichannels) = pixi_command_dispatcher::split_channels(&resolved_channels);
 
         let build_environment = BuildEnvironment::simple(platform, solve_virtual_packages.to_vec());
 
@@ -1245,7 +1253,7 @@ impl Project {
                 env_name.to_string(),
                 EnvironmentSpec {
                     channels: channels.clone(),
-                    multichannels: Vec::new(),
+                    multichannels: multichannels.clone(),
                     build_environment: build_environment.clone(),
                     variants: variant_config.clone(),
                     exclude_newer: exclude_newer.clone(),
@@ -2398,15 +2406,19 @@ impl Project {
         let pinned_source_spec = checkout.pinned;
 
         // Create the metadata spec
-        let channels = channels
+        let resolved_channels = channels
             .iter()
             .filter_map(|c| {
                 c.channel
                     .clone()
-                    .into_base_url(self.global_channel_config())
+                    .into_channel_or_multi_channel(
+                        &self.config.multichannels,
+                        self.global_channel_config(),
+                    )
                     .ok()
             })
-            .collect();
+            .collect::<Vec<_>>();
+        let (channels, multichannels) = pixi_command_dispatcher::split_channels(&resolved_channels);
         let metadata_spec = BuildBackendMetadataSpec {
             manifest_source: pinned_source_spec.clone(),
             preferred_build_source: None,
@@ -2414,7 +2426,7 @@ impl Project {
                 pinned_source_spec.to_string(),
                 EnvironmentSpec {
                     channels,
-                    multichannels: Vec::new(),
+                    multichannels,
                     build_environment: pixi_command_dispatcher::BuildEnvironment::default(),
                     variants: VariantConfig::default(),
                     exclude_newer,

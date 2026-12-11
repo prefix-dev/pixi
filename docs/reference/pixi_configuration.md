@@ -355,6 +355,7 @@ Configuration for conda channel-mirrors, more info [below](#mirror-configuration
 
 Named groups of channels that are requested as a whole, like conda's `defaults`.
 The channels of a multichannel share a single channel priority tier when solving.
+A name in `default-channels`, or passed with `--channel` to `pixi exec`, `pixi search` and `pixi global install`, refers to the multichannel with that name.
 
 ```toml title="config.toml"
 --8<-- "docs/source_files/pixi_config_tomls/main_config.toml:multichannels"
