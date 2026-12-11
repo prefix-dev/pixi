@@ -699,14 +699,16 @@ pub fn pixi_home() -> Option<PathBuf> {
 /// - If that is not set, the default cache directory of
 ///   [`rattler::default_cache_dir`] is used.
 pub fn get_cache_dir() -> Result<PathBuf, CacheDirError> {
-    resolve_cache_root(&GLOBAL_CACHE_CONFIG)
-        .map(|(path, _)| path)
-        .ok_or(CacheDirError)
+    resolve_cache_root(&GLOBAL_CACHE_CONFIG).map(|(path, _)| path)
 }
 
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
-#[error("could not determine default cache directory")]
-pub struct CacheDirError;
+pub enum CacheDirError {
+    #[error("could not determine default cache directory")]
+    NoDefault,
+    #[error("`{key}` must be an absolute path, got: {}", path.display())]
+    NotAbsolute { key: &'static str, path: PathBuf },
+}
 
 /// A path in the config that cannot be used as configured.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
@@ -1092,11 +1094,19 @@ fn env_var_for(kind: CacheKind) -> &'static str {
     }
 }
 
-/// Read the per-kind path override from the environment, if set.
-fn env_path_for(kind: CacheKind) -> Option<PathBuf> {
-    std::env::var_os(env_var_for(kind))
+/// Read a selected override without requiring the directory to exist.
+fn cache_env_path(key: &'static str) -> Result<Option<PathBuf>, CacheDirError> {
+    std::env::var_os(key)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
+        .map(|path| {
+            if path.is_absolute() {
+                Ok(path)
+            } else {
+                Err(CacheDirError::NotAbsolute { key, path })
+            }
+        })
+        .transpose()
 }
 
 /// Read the netfs-redirect policy from the environment. An unset or
@@ -1121,14 +1131,14 @@ fn resolve_cache_kind_dir(
 ) -> Result<PathBuf, CacheDirError> {
     // Env vars override TOML for per-kind paths. Setting one bypasses the
     // redirect logic for that kind, mirroring the TOML field's semantics.
-    if let Some(p) = env_path_for(kind) {
+    if let Some(p) = cache_env_path(env_var_for(kind))? {
         return Ok(p);
     }
     if let Some(p) = cache_cfg.path_for(kind) {
         return Ok(p.to_path_buf());
     }
 
-    let (base, source) = resolve_cache_root(cache_cfg).ok_or(CacheDirError)?;
+    let (base, source) = resolve_cache_root(cache_cfg)?;
     let pinned = matches!(source, CacheDirSource::UserPinned);
 
     let redirect_mode = env_netfs_redirect().unwrap_or(cache_cfg.netfs_redirect);
@@ -1169,25 +1179,26 @@ fn resolve_cache_kind_dir(
 
 /// Resolve the cache root, consulting (in order): `PIXI_CACHE_DIR`,
 /// `RATTLER_CACHE_DIR`, `[cache.root]` in config, XDG, rattler default.
-fn resolve_cache_root(cache_cfg: &CacheConfig) -> Option<(PathBuf, CacheDirSource)> {
-    if let Ok(dir) = std::env::var("PIXI_CACHE_DIR") {
-        return Some((PathBuf::from(dir), CacheDirSource::UserPinned));
-    }
-    if let Ok(dir) = std::env::var("RATTLER_CACHE_DIR") {
-        return Some((PathBuf::from(dir), CacheDirSource::UserPinned));
+fn resolve_cache_root(cache_cfg: &CacheConfig) -> Result<(PathBuf, CacheDirSource), CacheDirError> {
+    for key in ["PIXI_CACHE_DIR", "RATTLER_CACHE_DIR"] {
+        if let Some(dir) = cache_env_path(key)? {
+            return Ok((dir, CacheDirSource::UserPinned));
+        }
     }
     if let Some(root) = &cache_cfg.root {
-        return Some((root.clone(), CacheDirSource::UserPinned));
+        return Ok((root.clone(), CacheDirSource::UserPinned));
     }
     if let Some(xdg) = dirs::cache_dir()
         .map(|d| d.join(consts::PIXI_DIR))
         .and_then(|d| d.exists().then_some(d))
     {
-        return Some((xdg, CacheDirSource::Default));
+        return Ok((xdg, CacheDirSource::Default));
     }
     rattler::default_cache_dir()
         .ok()
+        .filter(|p| p.is_absolute())
         .map(|p| (p, CacheDirSource::Default))
+        .ok_or(CacheDirError::NoDefault)
 }
 
 #[derive(Parser, Debug, Default, Clone)]
@@ -3536,16 +3547,11 @@ impl Config {
     }
 
     /// Constructs a [`GatewayBuilder`] with preconfigured settings.
-    pub fn gateway(&self) -> GatewayBuilder {
-        let repodata_cache = self.cache_dir_for(CacheKind::Repodata).unwrap_or_else(|e| {
-            tracing::error!("failed to determine repodata cache directory: {e}");
-            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("./"))
-        });
-
-        Gateway::builder()
-            .with_cache_dir(repodata_cache)
+    pub fn gateway(&self) -> Result<GatewayBuilder, CacheDirError> {
+        Ok(Gateway::builder()
+            .with_cache_dir(self.cache_dir_for(CacheKind::Repodata)?)
             .with_channel_config(self.into())
-            .with_max_concurrent_requests(self.max_concurrent_downloads())
+            .with_max_concurrent_requests(self.max_concurrent_downloads()))
     }
 
     pub fn compute_s3_config(&self) -> HashMap<String, s3_middleware::S3Config> {
@@ -5424,7 +5430,7 @@ UNUSED = "unused"
     }
 
     impl ScopedEnv {
-        fn set(key: &'static str, value: &str) -> Self {
+        fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
             let prev = std::env::var_os(key);
             // SAFETY: tests take NETFS_ENV_LOCK before touching the process env,
             // so no other thread is reading/writing env simultaneously.
@@ -5483,13 +5489,14 @@ UNUSED = "unused"
         let _guard = NETFS_ENV_LOCK.lock().unwrap();
         // Even with force-redirect set, an explicit user pin must win.
         let _force = ScopedEnv::set("PIXI_FORCE_NETFS_REDIRECT", "1");
-        let _pin = ScopedEnv::set("PIXI_CACHE_DIR", "/some/user/path");
+        let root = std::env::temp_dir().join("pinned");
+        let _pin = ScopedEnv::set("PIXI_CACHE_DIR", &root);
         let _rattler = ScopedEnv::unset("RATTLER_CACHE_DIR");
 
         let got = Config::default()
             .cache_dir_for(CacheKind::PypiMapping)
             .unwrap();
-        assert_eq!(got, PathBuf::from("/some/user/path/conda-pypi-mapping"));
+        assert_eq!(got, root.join("conda-pypi-mapping"));
     }
 
     #[test]
@@ -5737,18 +5744,19 @@ UNUSED = "unused"
         // wins and bypasses redirect.
         let _force = ScopedEnv::set("PIXI_FORCE_NETFS_REDIRECT", "1");
         let _disable = ScopedEnv::unset("PIXI_DISABLE_NETFS_REDIRECT");
-        let _env = ScopedEnv::set("PIXI_CACHE_PYPI_MAPPING_DIR", "/from/env/mapping");
+        let mapping = std::env::temp_dir().join("env-mapping");
+        let _env = ScopedEnv::set("PIXI_CACHE_PYPI_MAPPING_DIR", &mapping);
 
         let config = Config {
             cache: CacheConfig {
-                pypi_mapping: Some(PathBuf::from("/from/toml/mapping")),
+                pypi_mapping: Some(std::env::temp_dir().join("toml-mapping")),
                 ..CacheConfig::default()
             },
             ..Config::default()
         };
 
         let got = config.cache_dir_for(CacheKind::PypiMapping).unwrap();
-        assert_eq!(got, PathBuf::from("/from/env/mapping"));
+        assert_eq!(got, mapping);
     }
 
     #[test]
@@ -5756,22 +5764,23 @@ UNUSED = "unused"
         let _guard = NETFS_ENV_LOCK.lock().unwrap();
         let _force = ScopedEnv::unset("PIXI_FORCE_NETFS_REDIRECT");
         let _disable = ScopedEnv::unset("PIXI_DISABLE_NETFS_REDIRECT");
-        let _cache = ScopedEnv::set("PIXI_CACHE_DIR", "/pinned/root");
+        let root = std::env::temp_dir().join("pinned");
+        let repodata = std::env::temp_dir().join("env-repodata");
+        let _cache = ScopedEnv::set("PIXI_CACHE_DIR", &root);
         let _rattler = ScopedEnv::unset("RATTLER_CACHE_DIR");
-        let _env = ScopedEnv::set("PIXI_CACHE_REPODATA_DIR", "/from/env/repodata");
+        let _env = ScopedEnv::set("PIXI_CACHE_REPODATA_DIR", &repodata);
 
         // Repodata uses the env-var path verbatim.
         let got_repo = Config::default()
             .cache_dir_for(CacheKind::Repodata)
             .unwrap();
-        assert_eq!(got_repo, PathBuf::from("/from/env/repodata"));
+        assert_eq!(got_repo, repodata);
 
         // Other kinds keep their default subdir under the pinned root.
         let got_wheels = Config::default()
             .cache_dir_for(CacheKind::PypiWheels)
             .unwrap();
-        assert!(got_wheels.starts_with("/pinned/root"));
-        assert!(!got_wheels.starts_with("/from/env"));
+        assert_eq!(got_wheels, root.join(consts::PYPI_CACHE_DIR));
     }
 
     #[test]

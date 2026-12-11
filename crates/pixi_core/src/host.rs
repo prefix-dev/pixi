@@ -510,7 +510,11 @@ impl HostDetector {
     ) -> Result<Self, HostDetectError> {
         let (_, client) = build_lazy_reqwest_clients(Some(&config), s3_config)
             .map_err(|error| HostDetectError::Client(error.to_string()))?;
-        let gateway = config.gateway().with_client(client.clone()).finish();
+        let gateway = config
+            .gateway()
+            .map_err(|error| HostDetectError::CacheDir(error.to_string()))?
+            .with_client(client.clone())
+            .finish();
         Ok(Self::with_gateway(config, consent, client, gateway))
     }
 

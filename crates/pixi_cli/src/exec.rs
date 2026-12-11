@@ -280,7 +280,7 @@ pub async fn create_exec_prefix(
     let reinstall_all = env_lock.was_interrupted();
 
     // Construct a gateway to get repodata.
-    let gateway = config.gateway().with_client(client.clone()).finish();
+    let gateway = config.gateway()?.with_client(client.clone()).finish();
 
     let channels = args.channels.resolve_from_config(config)?;
     let channel_urls: Vec<ChannelUrl> = channels
