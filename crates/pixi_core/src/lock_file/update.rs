@@ -2996,7 +2996,7 @@ impl<'p> UpdateContext<'p> {
                     subdir: pixi_platform.subdir(),
                     virtual_packages: records
                         .iter()
-                        .map(pixi_manifest::platform::format_virtual_package)
+                        .map(pixi_manifest::platform::format_locked_virtual_package)
                         .collect(),
                 })
             })

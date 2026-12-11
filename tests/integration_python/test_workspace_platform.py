@@ -853,6 +853,7 @@ def test_lockfile_records_custom_platform_and_vps(pixi: Path, tmp_pixi_workspace
     )
     assert entry["subdir"] == "linux-64"
     assert entry["name"] == "gpu-linux"
+    assert "__unix=0=0" in entry["virtual-packages"]
 
 
 def test_install_locked_succeeds_with_legacy_platform_aliases(
