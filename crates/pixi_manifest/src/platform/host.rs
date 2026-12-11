@@ -14,6 +14,7 @@
 //! the way it is. Both apply `CONDA_OVERRIDE_*`.
 
 use std::fmt::Write;
+use std::path::Path;
 
 use rattler_conda_types::{GenericVirtualPackage, Subdir, Version, package::BuildString};
 use rattler_virtual_packages::{
@@ -130,10 +131,8 @@ fn carried_by_subdir(name: &str, subdir: Subdir) -> bool {
 /// keeps the detected version, a value replaces it (adding the package if
 /// nothing detected it), and an empty value removes the package entirely.
 ///
-/// Detect with [`VirtualPackageOverrides::default`] and apply this rather than
-/// detecting with [`VirtualPackageOverrides::from_env`]: rattler fails the
-/// whole detection on a single unparsable value, where this validates per slot
-/// and warns.
+/// Unlike detecting with [`VirtualPackageOverrides::from_env`], this validates
+/// per slot and warns rather than failing on a single unparsable value.
 ///
 /// `subdir` is the platform being described, and an override only introduces a
 /// package that subdir can carry: `CONDA_OVERRIDE_OSX` does not put `__osx` on
@@ -335,11 +334,17 @@ fn subdir_baseline(subdir: Subdir) -> PixiPlatform {
 /// [`host_baseline`] makes for the subdir we target. The near-empty set
 /// detection returns instead would leave every declared platform unsatisfied
 /// and make `PIXI_OVERRIDE_PLATFORM` useless for anything but a bare subdir.
-pub fn detect_host(subdir: Subdir) -> Result<PixiPlatform, HostDetectionError> {
+pub fn detect_host(
+    subdir: Subdir,
+    cache_dir: Option<&Path>,
+) -> Result<PixiPlatform, HostDetectionError> {
     if !machine_runs(subdir) {
         return Ok(subdir_baseline(subdir));
     }
-    Ok(platform_from_detected(subdir, probe_machine(subdir)?)?)
+    Ok(platform_from_detected(
+        subdir,
+        probe_machine(subdir, cache_dir)?,
+    )?)
 }
 
 /// Whether this machine can run packages from `subdir`.
@@ -358,9 +363,12 @@ fn machine_runs(subdir: Subdir) -> bool {
 /// `CONDA_OVERRIDE_*` applied. Sparse for a subdir this machine cannot run,
 /// which is why [`detect_host`] falls back to the baseline there and
 /// [`machine_virtual_packages`] answers with nothing at all.
-fn probe_machine(subdir: Subdir) -> Result<Vec<GenericVirtualPackage>, HostDetectionError> {
+pub fn probe_machine(
+    subdir: Subdir,
+    cache_dir: Option<&Path>,
+) -> Result<Vec<GenericVirtualPackage>, DetectVirtualPackageError> {
     let mut detected =
-        VirtualPackages::detect_for_platform(subdir, &detection_overrides(subdir), None)?
+        VirtualPackages::detect_for_platform(subdir, &detection_overrides(subdir), cache_dir)?
             .into_generic_virtual_packages()
             .collect::<Vec<_>>();
     apply_conda_overrides(&mut detected, subdir);
@@ -369,15 +377,33 @@ fn probe_machine(subdir: Subdir) -> Result<Vec<GenericVirtualPackage>, HostDetec
 
 /// The rattler overrides detection itself runs with.
 ///
-/// `CONDA_OVERRIDE_*` is deliberately *not* handed to rattler here: it fails the
-/// whole detection on a value it cannot parse, where [`apply_conda_overrides`]
-/// validates per slot and warns. The one exception is archspec on a cross-subdir
-/// target, where rattler reads `CONDA_OVERRIDE_ARCHSPEC` on its own and aborts
-/// on a bad value, so pin the slot to the subdir's own architecture and let the
-/// per-slot pass override it.
+/// Pass valid GPU overrides before detection so rattler need not wake a device
+/// to discover a value we already know. Leave invalid values for
+/// [`apply_conda_overrides`] to warn about instead of failing the whole probe.
 fn detection_overrides(subdir: Subdir) -> VirtualPackageOverrides {
+    fn validated<T: EnvOverride>() -> Option<Override> {
+        let value = std::env::var(T::DEFAULT_ENV_NAME).ok()?;
+        T::parse_version_opt(&value).ok()?;
+        Some(Override::String(value))
+    }
+
+    fn arch_override<T: EnvOverride>(device: Option<&Override>) -> Option<Override> {
+        if matches!(device, Some(Override::String(value)) if value.is_empty()) {
+            // An architecture cannot survive a disabled device.
+            Some(Override::String(String::new()))
+        } else {
+            validated::<T>()
+        }
+    }
+
     let mut overrides = VirtualPackageOverrides::default();
-    if subdir != Subdir::current().expect("pixi runs on a known conda platform") {
+    overrides.cuda = validated::<Cuda>();
+    overrides.cuda_arch = arch_override::<CudaArch>(overrides.cuda.as_ref());
+    overrides.amdgpu = validated::<AmdGpu>();
+    overrides.amdgpu_arch = arch_override::<AmdGpuArch>(overrides.amdgpu.as_ref());
+    // Rattler otherwise reads CONDA_OVERRIDE_ARCHSPEC itself for cross-subdir
+    // targets and aborts on a bad value.
+    if Some(subdir) != Subdir::current() {
         overrides.archspec = Some(Override::String(
             Archspec::from_platform(subdir).map_or_else(
                 || String::from("0"),
@@ -454,7 +480,10 @@ fn same_set(left: &[GenericVirtualPackage], right: &[GenericVirtualPackage]) -> 
 /// asked about a subdir this machine cannot run it answers with nothing at all,
 /// because a field that says "detected" must not show numbers nothing
 /// detected. Detection failures warn once and also produce an empty list.
-pub fn machine_virtual_packages(subdir: Subdir) -> Vec<GenericVirtualPackage> {
+pub fn machine_virtual_packages(
+    subdir: Subdir,
+    cache_dir: Option<&Path>,
+) -> Vec<GenericVirtualPackage> {
     static DISPLAY_WARNING: std::sync::Once = std::sync::Once::new();
 
     // Detection for a foreign subdir does not fail, it *invents*: rattler
@@ -463,7 +492,7 @@ pub fn machine_virtual_packages(subdir: Subdir) -> Vec<GenericVirtualPackage> {
     if !machine_runs(subdir) {
         return Vec::new();
     }
-    probe_machine(subdir).unwrap_or_else(|error| {
+    probe_machine(subdir, cache_dir).unwrap_or_else(|error| {
         DISPLAY_WARNING.call_once(|| {
             tracing::warn!("Could not detect the virtual packages of this machine: {error}");
         });
@@ -504,6 +533,44 @@ mod tests {
             .iter()
             .find(|gvp| gvp.name.as_normalized() == name)
             .map(|gvp| gvp.version.to_string())
+    }
+
+    #[test]
+    fn disabled_gpu_skips_both_device_and_arch_probes() {
+        temp_env::with_vars(
+            [
+                ("CONDA_OVERRIDE_CUDA", Some("")),
+                ("CONDA_OVERRIDE_CUDA_ARCH", None),
+                ("CONDA_OVERRIDE_AMDGPU", Some("")),
+                ("CONDA_OVERRIDE_AMDGPU_ARCH", Some("11.5.0")),
+            ],
+            || {
+                let overrides = detection_overrides(Subdir::Linux64);
+                for slot in [
+                    overrides.cuda,
+                    overrides.cuda_arch,
+                    overrides.amdgpu,
+                    overrides.amdgpu_arch,
+                ] {
+                    assert_eq!(slot, Some(Override::String(String::new())));
+                }
+            },
+        );
+    }
+
+    #[test]
+    fn invalid_gpu_override_does_not_discard_valid_slots() {
+        temp_env::with_vars(
+            [
+                ("CONDA_OVERRIDE_CUDA", Some("invalid!")),
+                ("CONDA_OVERRIDE_CUDA_ARCH", Some("8.6")),
+            ],
+            || {
+                let overrides = detection_overrides(Subdir::Linux64);
+                assert_eq!(overrides.cuda, None);
+                assert_eq!(overrides.cuda_arch, Some(Override::String("8.6".into())));
+            },
+        );
     }
 
     /// `CONDA_OVERRIDE_*` must be able to *introduce* a virtual package the

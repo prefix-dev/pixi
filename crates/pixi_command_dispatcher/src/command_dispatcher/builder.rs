@@ -33,6 +33,7 @@ use pixi_compute_sources::{
 };
 use pixi_git::resolver::GitResolver;
 use pixi_glob::GlobHashCache;
+use pixi_manifest::platform::host::probe_machine;
 use pixi_path::{AbsPathBuf, AbsPresumedDirPathBuf};
 use pixi_url::resolver::UrlResolver;
 use rattler::package_cache::PackageCache;
@@ -42,7 +43,6 @@ use rattler_repodata_gateway::{
     ChannelConfig as RepodataChannelConfig, Gateway, MaxConcurrency, SourceConfig,
     fetch::CacheAction,
 };
-use rattler_virtual_packages::{VirtualPackageOverrides, VirtualPackages};
 use tokio::sync::Semaphore;
 
 #[derive(Default)]
@@ -418,12 +418,8 @@ impl CommandDispatcherBuilder {
         let tool_platform = self.tool_platform.unwrap_or_else(|| {
             let platform = Subdir::current().unwrap_or(Subdir::NoArch);
             let virtual_packages =
-                VirtualPackages::detect(&VirtualPackageOverrides::default(), None)
-                    .unwrap_or_default();
-            (
-                platform,
-                virtual_packages.into_generic_virtual_packages().collect(),
-            )
+                probe_machine(platform, Some(cache_dirs.root().as_std_path())).unwrap_or_default();
+            (platform, virtual_packages)
         });
 
         let limits = ResolvedLimits::from(self.limits);

@@ -2941,7 +2941,7 @@ print("hello")
     #[test]
     fn a_baseline_locked_platform_gives_way_to_the_host() {
         let subdir = host_subdir();
-        let host = detect_host(subdir).unwrap();
+        let host = detect_host(subdir, None).unwrap();
         if host.customised_virtual_packages().is_empty() {
             // This machine is itself the baseline, so the recorded row already
             // is the host and there is nothing to prefer over it.
@@ -2964,7 +2964,7 @@ print("hello")
     #[test]
     fn a_locked_platform_the_host_satisfies_is_reused() {
         let subdir = host_subdir();
-        let host = detect_host(subdir).unwrap();
+        let host = detect_host(subdir, None).unwrap();
         // One of the machine's own virtual packages: customised, so it is not
         // the baseline, and satisfied, so it survives the capability check.
         let Some(recorded) = host.customised_virtual_packages().first().cloned() else {
@@ -3010,7 +3010,7 @@ packages: []
     #[test]
     fn a_locked_platform_the_host_cannot_run_gives_way_to_the_host() {
         let subdir = host_subdir();
-        let host = detect_host(subdir).unwrap();
+        let host = detect_host(subdir, None).unwrap();
         // No machine reports a CUDA driver this new, so the recorded platform
         // is customised (not the baseline) and unsatisfiable.
         let lock_source = format!(

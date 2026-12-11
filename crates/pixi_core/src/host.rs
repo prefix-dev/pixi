@@ -184,7 +184,8 @@ impl HostDetection {
     /// baseline.
     pub fn builtin_for(subdir: Subdir) -> Self {
         static WARNED: std::sync::Once = std::sync::Once::new();
-        let platform = detect_host(subdir).map_err(|error| {
+        let cache_dir = pixi_config::get_cache_dir().ok();
+        let platform = detect_host(subdir, cache_dir.as_deref()).map_err(|error| {
             WARNED.call_once(|| {
                 tracing::warn!("Could not detect the virtual packages of this machine: {error}");
             });
