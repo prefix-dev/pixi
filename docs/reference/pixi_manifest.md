@@ -76,6 +76,33 @@ To access private or public channels on [prefix.dev](https://prefix.dev/channels
 --8<-- "docs/source_files/pixi_tomls/main_pixi.toml:project_channels"
 ```
 
+A name in `channels` can also refer to a multichannel defined in [`multichannels`](#multichannels-optional).
+
+### `multichannels` (optional)
+
+A multichannel is a named group of channels that you request as a whole, like conda's `defaults`.
+Define it in `[workspace.multichannels]` and use its name in `channels`, either in the workspace or in a feature:
+
+```toml
+[workspace]
+channels = ["conda-forge", "defaults"]
+
+[workspace.multichannels]
+defaults = ["https://repo.anaconda.com/pkgs/main", "https://repo.anaconda.com/pkgs/r"]
+```
+
+The channels of a multichannel share a single channel priority tier when solving.
+With the default `strict` [`channel-priority`](#channel-priority-optional), a package in `pkgs/main` does not hide a newer build of the same package in `pkgs/r`, but packages from channels outside the multichannel are still excluded.
+The order of the channels only breaks ties between otherwise identical packages.
+A `priority` set on the name in `channels` applies to the whole group.
+
+A name only refers to a multichannel defined in the manifest.
+The `multichannels` of your [configuration](pixi_configuration.md#multichannels) do not apply to a workspace, so it solves the same on every machine; `pixi init` copies the definitions it needs into the new manifest.
+A name that is not defined here is an ordinary channel name, so `defaults` on its own still means `https://conda.anaconda.org/defaults`.
+
+A multichannel cannot contain another multichannel, the same channel twice, or a platform selector such as `conda-forge[linux-64]`.
+The lock file records which multichannel each channel belongs to, so changing a definition makes the lock file outdated.
+
 ### `platforms`
 
 Defines the list of platforms that the workspace supports.

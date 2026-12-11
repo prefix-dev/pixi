@@ -10,7 +10,8 @@ use clap::{ArgAction, Parser};
 use itertools::Itertools;
 use pixi_consts::consts;
 use rattler_conda_types::{
-    ChannelConfig, ChannelUrl, NamedChannelOrUrl, Subdir, Version, VersionBumpType, VersionSpec,
+    ChannelConfig, ChannelUrl, MultiChannels, NamedChannelOrUrl, Subdir, Version, VersionBumpType,
+    VersionSpec,
     version_spec::{EqualityOperator, LogicalOperator, RangeOperator},
 };
 use rattler_config::config::{CommonConfig, ConfigBase};
@@ -236,6 +237,18 @@ static CONFIG_OPTION_DESCRIPTIONS: &[ConfigOptionDescription] = &[
         description: "Mirror redirects, mapping a channel URL to a list of mirror URLs.",
         value_type: "map of URL → array of URLs",
         default: "{}",
+    },
+    ConfigOptionDescription {
+        key: "multichannels",
+        description: "Named groups of channels, like conda's `defaults`. A channel name in `default-channels` that matches one refers to all of its channels, and `pixi init` copies the definitions it uses into the new manifest.",
+        value_type: "map of name → array of channel names or URLs",
+        default: "{}",
+    },
+    ConfigOptionDescription {
+        key: "multichannels.<name>",
+        description: "The channels of the multichannel `<name>`, in order of preference.",
+        value_type: "array of channel names or URLs",
+        default: "(unset)",
     },
     ConfigOptionDescription {
         key: "offline",
@@ -1746,6 +1759,13 @@ pub struct Config {
     #[serde(skip_serializing_if = "HashMap::is_empty")]
     pub mirrors: HashMap<Url, Vec<Url>>,
 
+    /// Named groups of channels that are requested as a whole, like the
+    /// `defaults` channel of conda. A later configuration file replaces a
+    /// definition with the same name as a whole.
+    #[serde(default)]
+    #[serde(skip_serializing_if = "MultiChannels::is_empty")]
+    pub multichannels: MultiChannels,
+
     /// Dependency Pinning strategy used for dependency modification through
     /// automated logic like `pixi add`
     // TODO(rattler-config): promote — useful for any tool that
@@ -1894,6 +1914,7 @@ impl Default for Config {
             tls_root_certs: None,
             offline: None,
             mirrors: HashMap::new(),
+            multichannels: MultiChannels::new(),
             loaded_from: Vec::new(),
             channel_config: default_channel_config(),
             repodata_config: RepodataConfig::default(),
@@ -1957,6 +1978,7 @@ impl From<CommonConfig> for Config {
                 rattler_config::config::tls::TlsRootCerts::System => TlsRootCerts::System,
             }),
             mirrors: common.mirrors.into_iter().collect(),
+            multichannels: common.multichannels,
             repodata_config: common.repodata_config,
             package_cache: common.package_cache,
             index_config: common.index_config,
@@ -2587,6 +2609,18 @@ impl Config {
         // Validate that all configured [cache] paths are absolute.
         self.cache.validate()?;
         rattler_config::config::Config::validate(&self.package_cache)?;
+
+        // Resolving also catches channels that are written differently but
+        // refer to the same URL.
+        for (name, _) in self.multichannels.iter() {
+            if let Some(Err(err)) = self.multichannels.resolve(name, &self.channel_config) {
+                return Err(rattler_config::config::ValidationError::InvalidValue(
+                    format!("multichannels.{name}"),
+                    err.to_string(),
+                )
+                .into());
+            }
+        }
         rattler_config::config::Config::validate(&self.virtual_package_detectors)?;
 
         Ok(())
@@ -2732,6 +2766,8 @@ impl Config {
             "index-config.write-shards",
             "index-config.write-zst",
             "mirrors",
+            "multichannels",
+            "multichannels.<name>",
             "offline",
             "package-cache",
             "package-cache.layers",
@@ -2803,6 +2839,11 @@ impl Config {
                 .or(self.authentication_override_file),
             // Extended self.mirrors with other.mirrors
             mirrors: self.mirrors,
+            multichannels: self
+                .multichannels
+                .into_iter()
+                .chain(other.multichannels)
+                .collect(),
             loaded_from: other.loaded_from,
             channel_config: if other.channel_config == default_channel_config() {
                 self.channel_config
@@ -3055,6 +3096,29 @@ impl Config {
                     .transpose()
                     .map_err(invalid_value(key))?
                     .unwrap_or_default();
+            }
+            "multichannels" => {
+                self.multichannels = value
+                    .map(|v| serde_json::de::from_str(&v))
+                    .transpose()
+                    .map_err(invalid_value(key))?
+                    .unwrap_or_default();
+            }
+            key if key.starts_with("multichannels.") => {
+                let name = &key["multichannels.".len()..];
+                match value {
+                    Some(value) => {
+                        let channels: Vec<NamedChannelOrUrl> =
+                            serde_json::de::from_str(&value).map_err(invalid_value(key))?;
+                        self.multichannels
+                            .validate_definition(name, &channels)
+                            .map_err(invalid_value(key))?;
+                        self.multichannels.insert(name, channels);
+                    }
+                    None => {
+                        self.multichannels.remove(name);
+                    }
+                }
             }
             "detached-environments" => {
                 self.detached_environments = value
@@ -4441,6 +4505,10 @@ UNUSED = "unused"
                 ..ConcurrencyConfig::default()
             },
             authentication_override_file: Some(PathBuf::default()),
+            multichannels: MultiChannels::from_iter([(
+                "defaults".to_string(),
+                vec![NamedChannelOrUrl::from_str("https://repo.anaconda.com/pkgs/main").unwrap()],
+            )]),
             mirrors: HashMap::from([(
                 Url::parse("https://conda.anaconda.org/conda-forge").unwrap(),
                 Vec::default(),
@@ -5286,6 +5354,32 @@ UNUSED = "unused"
             )
             .unwrap();
         assert_eq!(config.mirrors.len(), 1);
+
+        // Test multichannels: a definition may not name another multichannel
+        config
+            .set(
+                "multichannels.defaults",
+                Some(r#"["https://repo.anaconda.com/pkgs/main", "https://repo.anaconda.com/pkgs/r"]"#.to_string()),
+            )
+            .unwrap();
+        assert!(
+            config
+                .set(
+                    "multichannels.grp",
+                    Some(r#"["defaults", "conda-forge"]"#.to_string())
+                )
+                .is_err()
+        );
+        assert_eq!(
+            config
+                .multichannels
+                .iter()
+                .map(|(name, _)| name)
+                .collect::<Vec<_>>(),
+            vec!["defaults"]
+        );
+        config.set("multichannels.defaults", None).unwrap();
+        assert!(config.multichannels.is_empty());
 
         // Test detached-environments
         config

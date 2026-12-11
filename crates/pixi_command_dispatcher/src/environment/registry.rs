@@ -132,6 +132,7 @@ mod tests {
     fn empty_spec() -> EnvironmentSpec {
         EnvironmentSpec {
             channels: Vec::new(),
+            multichannels: Vec::new(),
             build_environment: BuildEnvironment {
                 host_platform: Subdir::Linux64,
                 host_virtual_packages: Vec::new(),

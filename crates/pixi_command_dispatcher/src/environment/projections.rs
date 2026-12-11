@@ -101,6 +101,7 @@ mod tests {
     fn spec_with_channels(channels: Vec<ChannelUrl>) -> EnvironmentSpec {
         EnvironmentSpec {
             channels,
+            multichannels: Vec::new(),
             build_environment: BuildEnvironment {
                 host_platform: Subdir::Linux64,
                 host_virtual_packages: Vec::new(),

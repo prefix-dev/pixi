@@ -351,6 +351,21 @@ Configuration for conda channel-mirrors, more info [below](#mirror-configuration
 --8<-- "docs/source_files/pixi_config_tomls/main_config.toml:mirrors"
 ```
 
+### `multichannels`
+
+Named groups of channels that are requested as a whole, like conda's `defaults`.
+The channels of a multichannel share a single channel priority tier when solving.
+
+```toml title="config.toml"
+--8<-- "docs/source_files/pixi_config_tomls/main_config.toml:multichannels"
+```
+
+Workspaces don't read these definitions, so a workspace solves the same on every machine.
+Instead, `pixi init` copies the definition of every multichannel that its channels name into the [`multichannels`](pixi_manifest.md#multichannels-optional) table of the new manifest.
+
+When several configuration files define a multichannel with the same name, the later file replaces the whole definition.
+The format is shared with other rattler-based tools, so one `config.toml` can serve them all.
+
 ### `proxy-config`
 
 `pixi` respects the proxy environments such as `https_proxy` with the highest priority.

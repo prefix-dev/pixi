@@ -87,6 +87,7 @@ fn empty_pixi_env_spec() -> SolvePixiEnvironmentSpec {
             "test",
             EnvironmentSpec {
                 channels: Vec::new(),
+                multichannels: Vec::new(),
                 build_environment: BuildEnvironment::default(),
                 variants: VariantConfig::default(),
                 exclude_newer: None,
@@ -128,6 +129,7 @@ fn env_ref_of(channels: Vec<ChannelUrl>, build_environment: BuildEnvironment) ->
         "test",
         EnvironmentSpec {
             channels,
+            multichannels: Vec::new(),
             build_environment,
             variants: VariantConfig::default(),
             exclude_newer: None,
@@ -1875,6 +1877,7 @@ pub async fn test_dev_source_metadata_with_variants() {
                 "variant-test",
                 EnvironmentSpec {
                     channels: vec![],
+                    multichannels: Vec::new(),
                     build_environment: BuildEnvironment::simple(
                         tool_platform,
                         tool_virtual_packages,
@@ -3105,6 +3108,7 @@ pub async fn test_installed_hint_reused_across_variants() {
         "test",
         EnvironmentSpec {
             channels: vec![channel_url.clone()],
+            multichannels: Vec::new(),
             build_environment: BuildEnvironment::simple(
                 tool_platform,
                 tool_virtual_packages.clone(),
@@ -3918,6 +3922,7 @@ pub async fn test_solve_pixi_environment_key_dedups_across_ephemeral_env_names()
             name,
             EnvironmentSpec {
                 channels: Vec::new(),
+                multichannels: Vec::new(),
                 build_environment: build_env.clone(),
                 variants: VariantConfig::default(),
                 exclude_newer: None,

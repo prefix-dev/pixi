@@ -17,7 +17,7 @@ use pixi_command_dispatcher::{
     BuildEnvironment, CommandDispatcher, EnvironmentSpec, WorkspaceEnvRef,
 };
 use pixi_manifest::{FeaturesExt, PixiPlatform};
-use rattler_conda_types::{ChannelConfig, GenericVirtualPackage, ParseChannelError};
+use rattler_conda_types::{ChannelConfig, GenericVirtualPackage, MultiChannelError};
 use thiserror::Error;
 
 use crate::workspace::{Environment, HasWorkspaceRef, errors::VariantsError};
@@ -41,9 +41,9 @@ pub(crate) struct PlatformSetup {
 /// can produce; callers map these into their own diagnostic shapes.
 #[derive(Debug, Error)]
 pub(crate) enum PlatformSetupError {
-    /// A workspace channel could not be normalized into a base URL.
+    /// A workspace channel could not be resolved.
     #[error(transparent)]
-    InvalidChannel(#[from] ParseChannelError),
+    InvalidChannel(#[from] MultiChannelError),
 
     /// The workspace's variant configuration for this platform is
     /// malformed.
@@ -63,12 +63,8 @@ pub(crate) fn build_platform_setup(
 ) -> Result<PlatformSetup, PlatformSetupError> {
     let subdir = platform.subdir();
     let channel_config = environment.workspace().channel_config();
-    let channels = environment
-        .channels()
-        .into_iter()
-        .cloned()
-        .map(|c| c.into_base_url(&channel_config))
-        .collect::<Result<Vec<_>, _>>()?;
+    let (channels, multichannels) =
+        pixi_command_dispatcher::split_channels(&environment.resolved_channels(&channel_config)?);
     let variant_config = environment.workspace().variants(platform)?;
     let virtual_packages = environment.virtual_packages(platform);
     let build_environment = BuildEnvironment {
@@ -83,6 +79,7 @@ pub(crate) fn build_platform_setup(
         platform.name().to_string(),
         EnvironmentSpec {
             channels,
+            multichannels,
             build_environment,
             variants: variant_config,
             exclude_newer: None,

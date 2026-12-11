@@ -1245,6 +1245,7 @@ impl Project {
                 env_name.to_string(),
                 EnvironmentSpec {
                     channels: channels.clone(),
+                    multichannels: Vec::new(),
                     build_environment: build_environment.clone(),
                     variants: variant_config.clone(),
                     exclude_newer: exclude_newer.clone(),
@@ -2413,6 +2414,7 @@ impl Project {
                 pinned_source_spec.to_string(),
                 EnvironmentSpec {
                     channels,
+                    multichannels: Vec::new(),
                     build_environment: pixi_command_dispatcher::BuildEnvironment::default(),
                     variants: VariantConfig::default(),
                     exclude_newer,

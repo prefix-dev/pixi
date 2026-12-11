@@ -21,7 +21,7 @@ use pixi_manifest::{
     pyproject::{PyProjectManifest, PyProjectReadError},
 };
 use pixi_utils::conda_environment_file::{CondaEnvFile, CondaEnvFileError};
-use rattler_conda_types::{NamedChannelOrUrl, Subdir};
+use rattler_conda_types::{MultiChannels, NamedChannelOrUrl, Subdir};
 use same_file::is_same_file;
 use thiserror::Error;
 use tokio::fs::OpenOptions;
@@ -146,6 +146,7 @@ pub struct RenderContext {
     pub index_url: Option<Url>,
     pub extra_index_urls: Vec<Url>,
     pub s3_options: S3OptionsMap,
+    pub multichannels: MultiChannels,
     pub conda_pypi_mapping: Option<CondaPypiMap>,
 }
 
@@ -159,6 +160,7 @@ fn build_render_context(dir: &Path, options: &InitOptions, config: &Config) -> R
         index_url: config.pypi_config.index_url.clone(),
         extra_index_urls: config.pypi_config.extra_index_urls.clone(),
         s3_options: config.s3_options.clone(),
+        multichannels: config.multichannels.clone(),
         conda_pypi_mapping: options.conda_pypi_mapping.clone(),
     }
 }
@@ -418,6 +420,7 @@ async fn init_from_env_file<I: Interface>(
         render_ctx.index_url.as_ref(),
         render_ctx.extra_index_urls.as_ref(),
         config.s3_options.clone(),
+        &config.multichannels,
         Some(&env_vars),
         render_ctx.conda_pypi_mapping.as_ref(),
     );
@@ -486,6 +489,7 @@ async fn extend_pyproject<I: Interface>(
                 pypi_mapping,
                 index_url => Serde(render_ctx.index_url.as_ref()),
                 extra_index_urls => Serde(render_ctx.extra_index_urls),
+                multichannels => relevant_multichannels(&render_ctx.multichannels, &render_ctx.channels),
                 s3 => Serde(relevant_s3_options(render_ctx.s3_options, render_ctx.channels)),
             },
         )
@@ -564,6 +568,7 @@ async fn create_new_pyproject<I: Interface>(
                 pypi_mapping,
                 index_url => Serde(render_ctx.index_url.as_ref()),
                 extra_index_urls => Serde(&render_ctx.extra_index_urls),
+                multichannels => relevant_multichannels(&render_ctx.multichannels, &render_ctx.channels),
                 s3 => Serde(relevant_s3_options(render_ctx.s3_options, render_ctx.channels)),
             },
         )
@@ -618,6 +623,7 @@ async fn init_standard_manifest<I: Interface>(
         render_ctx.index_url.as_ref(),
         &render_ctx.extra_index_urls,
         render_ctx.s3_options,
+        &render_ctx.multichannels,
         None,
         render_ctx.conda_pypi_mapping.as_ref(),
     );
@@ -636,6 +642,7 @@ fn render_workspace(
     index_url: Option<&Url>,
     extra_index_urls: &Vec<Url>,
     s3_options: S3OptionsMap,
+    multichannels: &MultiChannels,
     env_vars: Option<&HashMap<String, String>>,
     pypi_mapping: Option<&CondaPypiMap>,
 ) -> String {
@@ -647,6 +654,7 @@ fn render_workspace(
         platforms,
         index_url => Serde(index_url),
         extra_index_urls => Serde(extra_index_urls),
+        multichannels => relevant_multichannels(multichannels, &channels),
         s3 => Serde(relevant_s3_options(s3_options, channels)),
         env_vars => {if let Some(env_vars) = env_vars {
             env_vars.iter().map(|(k, v)| format!("{k} = \"{v}\"")).collect::<Vec<String>>().join(", ")
@@ -755,6 +763,39 @@ fn quote_toml_string(value: &str) -> String {
     }
     quoted.push('"');
     quoted
+}
+
+/// Renders the definitions of the multichannels that `channels` refer to by
+/// name as TOML lines, in the order of `channels`, so the manifest resolves
+/// them the same way the configuration does.
+fn relevant_multichannels(
+    multichannels: &MultiChannels,
+    channels: &[NamedChannelOrUrl],
+) -> Vec<String> {
+    channels
+        .iter()
+        .filter_map(|channel| match channel {
+            NamedChannelOrUrl::Name(name) => Some(name.as_str()),
+            _ => None,
+        })
+        .unique()
+        .filter_map(|name| {
+            let members = multichannels.get(name)?;
+            let members = members
+                .iter()
+                .map(|member| quote_toml_string(member.as_str()))
+                .join(", ");
+            let is_bare_key = name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+            let key = if is_bare_key {
+                name.to_string()
+            } else {
+                quote_toml_string(name)
+            };
+            Some(format!("{key} = [{members}]"))
+        })
+        .collect()
 }
 
 fn relevant_s3_options(
@@ -922,6 +963,72 @@ mod tests {
             .conda_pypi_map
             .unwrap();
         assert_eq!(parsed, mapping);
+    }
+
+    #[test]
+    fn test_render_workspace_copies_used_multichannels() {
+        let multichannels = MultiChannels::from_iter([
+            (
+                "defaults".to_string(),
+                vec![
+                    NamedChannelOrUrl::from_str("https://repo.anaconda.com/pkgs/main").unwrap(),
+                    NamedChannelOrUrl::from_str("https://repo.anaconda.com/pkgs/r").unwrap(),
+                ],
+            ),
+            (
+                "unused".to_string(),
+                vec![NamedChannelOrUrl::from_str("https://example.com/unused").unwrap()],
+            ),
+        ]);
+        let rendered = render_workspace(
+            &Environment::new(),
+            "ws".to_string(),
+            "0.1.0",
+            None,
+            vec![
+                NamedChannelOrUrl::from_str("conda-forge").unwrap(),
+                NamedChannelOrUrl::from_str("defaults").unwrap(),
+            ],
+            &vec!["linux-64".to_string()],
+            None,
+            &vec![],
+            S3OptionsMap::default(),
+            &multichannels,
+            None,
+            None,
+        );
+        insta::assert_snapshot!(rendered, @r#"
+        [workspace]
+        channels = ['conda-forge', 'defaults']
+        name = "ws"
+        platforms = ['linux-64']
+        version = "0.1.0"
+
+        [workspace.multichannels]
+        defaults = ["https://repo.anaconda.com/pkgs/main", "https://repo.anaconda.com/pkgs/r"]
+
+        [tasks]
+
+        [dependencies]
+        "#);
+
+        // The rendered manifest resolves `defaults` to the copied definition.
+        let dir = tempdir().unwrap();
+        let manifest_path = dir.path().join(consts::WORKSPACE_MANIFEST);
+        fs_err::write(&manifest_path, &rendered).unwrap();
+        let workspace = Workspace::from_path(&manifest_path).unwrap();
+        let channels = pixi_manifest::FeaturesExt::resolved_channels(
+            &workspace.default_environment(),
+            &workspace.channel_config(),
+        )
+        .unwrap();
+        assert_eq!(
+            channels
+                .iter()
+                .map(|channel| channel.multi_channel_name())
+                .collect_vec(),
+            vec![None, Some("defaults")]
+        );
     }
 
     #[test]
