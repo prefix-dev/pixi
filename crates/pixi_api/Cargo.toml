@@ -32,7 +32,7 @@ pixi_pypi_spec = { workspace = true }
 pixi_reporters = { workspace = true }
 pixi_spec = { workspace = true }
 pixi_task = { workspace = true }
-pixi_utils = { workspace = true }
+pixi_utils = { workspace = true, features = ["gcs", "s3"] }
 pixi_uv_conversions = { workspace = true }
 pypi_modifiers = { workspace = true }
 rattler_conda_types = { workspace = true }

@@ -24,6 +24,7 @@ pub use detector_decisions::{
     DetectorConfigError, consent_origin, repository_detector_config_path, write_detector_decision,
     write_repository_detector_decision,
 };
+#[cfg(feature = "s3")]
 use rattler_networking::s3_middleware;
 use rattler_repodata_gateway::{Gateway, GatewayBuilder, SourceConfig, fetch::CacheAction};
 use reqwest::{NoProxy, Proxy};
@@ -3548,6 +3549,7 @@ impl Config {
             .with_max_concurrent_requests(self.max_concurrent_downloads())
     }
 
+    #[cfg(feature = "s3")]
     pub fn compute_s3_config(&self) -> HashMap<String, s3_middleware::S3Config> {
         self.s3_options
             .0

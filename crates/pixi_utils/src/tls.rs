@@ -184,6 +184,7 @@ impl Certificates {
 
     /// Convert to `reqwest::Certificate` values for use with
     /// [`reqwest::ClientBuilder::tls_certs_only`].
+    #[cfg(any(feature = "native-tls", feature = "rustls"))]
     pub fn to_reqwest_certs(&self) -> Vec<reqwest::Certificate> {
         self.0
             .iter()

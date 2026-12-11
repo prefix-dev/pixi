@@ -8,9 +8,13 @@ use std::{
 use pixi_auth::{get_auth_middleware, get_auth_store};
 use pixi_config::Config;
 use pixi_consts::consts;
+#[cfg(feature = "gcs")]
+use rattler_networking::GCSMiddleware;
+#[cfg(feature = "s3")]
+use rattler_networking::S3Middleware;
 use rattler_networking::{
-    AuthChallengeMiddleware, AuthenticationStorageError, GCSMiddleware, LazyClient,
-    MirrorMiddleware, OciMiddleware, OfflineMiddleware, S3Middleware, mirror_middleware::Mirror,
+    AuthChallengeMiddleware, AuthenticationStorageError, LazyClient, MirrorMiddleware,
+    OciMiddleware, OfflineMiddleware, mirror_middleware::Mirror,
 };
 use reqwest::Client;
 use reqwest_middleware::{ClientWithMiddleware, Middleware};
@@ -23,6 +27,15 @@ use serde::Serialize;
 use crate::tls::CertEnvSource;
 #[cfg(any(feature = "native-tls", feature = "rustls"))]
 use crate::tls::Certificates;
+
+/// Per-bucket S3 client options a workspace adds to the global configuration.
+///
+/// Without the `s3` feature no S3 middleware is installed, so callers can only
+/// pass `None`.
+#[cfg(feature = "s3")]
+type S3ConfigProject = HashMap<String, rattler_networking::s3_middleware::S3Config>;
+#[cfg(not(feature = "s3"))]
+type S3ConfigProject = HashMap<String, std::convert::Infallible>;
 
 /// An error that occurs when building pixi's HTTP clients.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
@@ -317,7 +330,7 @@ fn apply_native_tls_roots(
 pub fn build_reqwest_middleware_stack(
     config: &Config,
     client: &LazyReqwestClient,
-    s3_config_project: Option<HashMap<String, rattler_networking::s3_middleware::S3Config>>,
+    s3_config_project: Option<S3ConfigProject>,
 ) -> Result<Box<[Arc<dyn Middleware>]>, ReqwestClientError> {
     let mut result: Vec<Arc<dyn Middleware>> = Vec::new();
 
@@ -347,16 +360,22 @@ pub fn build_reqwest_middleware_stack(
     // so that `oci://` channels work even without a mirror configured.
     result.push(Arc::new(oci_middleware(client.clone(), config)?));
 
+    #[cfg(feature = "gcs")]
     result.push(Arc::new(GCSMiddleware::default()));
 
-    let s3_config_global = config.compute_s3_config();
-    let s3_config_project = s3_config_project.unwrap_or_default();
-    let mut s3_config = HashMap::new();
-    s3_config.extend(s3_config_global);
-    s3_config.extend(s3_config_project);
+    #[cfg(feature = "s3")]
+    {
+        let s3_config_global = config.compute_s3_config();
+        let s3_config_project = s3_config_project.unwrap_or_default();
+        let mut s3_config = HashMap::new();
+        s3_config.extend(s3_config_global);
+        s3_config.extend(s3_config_project);
 
-    let store = get_auth_store(config)?;
-    result.push(Arc::new(S3Middleware::new(s3_config, store)));
+        let store = get_auth_store(config)?;
+        result.push(Arc::new(S3Middleware::new(s3_config, store)));
+    }
+    #[cfg(not(feature = "s3"))]
+    let _ = s3_config_project;
 
     result.push(Arc::new(get_auth_middleware(config)?));
 
@@ -368,7 +387,7 @@ pub fn build_reqwest_middleware_stack(
 
 pub fn build_reqwest_clients(
     config: Option<&Config>,
-    s3_config_project: Option<HashMap<String, rattler_networking::s3_middleware::S3Config>>,
+    s3_config_project: Option<S3ConfigProject>,
 ) -> Result<(Client, ClientWithMiddleware), ReqwestClientError> {
     // If we do not have a config, we will just load the global default.
     let config = if let Some(config) = config {
@@ -388,7 +407,7 @@ pub fn build_reqwest_clients(
 
 pub fn build_lazy_reqwest_clients(
     config: Option<&Config>,
-    s3_config_project: Option<HashMap<String, rattler_networking::s3_middleware::S3Config>>,
+    s3_config_project: Option<S3ConfigProject>,
 ) -> Result<(LazyReqwestClient, LazyClient), ReqwestClientError> {
     // If we do not have a config, we will just load the global default.
     let config = if let Some(config) = config {
@@ -426,14 +445,18 @@ impl LazyReqwestClient {
             );
         }
 
-        let builder =
-            reqwest_client_builder(Some(config))?.danger_accept_invalid_certs(tls_no_verify);
+        let builder = reqwest_client_builder(Some(config))?;
+        let builder_without_roots = base_client_builder(Some(config))?;
         // The rustls platform verifier fails to build when the system has no
         // root certificates. Fall back to trusting no roots, so HTTPS requests
         // fail certificate verification instead of pixi aborting.
-        let builder_without_roots = base_client_builder(Some(config))?
-            .tls_certs_only(std::iter::empty::<reqwest::Certificate>())
-            .danger_accept_invalid_certs(tls_no_verify);
+        #[cfg(any(feature = "native-tls", feature = "rustls"))]
+        let (builder, builder_without_roots) = (
+            builder.danger_accept_invalid_certs(tls_no_verify),
+            builder_without_roots
+                .tls_certs_only(std::iter::empty::<reqwest::Certificate>())
+                .danger_accept_invalid_certs(tls_no_verify),
+        );
 
         Ok(Self {
             client: Arc::new(LazyLock::new(Box::new(move || {

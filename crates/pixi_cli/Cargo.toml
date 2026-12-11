@@ -71,7 +71,7 @@ pixi_build_frontend = { workspace = true }
 pixi_build_types = { workspace = true }
 pixi_command_dispatcher = { workspace = true }
 pixi_compute_reporters = { workspace = true }
-pixi_config = { workspace = true }
+pixi_config = { workspace = true, features = ["s3"] }
 pixi_consts = { workspace = true }
 pixi_core = { workspace = true }
 pixi_diff = { workspace = true }
@@ -87,7 +87,7 @@ pixi_script_shell = { workspace = true }
 pixi_spec = { workspace = true }
 pixi_task = { workspace = true }
 pixi_toml_edit = { workspace = true }
-pixi_utils = { workspace = true, default-features = false }
+pixi_utils = { workspace = true, default-features = false, features = ["gcs", "s3"] }
 pixi_uv_conversions = { workspace = true }
 pypi_modifiers = { workspace = true }
 rattler = { workspace = true, features = ["cli-tools", "indicatif"] }
@@ -95,7 +95,7 @@ rattler_conda_types = { workspace = true }
 rattler_config = { workspace = true, features = ["edit"] }
 rattler_index = { workspace = true }
 rattler_lock = { workspace = true }
-rattler_networking = { workspace = true, default-features = false }
+rattler_networking = { workspace = true, default-features = false, features = ["s3"] }
 rattler_package_streaming = { workspace = true }
 rattler_s3 = { workspace = true }
 rattler_shell = { workspace = true, features = ["sysinfo"] }

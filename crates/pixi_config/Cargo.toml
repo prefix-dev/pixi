@@ -9,6 +9,9 @@ homepage.workspace = true
 repository.workspace = true
 license.workspace = true
 
+[features]
+s3 = ["rattler_networking/s3"]
+
 [dependencies]
 clap = { workspace = true, features = ["derive", "env", "std"] }
 console = { workspace = true }
@@ -21,7 +24,7 @@ pixi_consts = { workspace = true }
 rattler = { workspace = true }
 rattler_conda_types = { workspace = true }
 rattler_config = { workspace = true, features = ["edit"] }
-rattler_networking = { workspace = true, features = ["s3"] }
+rattler_networking = { workspace = true }
 rattler_redaction = { workspace = true }
 rattler_repodata_gateway = { workspace = true, features = ["gateway"] }
 reqwest = { workspace = true }

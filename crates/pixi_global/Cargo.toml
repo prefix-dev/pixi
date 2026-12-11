@@ -38,7 +38,7 @@ pixi_spec = { workspace = true }
 pixi_spec_containers = { workspace = true }
 pixi_toml = { workspace = true }
 pixi_toml_edit = { workspace = true }
-pixi_utils = { workspace = true, default-features = false }
+pixi_utils = { workspace = true, default-features = false, features = ["gcs", "s3"] }
 rattler = { workspace = true }
 rattler_conda_types = { workspace = true }
 rattler_lock = { workspace = true }

@@ -10,13 +10,15 @@ repository.workspace = true
 license.workspace = true
 
 [features]
-default = ["rustls"]
+default = ["gcs", "rustls", "s3"]
+gcs = ["rattler_networking/gcs"]
 native-tls = [
   "pixi_auth/native-tls",
   "rattler_networking/native-tls",
   "reqwest/native-tls",
 ]
 rustls = ["pixi_auth/rustls", "rattler_networking/rustls", "reqwest/rustls"]
+s3 = ["pixi_config/s3", "rattler_networking/s3"]
 
 [dependencies]
 async-fd-lock = { workspace = true }
@@ -32,9 +34,7 @@ pixi_consts = { workspace = true }
 pixi_variant = { workspace = true }
 rattler_conda_types = { workspace = true }
 rattler_networking = { workspace = true, features = [
-  "gcs",
   "netrc-rs",
-  "s3",
   "system-integration",
 ] }
 rattler_shell = { workspace = true }
