@@ -387,6 +387,10 @@ pixi config set package-cache.validation full
 #### Cache layers
 
 Pixi searches the listed layers in order before its own conda package cache, including for offline solves and `pixi exec`.
+Layer paths are independent of the cache root. For example, with `PIXI_CACHE_DIR=/scratch/pixi`,
+the two layers below still use `/shared/conda/pkgs` and `/scratch/team/pkgs`; only the default package
+directory is derived from the root (`/scratch/pixi/pkgs`). `RATTLER_CACHE_DIR` sets the same root
+when `PIXI_CACHE_DIR` is unset. The root also supplies defaults for [other Pixi caches](#cache).
 
 ```toml
 [[package-cache.layers]]
@@ -542,8 +546,10 @@ Pixi itself does not use them; `pixi publish` takes a `--package-format` option 
 
 ### `cache`
 
-The `[cache]` table lets you redirect individual Pixi caches. To move Pixi's own conda package cache, use `cache.conda-packages`.
-To search additional directories before it, use [`package-cache.layers`](#package-cache).
+The `[cache]` table sets directories for individual caches. For example, `conda-packages = "/scratch/pkgs"`
+under `[cache]` selects that exact directory for extracted packages, rather than `pkgs` under the cache root.
+It does not migrate files or add a search location. To keep the default directory and also search a shared
+package cache, use [`package-cache.layers`](#package-cache).
 
 ```toml title="config.toml"
 --8<-- "docs/source_files/pixi_config_tomls/main_config.toml:cache"
