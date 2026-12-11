@@ -11,11 +11,13 @@ use pixi_core::DependencyType;
 use pixi_core::Workspace;
 use pixi_core::environment::LockFileUsage;
 use pixi_core::workspace::DiscoveryStart;
-use pixi_manifest::FeaturesExt;
 use pixi_manifest::{EnvironmentName, FeatureName, PixiPlatformName, SpecType};
+use pixi_manifest::{FeaturesExt, HasWorkspaceManifest};
 use pixi_spec::GitReference;
 use rattler_conda_types::ChannelConfig;
-use rattler_conda_types::{Channel, NamedChannelOrUrl, ParseChannelError};
+use rattler_conda_types::{
+    Channel, ChannelOrMultiChannel, MultiChannelError, MultiChannels, NamedChannelOrUrl,
+};
 use std::{collections::HashMap, path::PathBuf};
 use url::Url;
 
@@ -142,7 +144,7 @@ pub struct ChannelsConfig {
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 pub(crate) enum ResolveChannelsError {
     #[error(transparent)]
-    Parse(#[from] ParseChannelError),
+    Parse(#[from] MultiChannelError),
 
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -151,11 +153,15 @@ pub(crate) enum ResolveChannelsError {
 
 impl ChannelsConfig {
     /// Parses the channels, getting channel config and default channels from config
-    pub(crate) fn resolve_from_config(
+    pub(crate) fn resolve_grouped_from_config(
         &self,
         config: &Config,
-    ) -> Result<IndexSet<Channel>, ParseChannelError> {
-        self.resolve(config.global_channel_config(), config.default_channels())
+    ) -> Result<Vec<ChannelOrMultiChannel>, MultiChannelError> {
+        self.resolve(
+            config.global_channel_config(),
+            &config.multichannels,
+            config.default_channels(),
+        )
     }
 
     /// Parses the channels, getting channel config and default channels from project
@@ -163,7 +169,7 @@ impl ChannelsConfig {
         &self,
         project: Option<&Workspace>,
     ) -> Result<IndexSet<Channel>, ResolveChannelsError> {
-        match project {
+        let channels = match project {
             Some(project) => {
                 let channels = project
                     .default_environment()
@@ -171,21 +177,31 @@ impl ChannelsConfig {
                     .into_iter()
                     .cloned()
                     .collect_vec();
-                Ok(self.resolve(&project.channel_config(), channels)?)
+                self.resolve(
+                    &project.channel_config(),
+                    &project.workspace_manifest().workspace.multichannels,
+                    channels,
+                )?
             }
             None => {
                 let config = Config::try_load_global()?;
-                Ok(self.resolve_from_config(&config)?)
+                self.resolve_grouped_from_config(&config)?
             }
-        }
+        };
+        Ok(channels
+            .iter()
+            .flat_map(ChannelOrMultiChannel::channels)
+            .cloned()
+            .collect())
     }
 
     /// Parses the channels from specified channel config and default channels
     fn resolve(
         &self,
         channel_config: &ChannelConfig,
+        multichannels: &MultiChannels,
         default_channels: Vec<NamedChannelOrUrl>,
-    ) -> Result<IndexSet<Channel>, ParseChannelError> {
+    ) -> Result<Vec<ChannelOrMultiChannel>, MultiChannelError> {
         let channels = if self.channels.is_empty() {
             default_channels
         } else {
@@ -193,7 +209,7 @@ impl ChannelsConfig {
         };
         channels
             .into_iter()
-            .map(|c| c.into_channel(channel_config))
+            .map(|c| c.into_channel_or_multi_channel(multichannels, channel_config))
             .try_collect()
     }
 }
