@@ -31,7 +31,7 @@
     
     
       
-        <title>Installation on distributed clusters - Pixi</title>
+        <title>Pixi on distributed clusters - Pixi</title>
       
     
     
@@ -72,7 +72,7 @@
     
     
   <meta property="og:type" content="website" />
-<meta property="og:title" content="Installation on distributed clusters - Pixi" />
+<meta property="og:title" content="Pixi on distributed clusters - Pixi" />
 <meta property="og:description" content="Pixi Documentation — Next-gen package manager for reproducible development setups" />
 <meta property="og:image" content="https://pixi.prefix.dev/latest/assets/images/social/advanced/distributed_clusters.png" />
 <meta property="og:image:type" content="image/png" />
@@ -80,7 +80,7 @@
 <meta property="og:image:height" content="630" />
 <meta property="og:url" content="https://pixi.prefix.dev/latest/advanced/distributed_clusters/" />
 <meta property="twitter:card" content="summary_large_image" />
-<meta property="twitter:title" content="Installation on distributed clusters - Pixi" />
+<meta property="twitter:title" content="Pixi on distributed clusters - Pixi" />
 <meta property="twitter:description" content="Pixi Documentation — Next-gen package manager for reproducible development setups" />
 <meta property="twitter:image" content="https://pixi.prefix.dev/latest/assets/images/social/advanced/distributed_clusters.png" />
 </head>
@@ -139,7 +139,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Installation on distributed clusters
+              Pixi on distributed clusters
             
           </span>
         </div>
@@ -3658,6 +3658,8 @@
       
       
       
+        
+      
       
         <label class="md-nav__link md-nav__link--active" for="__toc">
           
@@ -3666,7 +3668,7 @@
   <span class="md-ellipsis">
     
   
-  Installation on distributed clusters
+  Pixi on distributed clusters
 
     
   </span>
@@ -3683,7 +3685,7 @@
   <span class="md-ellipsis">
     
   
-  Installation on distributed clusters
+  Pixi on distributed clusters
 
     
   </span>
@@ -3698,6 +3700,8 @@
 <nav class="md-nav md-nav--secondary" aria-label="On this page">
   
   
+  
+    
   
   
     <label class="md-nav__title" for="__toc">
@@ -3726,13 +3730,30 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="For administrators">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#reuse-a-shared-read-only-package-cache" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reuse a shared read-only package cache
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
-  <a href="#caveat-global-installs-become-machine-local" class="md-nav__link">
+  <a href="#global-tools-are-local-to-each-node" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Caveat: global installs become machine-local
+        Global tools are local to each node
       </span>
     </span>
   </a>
@@ -9340,6 +9361,8 @@
   
   
   
+    
+  
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
@@ -9367,13 +9390,30 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="For administrators">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#reuse-a-shared-read-only-package-cache" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Reuse a shared read-only package cache
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
-  <a href="#caveat-global-installs-become-machine-local" class="md-nav__link">
+  <a href="#global-tools-are-local-to-each-node" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Caveat: global installs become machine-local
+        Global tools are local to each node
       </span>
     </span>
   </a>
@@ -9405,62 +9445,55 @@
   
 
 
-  <h1>Installation on distributed clusters</h1>
-
-<div class="admonition warning">
-<p class="admonition-title">Only on Unix-like systems</p>
-<p>The following approach only works on Unix-like systems (i.e. primarily Linux/BSD and in theory macOS).</p>
-</div>
-<p>For cluster systems with distributed filesystems, it is beneficial (though not mandatory) to keep Pixi and its deployments away from the shared filesystem and work on local storage instead.
-This way, we trade off I/O pressure with slight (but due to Pixi's speed rather negligible) network traffic overhead.</p>
+<h1 id="pixi-on-distributed-clusters">Pixi on Distributed Clusters<a class="headerlink" href="#pixi-on-distributed-clusters" title="Permanent link">#</a></h1>
+<p>On Unix-like clusters, keeping Pixi and its environments on node-local storage reduces I/O on the shared filesystem.
+Nodes can still <a href="#reuse-a-shared-read-only-package-cache">reuse a shared read-only package cache</a> instead of downloading common packages separately.</p>
 <h2 id="for-users">For users<a class="headerlink" href="#for-users" title="Permanent link">#</a></h2>
-<p>For users without administrator permissions, this can be achieved by providing Pixi via an sh function that installs it on-the-fly to a PIXI_HOME that is machine-local by creating/extending <code>~/.shrc</code> with the following:</p>
-<div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># ~/.shrc</span>
-</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="c1"># Configuration of Pixi deployment</span>
-</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="c1"># path to machine-local Pixi installation</span>
-</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PIXI_HOME</span><span class="o">=</span>...
-</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="c1"># path to desired (machine-local) cache. Ideally, this should be already defined by your admins and can be skipped in such a case. If not set it to a reasonable machine-local path as well.</span>
-</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="nb">export</span><span class="w"> </span><span class="nv">XDG_CACHE_HOME</span><span class="o">=</span>...
-</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="nv">$PIXI_HOME</span>/bin:<span class="nv">$PATH</span>
+<p>Without administrator access, add the following function to <code>~/.shrc</code>. It installs Pixi on each node the first time you use it.
+Set <code>PIXI_HOME</code> to a directory on local storage. If your administrator already sets <code>XDG_CACHE_HOME</code> to a node-local directory, keep that setting.</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="c1"># Example for a cluster that provides a node-local $LOCALSCRATCH.</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PIXI_HOME</span><span class="o">=</span><span class="s2">"</span><span class="nv">$LOCALSCRATCH</span><span class="s2">/</span><span class="nv">$USER</span><span class="s2">/pixi"</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="nb">export</span><span class="w"> </span><span class="nv">XDG_CACHE_HOME</span><span class="o">=</span><span class="s2">"</span><span class="nv">$LOCALSCRATCH</span><span class="s2">/</span><span class="nv">$USER</span><span class="s2">/cache"</span>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="nv">$PIXI_HOME</span>/bin:<span class="nv">$PATH</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>
+</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>pixi<span class="o">()</span><span class="w"> </span><span class="o">{</span>
+</span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">    </span><span class="nb">local</span><span class="w"> </span><span class="nv">entrypoint</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PIXI_HOME</span><span class="s2">/bin/pixi"</span>
 </span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>
-</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="c1"># Self-deploying Pixi entrypoint</span>
-</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>pixi<span class="o">()</span><span class="w"> </span><span class="o">{</span>
-</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="w">    </span><span class="nb">local</span><span class="w"> </span><span class="nv">entrypoint</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PIXI_HOME</span><span class="s2">/bin/pixi"</span>
-</span><span id="__span-0-12"><a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>
-</span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span>!<span class="w"> </span>-f<span class="w"> </span><span class="nv">$entrypoint</span><span class="w"> </span><span class="o">]</span>
-</span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="w">    </span><span class="k">then</span>
-</span><span id="__span-0-15"><a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="w">        </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"First-time Pixi setup..."</span>
-</span><span id="__span-0-16"><a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="w">        </span><span class="o">(</span>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://pixi.sh/install.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span><span class="nv">PIXI_NO_PATH_UPDATE</span><span class="o">=</span><span class="nb">true</span><span class="w"> </span>sh<span class="o">)</span><span class="w"> </span>&gt;<span class="w"> </span>/dev/null
-</span><span id="__span-0-17"><a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="w">    </span><span class="k">fi</span>
-</span><span id="__span-0-18"><a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>
-</span><span id="__span-0-19"><a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="w">    </span><span class="c1"># ensure that workspace envs are stored in the Pixi cache</span>
-</span><span id="__span-0-20"><a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="w">    </span><span class="nb">command</span><span class="w"> </span><span class="nv">$entrypoint</span><span class="w"> </span>config<span class="w"> </span><span class="nb">set</span><span class="w"> </span>detached-environments<span class="w"> </span><span class="nb">true</span>
-</span><span id="__span-0-21"><a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="w">    </span><span class="nb">command</span><span class="w"> </span><span class="nv">$entrypoint</span><span class="w"> </span><span class="s2">"</span><span class="nv">$@</span><span class="s2">"</span>
-</span><span id="__span-0-22"><a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a><span class="o">}</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="w">    </span><span class="k">if</span><span class="w"> </span><span class="o">[</span><span class="w"> </span>!<span class="w"> </span>-f<span class="w"> </span><span class="nv">$entrypoint</span><span class="w"> </span><span class="o">]</span>
+</span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="w">    </span><span class="k">then</span>
+</span><span id="__span-0-11"><a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="w">        </span><span class="nb">echo</span><span class="w"> </span><span class="s2">"First-time Pixi setup..."</span>
+</span><span id="__span-0-12"><a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="w">        </span><span class="o">(</span>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://pixi.sh/install.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span><span class="nv">PIXI_NO_PATH_UPDATE</span><span class="o">=</span><span class="nb">true</span><span class="w"> </span>sh<span class="o">)</span><span class="w"> </span>&gt;<span class="w"> </span>/dev/null
+</span><span id="__span-0-13"><a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="w">    </span><span class="k">fi</span>
+</span><span id="__span-0-14"><a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>
+</span><span id="__span-0-15"><a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="w">    </span><span class="c1"># Keep workspace environments off the shared filesystem.</span>
+</span><span id="__span-0-16"><a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="w">    </span><span class="nb">command</span><span class="w"> </span><span class="s2">"</span><span class="nv">$entrypoint</span><span class="s2">"</span><span class="w"> </span>config<span class="w"> </span><span class="nb">set</span><span class="w"> </span>detached-environments<span class="w"> </span><span class="nb">true</span>
+</span><span id="__span-0-17"><a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="w">    </span><span class="nb">command</span><span class="w"> </span><span class="s2">"</span><span class="nv">$entrypoint</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$@</span><span class="s2">"</span>
+</span><span id="__span-0-18"><a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="o">}</span>
 </span></code></pre></div>
-<p>In addition, source <code>.shrc</code> in your preferred shell and ensure that <code>.shrc</code> is loaded by plain sh shells, by e.g. appending the following to <code>~/.bashrc</code>:</p>
+<p>Load <code>~/.shrc</code> from your shell and set <code>ENV</code> for interactive <code>sh</code> sessions. For Bash, add this to <code>~/.bashrc</code>:</p>
 <div class="language-bash highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">ENV</span><span class="o">=</span><span class="s2">"</span><span class="nv">$HOME</span><span class="s2">/.shrc"</span>
-</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="nb">source</span><span class="w"> </span><span class="nv">$ENV</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="nb">source</span><span class="w"> </span><span class="s2">"</span><span class="nv">$ENV</span><span class="s2">"</span>
 </span></code></pre></div>
-<p>The result is that Pixi will deploy itself whenever the function is called on a machine that does not have a Pixi installation yet.
-If the two environment variables <code>$PIXI_HOME</code> and <code>$XDG_CACHE_HOME</code> are setup accordingly, package cache, Pixi itself, installations with <code>pixi global</code>, and any workspace environments will be machine-local, thus not causing pressure on the shared network filesystem.</p>
 <h2 id="for-administrators">For administrators<a class="headerlink" href="#for-administrators" title="Permanent link">#</a></h2>
-<p>Administrators can instead choose to orchestrate the installation of Pixi to each local machine via tools like Ansible.
-In addition, one should (analogously to above user-specific settings) do the following.</p>
-<p>Assuming that <code>$LOCALSCRATCH</code> is a path within a machine-local, non-distributed, filesystem.</p>
-<ol>
-<li>One should instruct Pixi (as well as many other tools) to use a machine-local package cache, e.g. <code>export XDG_CACHE_HOME=$LOCALSCRATCH/$USER/cache</code>.</li>
-<li>One should instruct Pixi to store its global data into a user specific but machine-local folder, e.g. <code>export PIXI_HOME=$LOCALSCRATCH/$USER/pixi</code>.</li>
-<li>One should expose the global bin path of Pixi via <code>export PATH=$PIXI_HOME/bin:$PATH</code></li>
-<li>One should instruct Pixi to store deployed environments only machine-local (within <code>$PIXI_HOME</code>), using the following setting in <code>/etc/pixi/config.toml</code>:</li>
-</ol>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="n">detached-environments</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+<p>If you deploy Pixi to each node centrally, set these variables in users' shells. Here <code>$LOCALSCRATCH</code> is a node-local filesystem:</p>
+<div class="language-bash highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nb">export</span><span class="w"> </span><span class="nv">XDG_CACHE_HOME</span><span class="o">=</span><span class="s2">"</span><span class="nv">$LOCALSCRATCH</span><span class="s2">/</span><span class="nv">$USER</span><span class="s2">/cache"</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PIXI_HOME</span><span class="o">=</span><span class="s2">"</span><span class="nv">$LOCALSCRATCH</span><span class="s2">/</span><span class="nv">$USER</span><span class="s2">/pixi"</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="nb">export</span><span class="w"> </span><span class="nv">PATH</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PIXI_HOME</span><span class="s2">/bin:</span><span class="nv">$PATH</span><span class="s2">"</span>
 </span></code></pre></div>
-<p>Pixi/rattler will ensure that concurrent writes to all configured locations will be race condition free.</p>
-<h2 id="caveat-global-installs-become-machine-local">Caveat: global installs become machine-local<a class="headerlink" href="#caveat-global-installs-become-machine-local" title="Permanent link">#</a></h2>
-<p>An important caveat with both versions of above setup is that any installs via <code>pixi global</code> are machine-local.
-In other words, users will have to repeat them on each machine before using the respective tools.
-In contrast, any Pixi workspaces within the distributed filesystem will transparently self-deploy to the respective machine-local folders when used with <code>pixi run</code> or <code>pixi shell</code>.</p>
+<p>To keep workspace environments on the node rather than alongside the manifest, set this in <code>/etc/pixi/config.toml</code>:</p>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="n">detached-environments</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">true</span>
+</span></code></pre></div>
+<h3 id="reuse-a-shared-read-only-package-cache">Reuse a shared read-only package cache<a class="headerlink" href="#reuse-a-shared-read-only-package-cache" title="Permanent link">#</a></h3>
+<p>If you maintain a conda package cache on a shared mount, add it to <code>/etc/pixi/config.toml</code>:</p>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">[[package-cache.layers]]</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"/shared/conda/pkgs"</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="n">writable</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">false</span>
+</span></code></pre></div>
+<p>Pixi reuses packages from the mount and writes missing packages to the user's node-local cache.
+See <a href="../../reference/pixi_configuration/#cache-layers">cache layers</a> for other configurations.</p>
+<h2 id="global-tools-are-local-to-each-node">Global tools are local to each node<a class="headerlink" href="#global-tools-are-local-to-each-node" title="Permanent link">#</a></h2>
+<p>With a node-local <code>PIXI_HOME</code>, install global tools on each node where you need them.
+For a workspace on the shared filesystem, <code>pixi run</code> or <code>pixi shell</code> creates the local environment on demand.</p>
 
 
 
