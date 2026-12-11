@@ -400,3 +400,77 @@ async fn test_lock_constraint_multiple_branches() {
     // The constraint invalidates the locked preference; `loose` has no branch pin.
     assert!(lock.contains_match_spec("loose", platform, "python ==3.13.2"));
 }
+
+/// The channels of a multichannel share a priority tier, the lock file
+/// records the grouping, and ungrouping them makes the lock file outdated
+/// even though the channel urls stay the same.
+#[tokio::test]
+async fn test_multichannel_shares_priority_tier_and_is_locked() {
+    let platform = Subdir::current().unwrap_or(Subdir::NoArch);
+    let mut first = MockRepoData::default();
+    first.add_package(Package::build("foo", "1").with_subdir(platform).finish());
+    let mut second = MockRepoData::default();
+    second.add_package(Package::build("foo", "2").with_subdir(platform).finish());
+    let first_dir = TempDir::new().unwrap();
+    first.write_repodata(first_dir.path()).await.unwrap();
+    let second_dir = TempDir::new().unwrap();
+    second.write_repodata(second_dir.path()).await.unwrap();
+    let first_url = url::Url::from_directory_path(first_dir.path()).unwrap();
+    let second_url = url::Url::from_directory_path(second_dir.path()).unwrap();
+
+    let manifest = |channels: &str, multichannels: &str| {
+        format!(
+            r#"
+        [workspace]
+        name = "multichannel"
+        channels = {channels}
+        channel-priority = "strict"
+        platforms = ["{platform}"]
+        {multichannels}
+
+        [dependencies]
+        foo = "*"
+        "#
+        )
+    };
+
+    let pixi = PixiControl::from_manifest(&manifest(
+        r#"["grp"]"#,
+        &format!("[workspace.multichannels]\ngrp = [\"{first_url}\", \"{second_url}\"]"),
+    ))
+    .unwrap();
+    let lock_file = pixi.update_lock_file().await.unwrap();
+    // Strict priority would hide `foo 2` behind `foo 1` if the channels had
+    // their own tiers.
+    assert!(lock_file.contains_match_spec("default", platform, "foo ==2"));
+    let channels = lock_file
+        .environment("default")
+        .unwrap()
+        .channels()
+        .iter()
+        .map(|c| (c.url.clone(), c.multichannel.clone()))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        channels,
+        vec![
+            (first_url.to_string(), Some("grp".to_string())),
+            (second_url.to_string(), Some("grp".to_string())),
+        ]
+    );
+
+    pixi.update_manifest(&manifest(
+        &format!(r#"["{first_url}", "{second_url}"]"#),
+        "",
+    ))
+    .unwrap();
+    let lock_file = pixi.update_lock_file().await.unwrap();
+    assert!(lock_file.contains_match_spec("default", platform, "foo ==1"));
+    assert!(
+        lock_file
+            .environment("default")
+            .unwrap()
+            .channels()
+            .iter()
+            .all(|c| c.multichannel.is_none())
+    );
+}

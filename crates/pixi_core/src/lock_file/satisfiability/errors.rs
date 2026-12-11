@@ -13,7 +13,7 @@ use pixi_record::{
     LockFileResolver, ParseLockFileError, SourceMismatchError, UnresolvedPixiRecord,
 };
 use pixi_uv_conversions::AsPep508Error;
-use rattler_conda_types::{MatchSpec, PackageName, ParseChannelError, ParseMatchSpecError};
+use rattler_conda_types::{MatchSpec, MultiChannelError, PackageName, ParseMatchSpecError};
 use rattler_lock::{PackageHashes, PypiIndexes};
 use rattler_solve::TimestampExclusionReason;
 use thiserror::Error;
@@ -43,7 +43,7 @@ pub enum EnvironmentUnsat {
     IndexesMismatch(#[from] IndexesMismatch),
 
     #[error(transparent)]
-    InvalidChannel(#[from] ParseChannelError),
+    InvalidChannel(#[from] MultiChannelError),
 
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -659,7 +659,7 @@ pub enum PlatformUnsat {
     DistributionShouldBeSource { name: pep508_rs::PackageName },
 
     #[error(transparent)]
-    InvalidChannel(#[from] ParseChannelError),
+    InvalidChannel(#[from] MultiChannelError),
 
     #[error(transparent)]
     #[diagnostic(transparent)]

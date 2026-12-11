@@ -20,8 +20,8 @@ use pixi_record::PixiRecord;
 use pixi_spec::{BinarySpec, ResolvedExcludeNewer, SourceSpec, SpecConversionError};
 use pixi_spec_containers::DependencyMap;
 use rattler_conda_types::{
-    Channel, ChannelConfig, ChannelUrl, GenericVirtualPackage, MatchSpec, PackageName,
-    PackageNameMatcher, ParseMatchSpecOptions, RepodataRevision, Subdir,
+    ChannelConfig, ChannelUrl, GenericVirtualPackage, MatchSpec, PackageName, PackageNameMatcher,
+    ParseMatchSpecOptions, RepodataRevision, Subdir,
 };
 use rattler_repodata_gateway::{GatewayError, sparse::PackageFormatSelection};
 use rattler_solve::{ChannelPriority, SolveError, SolveStrategy};
@@ -29,8 +29,9 @@ use thiserror::Error;
 use tracing::instrument;
 
 use crate::{
-    SolveCondaEnvironmentSpec, SourceMetadata,
+    MultiChannelUrls, SolveCondaEnvironmentSpec, SourceMetadata,
     compute_data::{HasGateway, HasGatewayReporter, HasPackageCache},
+    multichannel::gateway_sources,
     reporter::WrappingGatewayReporter,
     solve_binary::SolveCondaExt,
     solve_conda::SolveCondaEnvironmentError,
@@ -59,6 +60,8 @@ pub struct SolveCondaSpec {
     pub platform: Subdir,
     /// Channels to search.
     pub channels: Vec<ChannelUrl>,
+    /// The multichannels among `channels`.
+    pub multichannels: Vec<MultiChannelUrls>,
     /// Virtual packages to pretend are installed.
     pub virtual_packages: Vec<GenericVirtualPackage>,
     /// Solver strategy.
@@ -86,6 +89,7 @@ impl Hash for SolveCondaSpec {
             installed,
             platform,
             channels,
+            multichannels,
             virtual_packages,
             strategy,
             channel_priority,
@@ -104,6 +108,7 @@ impl Hash for SolveCondaSpec {
         installed.hash(state);
         platform.hash(state);
         channels.hash(state);
+        multichannels.hash(state);
         virtual_packages.hash(state);
         mem::discriminant(strategy).hash(state);
         mem::discriminant(channel_priority).hash(state);
@@ -128,6 +133,7 @@ impl PartialEq for SolveCondaSpec {
             && self.installed == other.installed
             && self.platform == other.platform
             && self.channels == other.channels
+            && self.multichannels == other.multichannels
             && self.virtual_packages == other.virtual_packages
             && mem::discriminant(&self.strategy) == mem::discriminant(&other.strategy)
             && mem::discriminant(&self.channel_priority)
@@ -273,7 +279,7 @@ impl Key for SolveCondaKey {
         });
         let mut query = gateway
             .query(
-                spec.channels.iter().cloned().map(Channel::from_url),
+                gateway_sources(&spec.channels, &spec.multichannels),
                 [spec.platform, Subdir::NoArch],
                 binary_match_specs
                     .into_iter()

@@ -6,7 +6,7 @@ use miette::Diagnostic;
 use pixi_spec::ResolvedExcludeNewer;
 use pixi_spec_containers::DependencyMap;
 use rattler_conda_types::{
-    ChannelConfig, ChannelUrl, NamedChannelOrUrl, ParseChannelError, Subdir,
+    ChannelConfig, ChannelOrMultiChannel, ChannelUrl, MultiChannelError, NamedChannelOrUrl, Subdir,
 };
 
 use crate::{
@@ -73,19 +73,34 @@ pub trait FeaturesExt<'source>: HasWorkspaceManifest<'source> + HasFeaturesIter<
         self.prioritized_channels().into_keys().collect()
     }
 
-    /// Returns the channels associated with this collection.
-    ///
-    /// This function is similar to [`Self::channels]` but it resolves the
-    /// channel urls using the provided channel config.
-    fn channel_urls(
+    /// Returns the channels associated with this collection, resolved
+    /// against the multichannels of the workspace: a channel name that
+    /// refers to one of them resolves to that multichannel.
+    fn resolved_channels(
         &self,
         channel_config: &ChannelConfig,
-    ) -> Result<Vec<ChannelUrl>, ParseChannelError> {
+    ) -> Result<Vec<ChannelOrMultiChannel>, MultiChannelError> {
+        let multichannels = &self.workspace_manifest().workspace.multichannels;
         self.channels()
             .into_iter()
             .cloned()
-            .map(|channel| channel.into_base_url(channel_config))
+            .map(|channel| channel.into_channel_or_multi_channel(multichannels, channel_config))
             .collect()
+    }
+
+    /// Returns the urls of the channels associated with this collection, in
+    /// order of preference. A multichannel contributes the urls of its
+    /// channels, see [`Self::resolved_channels`].
+    fn channel_urls(
+        &self,
+        channel_config: &ChannelConfig,
+    ) -> Result<Vec<ChannelUrl>, MultiChannelError> {
+        Ok(self
+            .resolved_channels(channel_config)?
+            .iter()
+            .flat_map(ChannelOrMultiChannel::channels)
+            .map(|channel| channel.base_url.clone())
+            .collect())
     }
 
     /// Returns the channel priority, error on multiple, different values, return None if

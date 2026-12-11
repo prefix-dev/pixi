@@ -156,6 +156,13 @@ conda-script = true
 ]
 # --8<-- [end:mirrors]
 
+# --8<-- [start:multichannels]
+default-channels = ["conda-forge", "defaults"]
+
+[multichannels]
+defaults = ["https://repo.anaconda.com/pkgs/main", "https://repo.anaconda.com/pkgs/r"]
+# --8<-- [end:multichannels]
+
 # --8<-- [start:proxy-config]
 [proxy-config]
 http = "http://proxy.example.com:8080/"

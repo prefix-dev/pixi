@@ -334,6 +334,7 @@ mod tests {
             "publish",
             EnvironmentSpec {
                 channels: vec![],
+                multichannels: Vec::new(),
                 build_environment: build_environment.clone(),
                 variants: VariantConfig::default(),
                 exclude_newer: None,
@@ -447,6 +448,7 @@ mod tests {
             Subdir::OsxArm64.to_string(),
             EnvironmentSpec {
                 channels: vec![],
+                multichannels: Vec::new(),
                 build_environment,
                 variants: VariantConfig::default(),
                 exclude_newer: None,
@@ -473,6 +475,7 @@ mod tests {
             "test",
             EnvironmentSpec {
                 channels: vec![],
+                multichannels: Vec::new(),
                 build_environment: BuildEnvironment::simple(Subdir::Linux64, vec![]),
                 variants: VariantConfig::default(),
                 exclude_newer: None,

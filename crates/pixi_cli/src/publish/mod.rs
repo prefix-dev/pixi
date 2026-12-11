@@ -677,10 +677,12 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     };
 
     let channel_config = workspace.channel_config();
-    let channels = workspace
-        .default_environment()
-        .channel_urls(&channel_config)
-        .into_diagnostic()?;
+    let (channels, multichannels) = pixi_command_dispatcher::split_channels(
+        &workspace
+            .default_environment()
+            .resolved_channels(&channel_config)
+            .into_diagnostic()?,
+    );
 
     // Build with the `exclude-newer` of the workspace, the same cutoff that
     // applies when the package is built as a source dependency of the
@@ -694,6 +696,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             manifest_source.to_string(),
             EnvironmentSpec {
                 channels: channels.clone(),
+                multichannels: multichannels.clone(),
                 build_environment: build_environment.clone(),
                 variants: pixi_utils::variants::VariantConfig {
                     variant_configuration: variant_configuration.clone(),

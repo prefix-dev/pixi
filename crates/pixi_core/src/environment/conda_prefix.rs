@@ -13,7 +13,7 @@ use pixi_spec::ResolvedExcludeNewer;
 use pixi_utils::{prefix::Prefix, variants::VariantConfig};
 use rattler::install::link_script::LinkScriptType;
 use rattler_conda_types::{
-    ChannelUrl, GenericVirtualPackage, PackageName, ParseChannelError, RepoDataRecord,
+    ChannelUrl, GenericVirtualPackage, MultiChannelError, PackageName, RepoDataRecord,
 };
 use thiserror::Error;
 
@@ -34,7 +34,7 @@ use crate::{
 #[derive(Debug, Error, Diagnostic)]
 pub enum CondaPrefixUpdaterBuildError {
     #[error(transparent)]
-    Channel(#[from] ParseChannelError),
+    Channel(#[from] MultiChannelError),
 
     #[error(transparent)]
     #[diagnostic(transparent)]

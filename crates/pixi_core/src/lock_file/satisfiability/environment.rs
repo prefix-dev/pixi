@@ -14,7 +14,7 @@ use pixi_manifest::{
 use pixi_pypi_spec::PixiPypiSource;
 use pixi_record::LockFileResolver;
 use pypi_modifiers::Tags;
-use rattler_conda_types::{ChannelUrl, NamedChannelOrUrl, Subdir};
+use rattler_conda_types::{ChannelUrl, MultiChannelError, NamedChannelOrUrl, Subdir};
 use rattler_lock::{LockedPackage, PypiIndexes, UrlOrPath};
 use url::Url;
 use uv_distribution_filename::{DistExtension, ExtensionError, SourceDistExtension, WheelFilename};
@@ -39,21 +39,31 @@ pub fn verify_environment_satisfiability(
 
     // Check if the channels in the lock file match our current configuration. Note
     // that the order matters here. If channels are added in a different order,
-    // the solver might return a different result.
+    // the solver might return a different result. The same holds for the
+    // multichannel each channel belongs to, because the channels of a
+    // multichannel share a priority tier.
     let config = environment.channel_config();
-    let channels: Vec<ChannelUrl> = grouped_env
-        .channels()
-        .into_iter()
-        .map(|channel| channel.clone().into_base_url(&config))
-        .try_collect()?;
+    let channels: Vec<(ChannelUrl, Option<String>)> = grouped_env
+        .resolved_channels(&config)?
+        .iter()
+        .flat_map(|channel| {
+            let multichannel = channel.multi_channel_name().map(ToOwned::to_owned);
+            channel
+                .channels()
+                .iter()
+                .map(move |c| (c.base_url.clone(), multichannel.clone()))
+        })
+        .collect();
 
-    let locked_channels: Vec<ChannelUrl> = locked_environment
+    let locked_channels: Vec<(ChannelUrl, Option<String>)> = locked_environment
         .channels()
         .iter()
         .map(|c| {
             NamedChannelOrUrl::from_str(&c.url)
                 .unwrap_or_else(|_err| NamedChannelOrUrl::Name(c.url.clone()))
                 .into_base_url(&config)
+                .map(|url| (url, c.multichannel.clone()))
+                .map_err(MultiChannelError::from)
         })
         .try_collect()?;
 
