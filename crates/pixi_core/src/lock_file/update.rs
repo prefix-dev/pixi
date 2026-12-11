@@ -54,7 +54,7 @@ use pixi_uv_conversions::{
 use pypi_mapping::{self, PurlDerivationClient};
 use pypi_modifiers::pypi_marker_env::determine_marker_environment;
 use rattler::package_cache::PackageCache;
-use rattler_conda_types::{Arch, PackageName, ParseChannelError};
+use rattler_conda_types::{Arch, MultiChannelError, PackageName};
 use rattler_lock::{LockFile, LockedPackage, ParseCondaLockError};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -644,7 +644,7 @@ pub enum UpdateLockFileError {
     ChannelPriority(#[from] ChannelPriorityCombinationError),
 
     #[error(transparent)]
-    ParseChannel(#[from] ParseChannelError),
+    ParseChannel(#[from] MultiChannelError),
 
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -792,7 +792,7 @@ pub enum SolveCondaEnvironmentError {
     PypiMappingFailed(#[source] Box<dyn Diagnostic + Send + Sync + 'static>),
 
     #[error(transparent)]
-    ParseChannels(#[from] Box<ParseChannelError>),
+    ParseChannels(#[from] Box<MultiChannelError>),
 
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -808,8 +808,8 @@ pub enum SolveCondaEnvironmentError {
     SourceConstraintNotSupported(String),
 }
 
-impl From<ParseChannelError> for SolveCondaEnvironmentError {
-    fn from(value: ParseChannelError) -> Self {
+impl From<MultiChannelError> for SolveCondaEnvironmentError {
+    fn from(value: MultiChannelError) -> Self {
         SolveCondaEnvironmentError::ParseChannels(Box::new(value))
     }
 }
@@ -3015,16 +3015,20 @@ impl<'p> UpdateContext<'p> {
             let pypi_prerelease_mode = grouped_pypi_options.prerelease_mode.unwrap_or_default();
 
             let channel_config = project.channel_config();
-            let channels: Vec<String> = grouped_env
-                .channels()
-                .into_iter()
-                .cloned()
-                .map(|channel| {
-                    channel
-                        .into_base_url(&channel_config)
-                        .map(|ch| ch.to_string())
+            let channels: Vec<rattler_lock::Channel> = grouped_env
+                .resolved_channels(&channel_config)?
+                .iter()
+                .flat_map(|channel| {
+                    let multichannel = channel.multi_channel_name();
+                    channel.channels().iter().map(move |c| {
+                        let locked = rattler_lock::Channel::from(c.base_url.to_string());
+                        match multichannel {
+                            Some(name) => locked.with_multichannel(name),
+                            None => locked,
+                        }
+                    })
                 })
-                .try_collect()?;
+                .collect();
 
             writer.builder.set_channels(&environment_name, channels);
             writer.builder.set_options(
@@ -3253,9 +3257,6 @@ async fn spawn_solve_conda_environment_task(
         })?
         .clone();
 
-    // The list of channels and platforms we need for this task
-    let channels = group.channels().into_iter().cloned().collect_vec();
-
     // Get the channel configuration
     let channel_config = group.workspace().channel_config();
     let exclude_newer = group
@@ -3264,10 +3265,9 @@ async fn spawn_solve_conda_environment_task(
         .map_err(CommandDispatcherError::Failed)?;
 
     // Resolve the channel URLs for the channels we need.
-    let channels = channels
-        .iter()
-        .map(|c| c.clone().into_base_url(&channel_config))
-        .collect::<Result<Vec<_>, _>>()
+    let (channels, multichannels) = group
+        .resolved_channels(&channel_config)
+        .map(|channels| pixi_command_dispatcher::split_channels(&channels))
         .map_err(SolveCondaEnvironmentError::from)
         .map_err(CommandDispatcherError::Failed)?;
 
@@ -3307,6 +3307,7 @@ async fn spawn_solve_conda_environment_task(
         platform.to_string(),
         EnvironmentSpec {
             channels,
+            multichannels,
             build_environment: BuildEnvironment::simple(subdir, virtual_packages),
             variants: pixi_utils::variants::VariantConfig {
                 variant_configuration,
@@ -3467,11 +3468,10 @@ async fn spawn_extract_environment_task(
         // Resolve the dev dependencies to find what packages they bring in
         let workspace = environment.workspace();
         let channel_config = workspace.channel_config();
-        let channels: Vec<_> = environment
-            .channels()
-            .into_iter()
-            .filter_map(|c| c.clone().into_base_url(&channel_config).ok())
-            .collect();
+        let (channels, multichannels) = environment
+            .resolved_channels(&channel_config)
+            .map(|channels| pixi_command_dispatcher::split_channels(&channels))
+            .map_err(UpdateLockFileError::ParseChannel)?;
 
         let VariantConfig {
             variant_configuration,
@@ -3498,6 +3498,7 @@ async fn spawn_extract_environment_task(
             platform.to_string(),
             EnvironmentSpec {
                 channels,
+                multichannels,
                 build_environment,
                 variants: pixi_utils::variants::VariantConfig {
                     variant_configuration,

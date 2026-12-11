@@ -12,11 +12,11 @@ use pixi_core::DependencyType;
 use pixi_core::Workspace;
 use pixi_core::environment::LockFileUsage;
 use pixi_core::workspace::DiscoveryStart;
-use pixi_manifest::FeaturesExt;
 use pixi_manifest::{EnvironmentName, FeatureName, PixiPlatformName, SpecType};
+use pixi_manifest::{FeaturesExt, HasWorkspaceManifest};
 use pixi_spec::GitReference;
-use rattler_conda_types::ChannelConfig;
-use rattler_conda_types::{Channel, NamedChannelOrUrl};
+use rattler_conda_types::NamedChannelOrUrl;
+use rattler_conda_types::{Channel, ChannelConfig, ChannelOrMultiChannel, MultiChannels};
 use std::{collections::HashMap, path::PathBuf};
 use url::Url;
 
@@ -133,9 +133,25 @@ pub struct ChannelsConfig {
 }
 
 impl ChannelsConfig {
-    /// Parses the channels, getting channel config and default channels from config
+    /// Parses the channels, getting channel config, default channels and
+    /// multichannels from config. The channels of a multichannel are listed
+    /// individually, see [`Self::resolve_grouped_from_config`] to keep them
+    /// grouped.
     pub(crate) fn resolve_from_config(&self, config: &Config) -> miette::Result<IndexSet<Channel>> {
-        self.resolve(config.global_channel_config(), config.default_channels())
+        Ok(flatten(self.resolve_grouped_from_config(config)?))
+    }
+
+    /// Parses the channels like [`Self::resolve_from_config`], but keeps the
+    /// channels of a multichannel grouped.
+    pub(crate) fn resolve_grouped_from_config(
+        &self,
+        config: &Config,
+    ) -> miette::Result<Vec<ChannelOrMultiChannel>> {
+        self.resolve(
+            config.global_channel_config(),
+            &config.multichannels,
+            config.default_channels(),
+        )
     }
 
     /// Parses the channels, getting channel config and default channels from project
@@ -151,7 +167,12 @@ impl ChannelsConfig {
                     .into_iter()
                     .cloned()
                     .collect_vec();
-                self.resolve(&project.channel_config(), channels)
+                self.resolve(
+                    &project.channel_config(),
+                    &project.workspace_manifest().workspace.multichannels,
+                    channels,
+                )
+                .map(flatten)
             }
             None => self.resolve_from_config(&Config::try_load_global()?),
         }
@@ -161,8 +182,9 @@ impl ChannelsConfig {
     fn resolve(
         &self,
         channel_config: &ChannelConfig,
+        multichannels: &MultiChannels,
         default_channels: Vec<NamedChannelOrUrl>,
-    ) -> miette::Result<IndexSet<Channel>> {
+    ) -> miette::Result<Vec<ChannelOrMultiChannel>> {
         let channels = if self.channels.is_empty() {
             default_channels
         } else {
@@ -170,10 +192,19 @@ impl ChannelsConfig {
         };
         channels
             .into_iter()
-            .map(|c| c.into_channel(channel_config))
+            .map(|c| c.into_channel_or_multi_channel(multichannels, channel_config))
             .try_collect()
             .into_diagnostic()
     }
+}
+
+/// Lists the channels of every multichannel individually.
+fn flatten(channels: Vec<ChannelOrMultiChannel>) -> IndexSet<Channel> {
+    channels
+        .iter()
+        .flat_map(ChannelOrMultiChannel::channels)
+        .cloned()
+        .collect()
 }
 
 #[derive(Parser, Debug, Default, Clone)]

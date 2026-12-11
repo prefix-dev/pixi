@@ -338,6 +338,20 @@ class Workspace(StrictBaseModel):
     channels: list[Channel] = Field(
         description="The `conda` channels that can be used in the project. Unless overridden by `priority`, the first channel listed will be preferred.",
     )
+    multichannels: dict[NonEmptyStr, Annotated[list[ChannelName], Field(min_length=1)]] | None = (
+        Field(
+            None,
+            examples=[
+                {
+                    "defaults": [
+                        "https://repo.anaconda.com/pkgs/main",
+                        "https://repo.anaconda.com/pkgs/r",
+                    ]
+                }
+            ],
+            description="Named groups of channels, like conda's `defaults`. A name in `channels` that matches a multichannel refers to all of its channels, which share a single channel priority tier when solving.",
+        )
+    )
     channel_priority: ChannelPriority | None = Field(
         None,
         examples=["strict", "flexible", "disabled"],

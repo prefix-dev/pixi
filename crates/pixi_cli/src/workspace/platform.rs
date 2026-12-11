@@ -784,7 +784,20 @@ async fn execute_add_auto_detected(
                 .unwrap_or(&workspace.workspace_manifest().workspace.channels),
         )
         .unique()
-        .map(|channel| channel.clone().into_base_url(&workspace.channel_config()))
+        .map(|channel| {
+            channel.clone().into_channel_or_multi_channel(
+                &workspace.workspace_manifest().workspace.multichannels,
+                &workspace.channel_config(),
+            )
+        })
+        .map_ok(|channel| {
+            channel
+                .channels()
+                .iter()
+                .map(|c| c.base_url.clone())
+                .collect::<Vec<_>>()
+        })
+        .flatten_ok()
         .collect::<Result<Vec<_>, _>>()
         .map_err(HostProbeError::Channel)?,
     };

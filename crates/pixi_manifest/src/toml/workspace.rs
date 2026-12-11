@@ -7,7 +7,9 @@ use std::{
 use indexmap::{IndexMap, IndexSet};
 use pixi_spec::{TomlSpec, TomlVersionSpecStr};
 use pixi_toml::{TomlFromStr, TomlHashMap, TomlIndexMap, TomlIndexSet, TomlWith};
-use rattler_conda_types::{PackageName, VersionSpec, VersionWithSource};
+use rattler_conda_types::{
+    MultiChannels, NamedChannelOrUrl, PackageName, VersionSpec, VersionWithSource,
+};
 use std::str::FromStr;
 use toml_span::{DeserError, Span, Spanned, Value, de_helpers::TableHelper, value::ValueInner};
 use url::Url;
@@ -104,6 +106,7 @@ pub struct TomlWorkspace {
     pub description: Option<String>,
     pub authors: Option<Vec<String>>,
     pub channels: IndexSet<PrioritizedChannel>,
+    pub multichannels: Option<Spanned<MultiChannels>>,
     pub channel_priority: Option<ChannelPriority>,
     pub solve_strategy: Option<SolveStrategy>,
     pub platforms: Spanned<IndexSet<PixiPlatform>>,
@@ -186,6 +189,16 @@ impl TomlWorkspace {
         check_file_existence(&self.license_file)?;
         check_file_existence(&self.readme)?;
 
+        let multichannels = match self.multichannels {
+            Some(Spanned { value, span }) => {
+                value
+                    .validate()
+                    .map_err(|e| GenericError::new(e.to_string()).with_span(span.into()))?;
+                value
+            }
+            None => MultiChannels::default(),
+        };
+
         let WithWarnings {
             warnings: preview_warnings,
             value: preview,
@@ -254,6 +267,7 @@ impl TomlWorkspace {
             repository: self.repository.or(external.repository),
             documentation: self.documentation.or(external.documentation),
             channels: self.channels,
+            multichannels,
             channel_priority: self.channel_priority,
             solve_strategy: self.solve_strategy,
             platforms: self.platforms.value,
@@ -341,6 +355,23 @@ impl<'de> toml_span::Deserialize<'de> for TomlWorkspace {
         let channels = th
             .required::<TomlIndexSet<_>>("channels")
             .map(TomlIndexSet::into_inner)?;
+        let multichannels = th
+            .optional::<Spanned<TomlIndexMap<String, Vec<TomlFromStr<NamedChannelOrUrl>>>>>(
+                "multichannels",
+            )
+            .map(|Spanned { value, span }| Spanned {
+                value: value
+                    .into_inner()
+                    .into_iter()
+                    .map(|(name, channels)| {
+                        (
+                            name,
+                            channels.into_iter().map(TomlFromStr::into_inner).collect(),
+                        )
+                    })
+                    .collect(),
+                span,
+            });
         let channel_priority = th.optional("channel-priority");
         let solve_strategy = th
             .optional::<TomlWith<_, TomlFromStr<_>>>("solve-strategy")
@@ -427,6 +458,7 @@ impl<'de> toml_span::Deserialize<'de> for TomlWorkspace {
             description,
             authors,
             channels,
+            multichannels,
             channel_priority,
             solve_strategy,
             platforms: platforms.unwrap_or_default(),
@@ -511,6 +543,31 @@ mod test {
         5 │
           ╰────
         "###);
+    }
+
+    #[test]
+    fn test_invalid_multichannel() {
+        let input = r#"
+        channels = ["defaults"]
+        platforms = []
+
+        [multichannels]
+        main = ["https://repo.anaconda.com/pkgs/main"]
+        defaults = ["main", "https://repo.anaconda.com/pkgs/r"]
+        "#;
+        let parse_error = TomlWorkspace::from_toml_str(input)
+            .and_then(|w| w.into_workspace(ExternalWorkspaceProperties::default(), Path::new("")))
+            .unwrap_err();
+        assert_snapshot!(format_parse_error(input, parse_error), @r#"
+         × multichannel 'defaults' cannot contain another multichannel ('main')
+          ╭─[pixi.toml:5:9]
+        4 │
+        5 │ ╭─▶         [multichannels]
+        6 │ │           main = ["https://repo.anaconda.com/pkgs/main"]
+        7 │ ╰─▶         defaults = ["main", "https://repo.anaconda.com/pkgs/r"]
+        8 │
+          ╰────
+        "#);
     }
 
     #[test]

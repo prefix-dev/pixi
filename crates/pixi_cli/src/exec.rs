@@ -206,11 +206,19 @@ pub async fn create_exec_prefix(
 ) -> miette::Result<Prefix> {
     let specs = specs.to_vec();
 
+    // A channel of a multichannel is hashed together with the name of the
+    // multichannel, because the grouping changes how the environment solves.
     let channels = args
         .channels
-        .resolve_from_config(config)?
+        .resolve_grouped_from_config(config)?
         .iter()
-        .map(|c| c.base_url.to_string())
+        .flat_map(|channel| {
+            let multichannel = channel.multi_channel_name();
+            channel.channels().iter().map(move |c| match multichannel {
+                Some(name) => format!("{name}={}", c.base_url),
+                None => c.base_url.to_string(),
+            })
+        })
         .collect();
 
     // The `exclude-newer` of the configuration applies to `pixi exec`, which
@@ -282,16 +290,24 @@ pub async fn create_exec_prefix(
     // Construct a gateway to get repodata.
     let gateway = config.gateway()?.with_client(client.clone()).finish();
 
-    let channels = args.channels.resolve_from_config(config)?;
+    let channels = args.channels.resolve_grouped_from_config(config)?;
     let channel_urls: Vec<ChannelUrl> = channels
         .iter()
+        .flat_map(|channel| channel.channels())
         .map(|channel| channel.base_url.clone())
         .collect();
+    let sources = channels
+        .into_iter()
+        .map(|channel| {
+            rattler_repodata_gateway::Source::try_from(channel)
+                .expect("a resolved multichannel is non-empty and has no duplicates")
+        })
+        .collect::<Vec<_>>();
 
     // Get the repodata for the specs
     let query_output = await_in_progress("fetching repodata for environment", |_| async {
         gateway
-            .query(channels, [platform, Subdir::NoArch], specs.clone())
+            .query(sources, [platform, Subdir::NoArch], specs.clone())
             .recursive(true)
             .channel_notices(true)
             .execute()
@@ -364,7 +380,7 @@ pub async fn create_exec_prefix(
             virtual_packages: virtual_packages.clone(),
             excluded_candidates: excluded_candidates.clone(),
             exclude_newer: exclude_newer.clone(),
-            ..SolverTask::from_iter(&repodata.clone())
+            ..SolverTask::from_iter(channel_repodata(&repodata))
         })
     });
 
@@ -389,7 +405,7 @@ pub async fn create_exec_prefix(
                     virtual_packages: virtual_packages.clone(),
                     excluded_candidates: excluded_candidates.clone(),
                     exclude_newer: exclude_newer.clone(),
-                    ..SolverTask::from_iter(&repodata.clone())
+                    ..SolverTask::from_iter(channel_repodata(&repodata))
                 })
             })
             .into_diagnostic()
@@ -565,6 +581,23 @@ fn to_exec_match_specs(specs: &[MatchSpecOrPath]) -> miette::Result<Vec<MatchSpe
         .map(|spec| {
             spec.into_exec_match_spec()
                 .map_err(|err| miette::miette!(err))
+        })
+        .collect()
+}
+
+/// Pairs the records of every channel subdirectory with the multichannel the
+/// gateway marked it with, so the solver puts the channels of a multichannel
+/// in a single priority tier.
+fn channel_repodata(
+    repodata: &[rattler_repodata_gateway::RepoData],
+) -> Vec<
+    rattler_solve::ChannelRepoData<'_, impl Iterator<Item = &rattler_conda_types::RepoDataRecord>>,
+> {
+    repodata
+        .iter()
+        .map(|repo_data| rattler_solve::ChannelRepoData {
+            records: repo_data.iter(),
+            multi_channel: repo_data.multi_channel(),
         })
         .collect()
 }

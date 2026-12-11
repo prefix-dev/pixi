@@ -944,7 +944,7 @@ pub enum HostProbeError {
 
     /// A channel of the manifest could not be resolved to a URL.
     #[error("could not resolve a channel of the manifest")]
-    Channel(#[source] rattler_conda_types::ParseChannelError),
+    Channel(#[source] rattler_conda_types::MultiChannelError),
 
     /// A dependency of the manifest could not be turned into a match spec.
     #[error("could not turn a dependency of the manifest into a match spec")]
