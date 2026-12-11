@@ -1,55 +1,72 @@
-> A lock file is the protector of the environments, and Pixi is the key to unlock it.
+# Lock file
 
-## What is a lock file?
+A *lock file* records the exact state of an environment, in particular all installed packages, their versions, and other relevant metadata.
 
-To answer this question, we first need to highlight the difference between the manifest and the lock file.
+An environment can be recreated exactly from the lock file, improving reproducibility and ensuring consistency across different setups - in fact, for a lot of cases, sharing a lock file can be done instead of sharing a Docker container!
 
-The manifest lists the direct dependencies of your project.
-When you install your environment, this manifest goes through "dependency resolution": all the dependencies of your requested dependencies are found, et cetera all the way down.
-During the resolution process, it is ensured that resolved versions are compatible with each other.
 
-A lock file lists the exact dependencies that were resolved during this resolution process - the packages, their versions, and other metadata useful for package management.
+## Differences between the manifest and the lock file
 
-A lock file improves reproducibility through a relatively small file.
-Installers can create exactly the same environment without needing to manage the actual package contents itself. 
+The manifest and the lock file serve different purposes in managing your project's dependencies.
 
-!!! Warning "Do not edit the lock file"
-    A lock file is built for machines, and made human readable for easy inspection. It's not meant to be edited by hand.
+|  | Manifest | Lock file |
+| --- | --- | --- |
+| *Purpose* | Declares the project's dependencies and configuration | Records the resolved environment for reproducible installs |
+| *Author* | Written by the user | Automatically generated from the manifest through dependency resolution |
+| *Dependencies* | Defines direct dependencies | Lists resolved direct and transitive dependencies |
+| *Versions* | Specifies version requirements | Records exact package versions |
+| *Platforms and environments* | Declares the platforms and environments to configure | Stores the resolved packages for those platforms and environments |
 
 ## Lock files in Pixi
 
-Pixi - like many other modern package managers - has native support for lock files. This file is named `pixi.lock` .
+Lock files are an integral part of Pixi's dependency management system. As environment specifications, they sit between the manifest,
+which declares the desired dependencies, and the installed environment, which contains the actual resolved packages.
 
-During the creation of the lock file, Pixi resolves the packages - for all environments and platforms listed in the manifest.
-This greatly increases the reproducibility of your project making it easy to use on different OSs or CPU architectures - in fact, for a lot of cases, sharing a lock file can be done instead of sharing a Docker container!
-This make recreating your local development environment in CI very easy.
+```mermaid
+flowchart LR
+    A[Manifest] -->|Dependency<br/>resolution| B[Lock file /<br/>env spec]
+    B -->|Install| C[Installed environment]
+```
 
-The Pixi lock file is also human readable, so you can take a look at which packages are listed without extra tools - as well as easily track changes to the file (don't make edits to it - you did read the warning block above right?). 
+The lock file is named `pixi.lock` and placed next to the manifest file. It contains the full environment specification for all environments and platforms listed in the manifest.
+
+Pixi automatically updates the lock file when needed to reflect changes to the manifest, so you don’t have to manage it manually.
 
 ## Lock file changes
 
-Many Pixi commands will create a lock file if one doesn't already exist, or update it if needed. For example, when you install a package, Pixi goes through the following process:
+### Manual lock file updates
 
-1. User requests a package to be installed
-2. Dependency resolution
-3. Generating and writing of lock file
-4. Install resulting packages
+The following commands can be used to explicitly create or update the lock file:
 
-Pixi checks whether the lock file is up to date with the manifest before installing.
-If it is not, Pixi updates it unless the selected lock-file mode prevents this. See [Lock file satisfiability](#lock-file-satisfiability).
+`pixi lock`
+: Make the lock file consistent with the manifest. No changes will be made if the lock file [satisfies the manifest](#lock-file-satisfiability).
+  Otherwise, dependency resolution will be performed and the lock file will be updated accordingly. This will only update the
+  lock file if it is out of sync with the manifest, typically because the manifest has changed.
 
-The following commands will check and automatically update the lock file if needed:
+`pixi update`
+: Re-resolve dependencies and update the lock file accordingly. This will update the lock file
+  to newer versions compatible with the manifest, i.e., pick up new package releases.
 
-- [`pixi install`](../reference/cli/pixi/install.md)
-- [`pixi run`](../reference/cli/pixi/run.md)
-- [`pixi shell`](../reference/cli/pixi/shell.md)
-- [`pixi shell-hook`](../reference/cli/pixi/shell-hook.md)
-- [`pixi tree`](../reference/cli/pixi/tree.md)
-- [`pixi list`](../reference/cli/pixi/list.md)
-- [`pixi add`](../reference/cli/pixi/add.md)
-- [`pixi remove`](../reference/cli/pixi/remove.md)
+!!! Warning "Do not edit the lock file by hand"
+    Let Pixi create and update it. A lock file is built by and for machines. It's human-readable only for easy inspection.
 
-If you want to remove the lock file, you can simply delete it - ready for it to be generated again with the latest package versions when one of the above commands are run.
+If you want to remove the lock file, you can simply delete it.
+
+
+### Automatic lock file updates
+
+By default, when you run Pixi commands, Pixi ensures that the lock file is consistent with the manifest.
+
+The following commands internally perform a `pixi lock` to ensure a consistent lock file:
+
+- [`pixi add`](../reference/cli/pixi/add.md) - add a package to the environment
+- [`pixi remove`](../reference/cli/pixi/remove.md) - remove a package from the environment
+- [`pixi install`](../reference/cli/pixi/install.md) - install the environment
+- [`pixi run`](../reference/cli/pixi/run.md) - run a command or task within the environment
+- [`pixi shell`](../reference/cli/pixi/shell.md) - start a shell within the environment
+- [`pixi shell-hook`](../reference/cli/pixi/shell-hook.md) - print a Pixi environment activation script
+- [`pixi tree`](../reference/cli/pixi/tree.md) - display the dependency tree of the environment
+- [`pixi list`](../reference/cli/pixi/list.md) - list the packages in the environment
 
 You may want to have more control over the interplay between the manifest, the lock file, and the created environment. There are additional command line options to help with this:
 
@@ -64,7 +81,7 @@ The installed prefix is separate state: a fresh lock file does not mean that its
 ## Committing your lock file
 
 Reproducibility is very important in a range of projects (e.g., deploying software services, working on research projects, data analysis).
-Reproducibility of environments helps with reproducibility of results - it ensures your developers, and deployment machines are all using the same packages.
+Reproducibility of environments helps with reproducibility of results - it ensures your developers and deployment machines are all using the same packages.
 
 Hesitant to commit the lock file? Consider this:
 
@@ -173,4 +190,3 @@ Steps to check if the lock file is satisfiable:
 - There is only a single entry for every package in the lock file.
 
 If you want to get more details, checkout the [actual code](https://github.com/prefix-dev/pixi/blob/main/crates/pixi_core/src/lock_file/satisfiability/mod.rs) as this is a simplification of the actual code.
-
