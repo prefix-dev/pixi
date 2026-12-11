@@ -1,0 +1,27 @@
+---8<--- [start:description]
+
+--8<-- [end:description]
+
+---8<--- [start:example]
+
+## Examples
+
+```shell
+pixi audit
+pixi audit --all # (1)!
+pixi audit --environment prod --platform linux-64
+pixi audit --fail-on-percentile 95 # (2)!
+pixi audit --format sarif > pixi-audit.sarif # (3)!
+pixi audit fix # (4)!
+pixi audit explain # (5)!
+```
+
+1. Show every vulnerability and every affected package instead of the first ten.
+2. Fail for vulnerabilities at or above the 95th EPSS percentile instead of the 90th. Known exploited vulnerabilities always fail.
+3. Upload the report to GitHub code scanning. JSON and SARIF reports are never truncated, and ignored matches are included as suppressions.
+4. Update the lock file to every available fixed release. By default the manifest and project environments are not modified.
+5. Explain how to read and act on the report, without running an audit.
+
+See [Auditing for vulnerabilities](../../security.md#auditing-for-vulnerabilities) for the policy, coverage, and remediation details.
+
+--8<-- [end:example]

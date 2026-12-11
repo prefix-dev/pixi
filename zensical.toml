@@ -163,6 +163,14 @@ nav = [
           "reference/cli/pixi/index.md",
           { "add" = "reference/cli/pixi/add.md" },
           {
+            "audit" = [
+              "reference/cli/pixi/audit/index.md",
+              { "explain" = "reference/cli/pixi/audit/explain.md" },
+              { "fix" = "reference/cli/pixi/audit/fix.md" },
+              { "accept" = "reference/cli/pixi/audit/accept.md" },
+            ]
+          },
+          {
             "auth" = [
               "reference/cli/pixi/auth/index.md",
               { "login" = "reference/cli/pixi/auth/login.md" },

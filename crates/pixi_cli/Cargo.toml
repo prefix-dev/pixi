@@ -29,7 +29,9 @@ slow_integration_tests = []
 tokio-console = ["console-subscriber", "tokio/tracing"]
 
 [dependencies]
+similar = "2.7"
 ahash = { workspace = true }
+async-trait = { workspace = true }
 chrono = { workspace = true }
 clap = { workspace = true, features = [
   "color",
@@ -55,6 +57,8 @@ flate2 = { workspace = true }
 fs-err = { workspace = true, features = ["tokio"] }
 futures = { workspace = true }
 hex = { workspace = true }
+http = { workspace = true }
+http-cache-reqwest = { workspace = true }
 human_bytes = { workspace = true }
 ignore = { workspace = true }
 indexmap = { workspace = true, features = ["serde"] }
@@ -66,6 +70,7 @@ miette-arborium = { version = "2.5.0", features = ["lang-toml"] }
 pathdiff = { workspace = true }
 pep508_rs = { workspace = true }
 pixi_api = { workspace = true }
+pixi_audit = { workspace = true }
 pixi_auth = { workspace = true }
 pixi_build_frontend = { workspace = true }
 pixi_build_types = { workspace = true }
@@ -105,12 +110,14 @@ rattler_virtual_package_detectors = { workspace = true }
 regex = { workspace = true }
 reqwest = { workspace = true, features = ["http2", "system-proxy"] }
 reqwest-middleware = { workspace = true }
+reqwest-retry = { workspace = true }
 self-replace = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 serde_with = { workspace = true, features = ["indexmap"] }
 strsim = { workspace = true }
 strum = { workspace = true }
+supports-hyperlinks = { workspace = true }
 tabwriter = { workspace = true, features = ["ansi_formatting"] }
 tar = { workspace = true }
 temp-env = { workspace = true }
@@ -121,6 +128,7 @@ toml_edit = { workspace = true, features = ["parse", "serde"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 typed-path = { workspace = true }
+unicode-width = { workspace = true }
 url = { workspace = true }
 uv-pep508 = { workspace = true }
 uv-pypi-types = { workspace = true }

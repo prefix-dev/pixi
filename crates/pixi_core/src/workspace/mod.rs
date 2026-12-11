@@ -81,7 +81,9 @@ use rattler_repodata_gateway::Gateway;
 pub use registry::{WorkspaceRegistry, WorkspaceRegistryError};
 pub use solve_group::SolveGroup;
 use tokio::sync::{Mutex, Semaphore};
-pub use workspace_mut::{AddSpecsError, UpdateDependenciesError, WorkspaceMut};
+pub use workspace_mut::{
+    AddSpecsError, PendingDependencyUpdate, UpdateDependenciesError, WorkspaceMut,
+};
 use xxhash_rust::xxh3::xxh3_64;
 
 static CUSTOM_TARGET_DIR_WARN: OnceCell<()> = OnceCell::new();
@@ -187,6 +189,9 @@ pub struct Workspace {
     root: PathBuf,
 
     storage: WorkspaceStorage,
+
+    /// Private prefix root for speculative solves that may need a host Python.
+    temporary_prefixes: Option<Arc<tempfile::TempDir>>,
 
     /// The name of the workspace based on the location of the workspace.
     /// This is used to determine the name of the workspace when no name is
@@ -526,6 +531,7 @@ impl Workspace {
         Self {
             root,
             storage,
+            temporary_prefixes: None,
             manifest_location_name,
             client: Default::default(),
             workspace,
@@ -1008,6 +1014,16 @@ impl Workspace {
         self
     }
 
+    /// Keep resolver-created environment and solve-group prefixes out of the
+    /// project, without changing how relative sources or manifests resolve.
+    pub fn with_temporary_prefixes(mut self) -> std::io::Result<Self> {
+        self.temporary_prefixes = Some(Arc::new(
+            tempfile::Builder::new().prefix("pixi-solve-").tempdir()?,
+        ));
+        self.env_vars = Self::init_env_vars(&self.workspace.value.environments);
+        Ok(self)
+    }
+
     /// Sets temporary PyPI constraints for all environments without editing the manifest file.
     pub fn with_extra_pypi_constraints(mut self, constraints: PyPiConstraints) -> Self {
         self.workspace.value.extra_pypi_constraints = constraints;
@@ -1119,6 +1135,9 @@ impl Workspace {
 
     /// Returns the environment directory
     pub fn environments_dir(&self) -> PathBuf {
+        if let Some(root) = &self.temporary_prefixes {
+            return root.path().join(consts::ENVIRONMENTS_DIR);
+        }
         let default_envs_dir = self.default_environments_dir();
 
         // Early out if detached-environments is not set
@@ -1179,6 +1198,9 @@ impl Workspace {
 
     /// Returns the solve group environments directory
     pub fn solve_group_environments_dir(&self) -> PathBuf {
+        if let Some(root) = &self.temporary_prefixes {
+            return root.path().join(consts::SOLVE_GROUP_ENVIRONMENTS_DIR);
+        }
         self.pixi_dir().join(consts::SOLVE_GROUP_ENVIRONMENTS_DIR)
     }
 
@@ -1581,8 +1603,8 @@ impl Workspace {
     fn unlock_packages(
         &self,
         lock_file: &LockFile,
-        conda_packages: HashSet<PackageName>,
-        pypi_packages: HashSet<pep508_rs::PackageName>,
+        conda_packages: &HashSet<PackageName>,
+        pypi_packages: &HashSet<pep508_rs::PackageName>,
         affected_environments: HashSet<(&str, PixiPlatformName)>,
     ) -> LockFile {
         filter_lock_file(self, lock_file, |env, platform, package| {
@@ -3076,6 +3098,30 @@ packages: []
             dot_pixi.join(consts::WORKSPACE_CACHE_DIR)
         );
         assert_eq!(workspace.build_dir(), workspace.default_build_dir());
+    }
+
+    #[test]
+    fn temporary_prefixes_leave_the_project_and_detached_prefixes_alone() {
+        let project = tempfile::tempdir().unwrap();
+        let detached = tempfile::tempdir().unwrap();
+        let workspace = Workspace::from_str(
+            &project.path().join(consts::WORKSPACE_MANIFEST),
+            WORKSPACE_MANIFEST_STR,
+        )
+        .unwrap()
+        .with_cli_config(Config {
+            detached_environments: Some(DetachedEnvironments::Path(detached.path().into())),
+            ..Default::default()
+        });
+        let isolated = workspace.clone().with_temporary_prefixes().unwrap();
+        let envs = isolated.environments_dir();
+        let root = envs.parent().unwrap();
+        assert_eq!(isolated.solve_group_environments_dir().parent(), Some(root));
+        assert!(!root.starts_with(workspace.root()) && !root.starts_with(detached.path()));
+        assert!(!workspace.default_environments_dir().is_symlink());
+        assert_eq!(isolated.root(), workspace.root());
+        drop(isolated);
+        assert!(!root.exists());
     }
 
     #[test]
