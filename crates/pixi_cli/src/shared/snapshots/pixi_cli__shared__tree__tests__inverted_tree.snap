@@ -5,12 +5,12 @@ expression: render(&tree)
 
 b 1.0 
 └── a 1.0 
-    └── c 1.0 
+    └── c 1.0  (dev: mypkg, otherpkg)
         ├── a 1.0  (*)
         ├── b 1.0  (*)
         └── d 1.0 
 
-c 1.0  (*)
+c 1.0  (dev: mypkg, otherpkg) (*)
 
 [
   {
@@ -18,6 +18,7 @@ c 1.0  (*)
     "version": "1.0",
     "kind": "conda",
     "is_explicit": true,
+    "dev_sources": [],
     "via_extras": [],
     "is_deduplicated": false,
     "required_by": [
@@ -26,6 +27,7 @@ c 1.0  (*)
         "version": "1.0",
         "kind": "conda",
         "is_explicit": true,
+        "dev_sources": [],
         "via_extras": [],
         "is_deduplicated": false,
         "required_by": [
@@ -34,6 +36,10 @@ c 1.0  (*)
             "version": "1.0",
             "kind": "conda",
             "is_explicit": false,
+            "dev_sources": [
+              "mypkg",
+              "otherpkg"
+            ],
             "via_extras": [],
             "is_deduplicated": false,
             "required_by": [
@@ -42,6 +48,7 @@ c 1.0  (*)
                 "version": "1.0",
                 "kind": "conda",
                 "is_explicit": true,
+                "dev_sources": [],
                 "via_extras": [],
                 "is_deduplicated": true,
                 "required_by": []
@@ -51,6 +58,7 @@ c 1.0  (*)
                 "version": "1.0",
                 "kind": "conda",
                 "is_explicit": true,
+                "dev_sources": [],
                 "via_extras": [],
                 "is_deduplicated": true,
                 "required_by": []
@@ -60,6 +68,7 @@ c 1.0  (*)
                 "version": "1.0",
                 "kind": "pypi",
                 "is_explicit": true,
+                "dev_sources": [],
                 "via_extras": [],
                 "is_deduplicated": false,
                 "required_by": []
@@ -75,6 +84,10 @@ c 1.0  (*)
     "version": "1.0",
     "kind": "conda",
     "is_explicit": false,
+    "dev_sources": [
+      "mypkg",
+      "otherpkg"
+    ],
     "via_extras": [],
     "is_deduplicated": true,
     "required_by": []

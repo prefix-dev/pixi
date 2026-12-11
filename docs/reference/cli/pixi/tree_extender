@@ -130,6 +130,10 @@ Every direct dependency, or every package matching the regex, is listed at the t
 `version` is `null` if it is unknown, and `kind` is `null` for dependencies that aren't part of the locked environment.
 `via_extras` lists the extras of the parent PyPI package that pulled in the dependency.
 
+Packages required by a source package in the [`[dev]` table](../../../build/dev.md) are listed at the top level too, labelled with the entries that require them, such as `(dev: my-package)`.
+The `dev_sources` field of each node lists these entries.
+Packages that nothing requires are also listed at the top level, so that every package in the environment appears in the tree.
+
 !!! warning
     Use `-v` to show which `pypi` packages are not yet parsed correctly. The `extras` and `markers` parsing is still under development.
 
