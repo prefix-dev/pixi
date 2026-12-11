@@ -308,7 +308,7 @@ def test_add_glibc_on_windows_rejected(pixi: Path, tmp_pixi_workspace: Path) -> 
         "2.28",
         "--no-install",
         expected_exit_code=ExitCode.FAILURE,
-        stderr_contains="--glibc only applies to linux subdirs",
+        stderr_contains="virtual package '__glibc' cannot be used with subdir 'win-64'",
     )
 
 
@@ -337,11 +337,11 @@ def test_add_linux_macos_windows_friendly_flags(pixi: Path, tmp_pixi_workspace: 
 
 
 @pytest.mark.parametrize(
-    ("flag", "value", "wrong_subdir", "family"),
+    ("flag", "value", "wrong_subdir", "vp_name"),
     [
-        ("--linux", "5.10", "win-64", "linux"),
-        ("--macos", "14.0", "linux-64", "osx"),
-        ("--windows", "10", "linux-64", "win"),
+        ("--linux", "5.10", "win-64", "__linux"),
+        ("--macos", "14.0", "linux-64", "__osx"),
+        ("--windows", "10", "linux-64", "__win"),
     ],
 )
 def test_add_family_flag_subdir_restriction(
@@ -350,10 +350,9 @@ def test_add_family_flag_subdir_restriction(
     flag: str,
     value: str,
     wrong_subdir: str,
-    family: str,
+    vp_name: str,
 ) -> None:
-    """Each family flag rejects subdirs outside its family, the same way
-    `--glibc` already does for non-linux subdirs."""
+    """Each OS family flag rejects subdirs outside its family."""
     _seed_workspace(tmp_pixi_workspace)
     _run_platform(
         pixi,
@@ -364,7 +363,7 @@ def test_add_family_flag_subdir_restriction(
         value,
         "--no-install",
         expected_exit_code=ExitCode.FAILURE,
-        stderr_contains=f"{flag} only applies to {family} subdirs",
+        stderr_contains=f"virtual package '{vp_name}' cannot be used with subdir '{wrong_subdir}'",
     )
 
 
@@ -554,22 +553,75 @@ def test_add_invalid_subdir(pixi: Path, tmp_pixi_workspace: Path) -> None:
     )
 
 
-@pytest.mark.parametrize("platform", ["linux-64", "linux-64=linux-64"])
-def test_add_bare_subdir_plus_vp_rejected(
-    pixi: Path, tmp_pixi_workspace: Path, platform: str
+def test_add_unnamed_subdir_plus_vp_accepted(pixi: Path, tmp_pixi_workspace: Path) -> None:
+    """Adding unnamed virtual packages without a name is allowed, the name will be auto synthesized."""
+    manifest = _seed_workspace(tmp_pixi_workspace, ["linux-64"])
+    _run_platform(
+        pixi,
+        tmp_pixi_workspace,
+        "add",
+        "linux-64",
+        "--cuda",
+        "12.0",
+        "--no-install",
+    )
+    assert _platforms_from_toml(manifest) == snapshot(
+        [
+            "linux-64",
+            {"subdir": "linux-64", "cuda": "12.0"},
+        ]
+    )
+
+    before = manifest.read_text()
+    _run_platform(
+        pixi,
+        tmp_pixi_workspace,
+        "add",
+        "linux-64",
+        "--cuda",
+        "12.0",
+        "--no-install",
+        stderr_contains="already present; nothing to do",
+    )
+    assert manifest.read_text() == before
+
+
+def test_add_unnamed_subdir_plus_default_vp_collapses_to_bare(
+    pixi: Path, tmp_pixi_workspace: Path
 ) -> None:
-    """Adding virtual packages requires a custom platform name, not a bare subdir."""
+    """Adding an unnamed subdir with default-matching virtual packages collapses to the bare subdir."""
+    manifest = _seed_workspace(tmp_pixi_workspace, ["win-64"])
+    _run_platform(
+        pixi,
+        tmp_pixi_workspace,
+        "add",
+        "linux-64",
+        "--glibc",
+        "2.28",
+        "--no-install",
+        stderr_contains="Added linux-64",
+    )
+    assert _platforms_from_toml(manifest) == snapshot(
+        [
+            "win-64",
+            "linux-64",
+        ]
+    )
+
+
+def test_add_subdir_named_platform_plus_vp_rejected(pixi: Path, tmp_pixi_workspace: Path) -> None:
+    """Reject assigning custom virtual packages to a platform explicitly named after a subdir."""
     _seed_workspace(tmp_pixi_workspace)
     _run_platform(
         pixi,
         tmp_pixi_workspace,
         "add",
-        platform,
+        "linux-64=linux-64",
         "--cuda",
         "12.0",
         "--no-install",
         expected_exit_code=ExitCode.FAILURE,
-        stderr_contains="virtual packages require a custom platform name",
+        stderr_contains="cannot assign custom virtual packages to a platform named after a subdir",
     )
 
 
@@ -716,7 +768,8 @@ def test_add_replaces_definition(pixi: Path, tmp_pixi_workspace: Path, feature: 
         stderr_contains="already present; nothing to do",
     )
     assert manifest.read_text() == before
-    _run_platform(
+    # duplicate platform definitions after a different name are allowed
+    result = _run_platform(
         pixi,
         tmp_pixi_workspace,
         "add",
@@ -724,10 +777,15 @@ def test_add_replaces_definition(pixi: Path, tmp_pixi_workspace: Path, feature: 
         "--cuda",
         "13.0",
         "--no-install",
-        expected_exit_code=ExitCode.FAILURE,
-        stderr_contains="already declared as",
+        stderr_contains="Added other",
     )
-    assert manifest.read_text() == before
+    assert _platforms_from_toml(manifest) == snapshot(
+        [
+            "win-64",
+            {"name": "gpu", "subdir": "linux-64", "cuda": "13.0"},
+            {"name": "other", "subdir": "linux-64", "cuda": "13.0"},
+        ]
+    )
 
 
 def test_add_definition_to_feature_drops_omitted_virtual_packages(
@@ -774,7 +832,7 @@ def test_add_reference_with_virtual_packages_rejected(
     manifest = _seed_workspace(tmp_pixi_workspace, ["win-64"])
     _run_platform(pixi, tmp_pixi_workspace, "add", "gpu=linux-64", "--cuda", "12.0", "--no-install")
     before = manifest.read_text()
-    result = _run_platform(
+    _run_platform(
         pixi,
         tmp_pixi_workspace,
         "add",
@@ -782,13 +840,10 @@ def test_add_reference_with_virtual_packages_rejected(
         *vp,
         "--no-install",
         expected_exit_code=ExitCode.FAILURE,
-    )
-    # Miette wraps diagnostics to the terminal width.
-    message = " ".join(result.stderr.replace("│", "").split())
-    message = message[message.index("virtual packages require") :]
-    assert message == snapshot(
-        "virtual packages require a custom platform name; use `<name>=<subdir>` "
-        "to define or replace a platform instead of a bare name or subdir"
+        stderr_contains=[
+            "'gpu' is already defined as a platform in this workspace",
+            "use `pixi workspace platform edit gpu` to modify it, or `<name>=<subdir>` to define a platform",
+        ],
     )
     assert manifest.read_text() == before
 
@@ -1142,6 +1197,95 @@ def test_edit_unknown_platform_rejected(pixi: Path, tmp_pixi_workspace: Path) ->
     )
 
 
+def test_edit_named_into_duplicate_definition_accepted(
+    pixi: Path, tmp_pixi_workspace: Path
+) -> None:
+    manifest = _seed_workspace(tmp_pixi_workspace, ["linux-64"])
+    _run_platform(
+        pixi, tmp_pixi_workspace, "add", "first=linux-64", "--cuda", "12.0", "--no-install"
+    )
+    _run_platform(
+        pixi, tmp_pixi_workspace, "add", "second=linux-64", "--cuda", "13.0", "--no-install"
+    )
+    _run_platform(
+        pixi,
+        tmp_pixi_workspace,
+        "edit",
+        "second",
+        "--cuda",
+        "12.0",
+        "--no-install",
+        stderr_contains="Updated platform second",
+    )
+    assert _platforms_from_toml(manifest) == snapshot(
+        [
+            "linux-64",
+            {"name": "first", "subdir": "linux-64", "cuda": "12.0"},
+            {"name": "second", "subdir": "linux-64", "cuda": "12.0"},
+        ]
+    )
+
+
+def test_edit_unnamed_into_duplicate_definition_rejected(
+    pixi: Path, tmp_pixi_workspace: Path
+) -> None:
+    manifest = _seed_workspace(tmp_pixi_workspace)
+    _run_platform(pixi, tmp_pixi_workspace, "add", "linux-64", "--cuda", "12.0", "--no-install")
+    _run_platform(pixi, tmp_pixi_workspace, "add", "linux-64", "--cuda", "13.0", "--no-install")
+    before = manifest.read_text()
+    _run_platform(
+        pixi,
+        tmp_pixi_workspace,
+        "edit",
+        "linux-64-cuda-13-0",
+        "--cuda",
+        "12.0",
+        "--no-install",
+        stderr_contains=[
+            "editing platform 'linux-64-cuda-13-0' would rename it to 'linux-64-cuda-12-0', which is already declared",
+            "help: remove 'linux-64-cuda-12-0' first, or edit 'linux-64-cuda-13-0' so its definition differs from 'linux-64-cuda-12-0'",
+        ],
+        expected_exit_code=ExitCode.FAILURE,
+    )
+    # Manifest is left without change
+    assert before == manifest.read_text()
+
+
+def test_edit_incompatible_virtual_package_rejected(pixi: Path, tmp_pixi_workspace: Path) -> None:
+    manifest = _seed_workspace(tmp_pixi_workspace)
+    _run_platform(
+        pixi, tmp_pixi_workspace, "add", "some=linux-64", "--glibc", "2.34", "--no-install"
+    )
+    before = manifest.read_text()
+    _run_platform(
+        pixi,
+        tmp_pixi_workspace,
+        "edit",
+        "some",
+        "--macos",
+        "14.0",
+        "--no-install",
+        stderr_contains=["virtual package '__osx' cannot be used with subdir 'linux-64'"],
+        expected_exit_code=ExitCode.FAILURE,
+    )
+    # Manifest is left without change
+    assert before == manifest.read_text()
+
+    # Checking raw virtual package names as well
+    _run_platform(
+        pixi,
+        tmp_pixi_workspace,
+        "edit",
+        "some",
+        "__osx=14.0",
+        "--no-install",
+        stderr_contains=["virtual package '__osx' cannot be used with subdir 'linux-64'"],
+        expected_exit_code=ExitCode.FAILURE,
+    )
+    # Manifest is left without change
+    assert before == manifest.read_text()
+
+
 # ----------------------------------------------------------------------------
 # move
 # ----------------------------------------------------------------------------
@@ -1271,12 +1415,13 @@ def test_add_auto_detected_is_idempotent(pixi: Path, tmp_pixi_workspace: Path) -
     assert _platforms_from_toml(tmp_pixi_workspace / "pixi.toml") == before
 
 
-def test_add_auto_detected_duplicate_definition_rejected(
+def test_add_auto_detected_duplicate_definition_creates_duplicate(
     pixi: Path, tmp_pixi_workspace: Path
 ) -> None:
-    _seed_workspace(tmp_pixi_workspace)
+    manifest = _seed_workspace(tmp_pixi_workspace)
+    (seeded_platform,) = _platforms_from_toml(manifest)
     _run_platform(pixi, tmp_pixi_workspace, "add", "first", "--auto-detect", "--no-install")
-    # Same machine, same definition, different explicit name -> rejected.
+    # Same machine, same definition, different explicit name -> creates a duplicate.
     _run_platform(
         pixi,
         tmp_pixi_workspace,
@@ -1284,9 +1429,30 @@ def test_add_auto_detected_duplicate_definition_rejected(
         "second",
         "--auto-detect",
         "--no-install",
-        expected_exit_code=ExitCode.FAILURE,
-        stderr_contains="already declared as",
+        stderr_contains="Added platform second (detected from this machine)",
     )
+    platforms = _platforms_from_toml(manifest)
+    assert len(platforms) == 3
+    assert isinstance(platforms[0], dict) and isinstance(platforms[1], dict)
+    assert platforms[0]["name"] == "second"
+    assert platforms[1]["name"] == "first"
+    assert platforms[0]["subdir"] == seeded_platform
+    assert platforms[2] == seeded_platform
+    assert {k: v for k, v in platforms[0].items() if k != "name"} == {
+        k: v for k, v in platforms[1].items() if k != "name"
+    }
+
+    # Calling auto-detected without a name won't add another duplicate
+    before = _platforms_from_toml(manifest)
+    _run_platform(
+        pixi,
+        tmp_pixi_workspace,
+        "add",
+        "--auto-detect",
+        "--no-install",
+        stderr_contains="Platform second already matches this machine; moved it to the front",
+    )
+    assert _platforms_from_toml(tmp_pixi_workspace / "pixi.toml") == before
 
 
 def test_add_auto_detected_rejects_explicit_subdir(pixi: Path, tmp_pixi_workspace: Path) -> None:

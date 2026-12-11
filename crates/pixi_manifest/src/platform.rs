@@ -275,8 +275,15 @@ fn collapse_consecutive_stars(input: &str) -> String {
 
 #[derive(thiserror::Error, Clone, Debug)]
 pub enum PixiPlatformError {
-    #[error("You tried to add a virtual package into a special subdir platform")]
+    #[error("cannot assign custom virtual packages to a platform named after a subdir")]
     IsSubdirPlatform,
+    #[error("Cannot name a platform '{name}' (a conda subdir) while targeting subdir '{subdir}'")]
+    SubdirNameMismatch {
+        name: PixiPlatformName,
+        subdir: Subdir,
+    },
+    #[error("virtual package '{}' cannot be used with subdir '{subdir}'", vp.as_normalized())]
+    VirtualPackageSubdirMismatch { vp: PackageName, subdir: Subdir },
     #[error("`__cuda_arch` requires `__cuda` to be declared as well")]
     CudaArchRequiresCuda,
     #[error("`__amdgpu_arch` requires `__amdgpu` to be declared as well")]
@@ -318,6 +325,40 @@ fn check_gpu_arch_coupling(declared: &[GenericVirtualPackage]) -> Result<(), Pix
     Ok(())
 }
 
+/// Rejects any subdir name unless it matches the platform's own subdir.
+fn reject_mismatched_subdir_name(
+    name: &PixiPlatformName,
+    subdir: Subdir,
+) -> Result<(), PixiPlatformError> {
+    let name_is_subdir = Subdir::from_str(name.as_str()).is_ok();
+    if name_is_subdir && name.as_str() != subdir.as_str() {
+        return Err(PixiPlatformError::SubdirNameMismatch {
+            name: name.clone(),
+            subdir,
+        });
+    }
+
+    Ok(())
+}
+
+/// Validate compatibility of virtual packages for subdir
+fn check_virtual_packages_subdir_compatibility(
+    subdir: Subdir,
+    virtual_packages: &[GenericVirtualPackage],
+) -> Result<(), PixiPlatformError> {
+    if let Some(vp) = virtual_packages.iter().find(|vp| {
+        SubdirFamily::required_subdir_family(vp.name.as_normalized())
+            .is_some_and(|family| !family.matches(subdir))
+    }) {
+        return Err(PixiPlatformError::VirtualPackageSubdirMismatch {
+            vp: vp.name.clone(),
+            subdir,
+        });
+    }
+
+    Ok(())
+}
+
 /// Complete records in their source spelling.
 #[derive(Debug, Clone)]
 pub enum VirtualPackageRecords {
@@ -344,6 +385,45 @@ impl VirtualPackageRecords {
             Self::Manifest(records) => records,
             Self::Detected(_) => unreachable!(),
         }
+    }
+}
+
+/// An enum describing subdir families and their compatibility logic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SubdirFamily {
+    Linux,
+    Osx,
+    Windows,
+}
+
+impl SubdirFamily {
+    pub(crate) fn required_subdir_family(vp_name: &str) -> Option<SubdirFamily> {
+        match vp_name {
+            "__glibc" | "__linux" => Some(SubdirFamily::Linux),
+            "__osx" => Some(SubdirFamily::Osx),
+            "__win" => Some(SubdirFamily::Windows),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn matches(self, subdir: Subdir) -> bool {
+        match self {
+            SubdirFamily::Linux => subdir.is_linux(),
+            SubdirFamily::Osx => subdir.is_osx(),
+            SubdirFamily::Windows => subdir.is_windows(),
+        }
+    }
+}
+
+impl fmt::Display for SubdirFamily {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let label = match self {
+            SubdirFamily::Linux => "Linux",
+            SubdirFamily::Osx => "macOS",
+            SubdirFamily::Windows => "Windows",
+        };
+
+        f.write_str(label)
     }
 }
 
@@ -395,6 +475,8 @@ impl PixiPlatform {
     }
 
     pub fn set_name(&mut self, name: PixiPlatformName) -> Result<(), PixiPlatformError> {
+        reject_mismatched_subdir_name(&name, self.subdir)?;
+
         // A platform without virtual packages must always be named after its
         // subdir, so a bare subdir-platform can't be renamed, and a VP-bearing
         // one can't be renamed onto its own subdir name.
@@ -470,6 +552,8 @@ impl PixiPlatform {
         subdir: Subdir,
         declared_virtual_packages: Vec<GenericVirtualPackage>,
     ) -> Result<Self, PixiPlatformError> {
+        reject_mismatched_subdir_name(&name, subdir)?;
+        check_virtual_packages_subdir_compatibility(subdir, &declared_virtual_packages)?;
         if name.as_str() == subdir.as_str()
             && declared_virtual_packages != subdir_default_virtual_packages(subdir)
         {
@@ -511,10 +595,10 @@ impl PixiPlatform {
         Self::new(name, subdir, declared)
     }
 
-    /// Build a workspace-registrable platform from auto-detection: the detected
-    /// `subdir` plus its machine-specific (non-default) virtual packages. With
-    /// `name` `None` a name is synthesised from the contents; an empty
-    /// customised set collapses to the bare subdir platform. The result is a
+    /// Build a workspace-registrable platform from a subdir and non-default virtual packages
+    /// (either from auto-detection or explicit user input).
+    /// With `name` `None`, a name is synthesised from the contents; an empty or
+    /// default-matching set collapses to the bare subdir platform. The result is a
     /// normal workspace platform (subdir defaults materialised, invariants
     /// enforced), safe to register and write to disk.
     pub fn from_detection(
@@ -524,7 +608,13 @@ impl PixiPlatform {
     ) -> Result<Self, PixiPlatformError> {
         let name = match name {
             Some(name) => name,
-            None => synthesized_name(subdir, &customised_virtual_packages)?,
+            None => {
+                let synth_name = synthesized_name(subdir, &customised_virtual_packages)?;
+                if synth_name.as_str() == subdir.as_str() {
+                    return Ok(Self::from_subdir(subdir));
+                }
+                synth_name
+            }
         };
         Self::new_with_defaults(name, subdir, customised_virtual_packages)
     }
@@ -689,14 +779,11 @@ impl PixiPlatform {
         merge_subdir_defaults(declared, self.subdir);
 
         check_gpu_arch_coupling(declared)?;
+        check_virtual_packages_subdir_compatibility(self.subdir, declared)?;
 
         if was_auto {
             // Recompute the synthesised name from the new subdir + VPs.
             self.name = synthesized_name(self.subdir, declared)?;
-        } else if self.name.as_str() == self.subdir.as_str() {
-            // A preserved custom name that now equals the subdir while VPs
-            // remain would forge an illegal subdir-platform.
-            return Err(PixiPlatformError::IsSubdirPlatform);
         }
 
         Ok(())
@@ -1754,6 +1841,16 @@ mod tests {
     }
 
     #[test]
+    fn from_detection_collapses_on_default_matching_virtual_packages() {
+        // Unnamed with default packages collapses to the bare subdir platform.
+        let collapsed =
+            PixiPlatform::from_detection(None, Subdir::Linux64, vec![gvp("__glibc", "2.28")])
+                .unwrap();
+        assert!(collapsed.is_subdir_platform());
+        assert_eq!(collapsed.name().as_str(), "linux-64");
+    }
+
+    #[test]
     fn unsatisfied_capabilities_reports_missing_and_lower() {
         let required = [gvp("__cuda", "12")];
 
@@ -1944,20 +2041,6 @@ mod tests {
     }
 
     #[test]
-    fn apply_edit_rejected_when_subdir_starts_matching_name() {
-        // Renaming the subdir onto the platform's own name while it still
-        // carries virtual packages would forge an illegal subdir-platform.
-        let mut p = make_platform("linux-64", Subdir::Win64, vec![gvp("__cuda", "12.0")]);
-        let err = p
-            .apply_edit(PlatformEdit {
-                set_subdir: Some(Subdir::Linux64),
-                ..Default::default()
-            })
-            .unwrap_err();
-        assert!(matches!(err, PixiPlatformError::IsSubdirPlatform));
-    }
-
-    #[test]
     fn apply_edit_set_subdir_changes_only_subdir() {
         let mut p = make_platform("gpu-linux", Subdir::Linux64, vec![gvp("__cuda", "12.0")]);
         p.apply_edit(PlatformEdit {
@@ -1997,6 +2080,17 @@ mod tests {
             .set_name(PixiPlatformName::try_from("linux-64").unwrap())
             .unwrap_err();
         assert!(matches!(err, PixiPlatformError::IsSubdirPlatform));
+    }
+
+    #[test]
+    fn set_name_rejected_on_subdir_name_mismatch() {
+        let mut p = make_platform("custom", Subdir::Linux64, vec![]);
+        let err = p
+            .set_name(PixiPlatformName::try_from("win-64").unwrap())
+            .unwrap_err();
+        assert!(
+            matches!(err, PixiPlatformError::SubdirNameMismatch { name, subdir } if name.as_str() == "win-64" && subdir == Subdir::Linux64)
+        );
     }
 
     #[test]
@@ -2079,6 +2173,22 @@ mod tests {
         );
     }
 
+    #[test]
+    fn new_rejects_subdir_name_mismatch() {
+        let res = PixiPlatform::new("linux-64".try_into().unwrap(), Subdir::Win64, vec![]);
+        let err = res.unwrap_err();
+        assert!(
+            matches!(err, PixiPlatformError::SubdirNameMismatch { name, subdir} if name.as_str() == "linux-64" && subdir == Subdir::Win64)
+        );
+
+        let res =
+            PixiPlatform::new_with_defaults("linux-64".try_into().unwrap(), Subdir::Win64, vec![]);
+        let err = res.unwrap_err();
+        assert!(
+            matches!(err, PixiPlatformError::SubdirNameMismatch { name, subdir} if name.as_str() == "linux-64" && subdir == Subdir::Win64)
+        );
+    }
+
     /// A name-equals-subdir entry carrying virtual packages has no on-disk
     /// shape and would alias the bare subdir target selector, so
     /// `PixiPlatform::new` must reject it for every conda subdir; the only
@@ -2121,6 +2231,63 @@ mod tests {
                     subdir.as_str()
                 )
             });
+        }
+    }
+
+    #[test]
+    fn new_accepts_subdir_and_compatible_vp() {
+        let cases = [
+            (
+                Subdir::Linux64,
+                vec![
+                    gvp("__linux", "6.1"),
+                    gvp("__glibc", "2.34"),
+                    gvp("__cuda", "13.0"),
+                ],
+            ),
+            (Subdir::Win64, vec![gvp("__win", "11.0")]),
+            (
+                Subdir::Osx64,
+                vec![gvp("__osx", "24"), gvp("__cuda", "13.0")],
+            ),
+        ];
+
+        for (subdir, vps) in cases {
+            let platform = PixiPlatform::new(
+                PixiPlatformName::try_from("custom").unwrap(),
+                subdir,
+                vps.clone(),
+            )
+            .unwrap_or_else(|err| {
+                panic!("expected {subdir} with {vps:?} to succeed, got: {err:?}")
+            });
+            assert_eq!(platform.subdir, subdir);
+        }
+    }
+
+    #[test]
+    fn new_rejects_subdir_and_vp_incompatibility() {
+        let cases = [
+            (
+                Subdir::Win64,
+                "__linux",
+                vec![gvp("__linux", "6.1"), gvp("__cuda", "13.0")],
+            ),
+            (Subdir::Osx64, "__win", vec![gvp("__win", "11.0")]),
+            (
+                Subdir::Linux64,
+                "__osx",
+                vec![gvp("__osx", "24"), gvp("__cuda", "13.0")],
+            ),
+        ];
+
+        for (sub, expected_vp, vps) in cases {
+            let err = PixiPlatform::new(PixiPlatformName::try_from("custom").unwrap(), sub, vps)
+                .unwrap_err();
+            assert!(
+                matches!(&err, PixiPlatformError::VirtualPackageSubdirMismatch { vp, subdir } if vp.as_normalized() == expected_vp && *subdir == sub),
+                "expected SpecOsMismatch for {expected_vp} on {sub}, got {err:?}"
+            );
         }
     }
 
@@ -2242,6 +2409,39 @@ mod tests {
         assert!(declares(&p, "__linux"));
         assert!(declares(&p, "__glibc"));
         assert!(declares(&p, "__archspec"));
+    }
+
+    #[test]
+    fn apply_edit_invalid_virtual_package_for_os_rejected() {
+        let mut p = PixiPlatform::from_subdir(Subdir::Linux64);
+        let res = p.apply_edit(PlatformEdit {
+            insert_or_update_virtual_packages: vec![gvp("__osx", "14")],
+            ..Default::default()
+        });
+
+        assert!(
+            matches!(&res, Err(PixiPlatformError::VirtualPackageSubdirMismatch { vp, subdir }) if vp.as_normalized() == "__osx" && *subdir == Subdir::Linux64),
+            "{res:?}"
+        );
+    }
+
+    #[test]
+    fn apply_edit_change_subdir_mismatch_existing_vp_rejected() {
+        let mut p = PixiPlatform::new(
+            "custom".try_into().unwrap(),
+            Subdir::Linux64,
+            vec![gvp("__glibc", "2.34")],
+        )
+        .unwrap();
+        let res = p.apply_edit(PlatformEdit {
+            set_subdir: Some(Subdir::Win64),
+            ..Default::default()
+        });
+
+        assert!(
+            matches!(&res, Err(PixiPlatformError::VirtualPackageSubdirMismatch { vp, subdir }) if vp.as_normalized() == "__glibc" && *subdir == Subdir::Win64),
+            "{res:?}"
+        );
     }
 
     fn with_defaults(name: &str, subdir: Subdir, vps: Vec<GenericVirtualPackage>) -> PixiPlatform {

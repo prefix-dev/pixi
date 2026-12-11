@@ -1517,7 +1517,9 @@ platforms = [{ platform = "linux-64", cuda = "12" }]
         let err = result.expect_err("inline-table platform entry + sysreqs must error");
         let msg = err.error.to_string();
         assert!(
-            msg.contains("special subdir platform"),
+            msg.contains(
+                "cannot assign custom virtual packages to a platform named after a subdir"
+            ),
             "unexpected error: {err:?}",
         );
     }

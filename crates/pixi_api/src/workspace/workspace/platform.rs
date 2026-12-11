@@ -147,8 +147,8 @@ enum AutoDetectedOutcome {
 /// platform selection. `candidate` is the already-built detected platform
 /// (name synthesised or user-given); `explicit_name` is whether the user
 /// supplied a name, which decides whether a same-definition entry under
-/// a different name is adopted or rejected. Updates the lockfile and saves the
-/// manifest.
+/// a different name is adopted or added as a separate named entry.
+/// Updates the lockfile and saves the manifest.
 pub async fn add_auto_detected<I: Interface>(
     interface: &I,
     mut workspace: WorkspaceMut,
@@ -162,31 +162,35 @@ pub async fn add_auto_detected<I: Interface>(
     // so deduplicating against them would make this a guaranteed no-op.
     workspace.forget_implicit_script_platforms();
 
-    // Content-based dedup: an existing platform with the same definition *is*
+    // Content-based dedup when no explicit name is given:
+    // an existing platform with the same definition *is*
     // this machine, regardless of name.
-    let existing = workspace
-        .workspace()
-        .workspace_manifest()
-        .workspace
-        .platforms
-        .iter()
-        .find(|p| p.has_same_definition(&candidate))
-        .cloned();
+    let existing = if !explicit_name {
+        workspace
+            .workspace()
+            .workspace_manifest()
+            .workspace
+            .platforms
+            .iter()
+            .find(|p| p.has_same_definition(&candidate))
+            .cloned()
+    } else {
+        None
+    };
 
     let (name, outcome) = match existing {
-        // Bare form, or an explicit name that already matches: adopt the
-        // existing entry. Re-adding it is a workspace no-op (deduped by name)
+        // Bare form: adopt the existing entry.
+        // Re-adding it is a workspace no-op (deduped by name)
         // but still registers feature membership when `--feature` is given.
-        Some(existing) if !explicit_name || existing.name() == candidate.name() => {
+        Some(existing) => {
             workspace
                 .manifest()
                 .add_platforms(std::iter::once(&existing), &feature_name)?;
             (existing.name().clone(), AutoDetectedOutcome::Adopted)
         }
-        // No content match, or an explicit name conflicting with an existing
-        // definition -- `add_platforms` rejects the latter with the shared
-        // duplicate-definition error.
-        _ => {
+        // No content match, or an explicit name given
+        // -- `add_platforms` will add, adopt, or replace it by name as needed.
+        None => {
             let mut outcomes = workspace
                 .manifest()
                 .add_platforms(std::iter::once(&candidate), &feature_name)?;
@@ -357,9 +361,11 @@ pub async fn remove<I: Interface>(
 
 #[cfg(test)]
 mod tests {
+    use insta::assert_snapshot;
     use pixi_core::{Workspace, environment::LockFileUsage};
     use pixi_manifest::{FeatureName, PixiPlatform};
-    use rattler_conda_types::Subdir;
+    use rattler_conda_types::{Subdir, Version, package::BuildString};
+    use std::str::FromStr;
 
     use super::*;
     use crate::InterfaceError;
@@ -392,6 +398,14 @@ mod tests {
         fs_err::write(&path, toml).unwrap();
         let ws = Workspace::from_path(&path).expect("failed to load workspace");
         (tmp, ws)
+    }
+
+    fn gvp(name: &str, version: &str) -> rattler_conda_types::GenericVirtualPackage {
+        rattler_conda_types::GenericVirtualPackage {
+            name: rattler_conda_types::PackageName::try_from(name).unwrap(),
+            version: Version::from_str(version).unwrap(),
+            build_string: BuildString::new_unchecked("0"),
+        }
     }
 
     #[tokio::test]
@@ -478,5 +492,95 @@ platforms = ["linux-64"]
             "add foreign platform failed: {:?}",
             result.err()
         );
+    }
+
+    #[tokio::test]
+    async fn test_auto_detected_with_explicit_name_creates_duplicate() {
+        let toml = r#"
+[workspace]
+name = "foo"
+channels = []
+platforms = [
+    { subdir = "linux-64", glibc="2.42", "linux"="7.0.8" },
+]
+"#;
+
+        let (tmp, workspace) = workspace_from(toml);
+
+        let customised = vec![gvp("__glibc", "2.42"), gvp("__linux", "7.0.8")];
+        let candidate = PixiPlatform::from_detection(
+            PixiPlatformName::try_from("my-platform").ok(),
+            Subdir::Linux64,
+            customised,
+        )
+        .unwrap();
+
+        add_auto_detected(
+            &MockInterface,
+            workspace.modify().unwrap(),
+            candidate,
+            true,
+            true,
+            FeatureName::Default,
+            LockFileUsage::Update,
+        )
+        .await
+        .unwrap();
+
+        let path = tmp.path().join("pixi.toml");
+        let actual_toml = fs_err::read_to_string(&path).unwrap();
+        assert_snapshot!(actual_toml, @r#"
+
+        [workspace]
+        name = "foo"
+        channels = []
+        platforms = [
+            { name = "my-platform", subdir = "linux-64", glibc = "2.42", linux = "7.0.8" },
+            { subdir = "linux-64", glibc="2.42", "linux"="7.0.8" },
+        ]
+        "#);
+    }
+
+    #[tokio::test]
+    async fn test_auto_detected_without_explicit_name_adopts_existing() {
+        let toml = r#"
+[workspace]
+name = "foo"
+channels = []
+platforms = [
+    "win-64",
+    { name="existing-machine", subdir = "linux-64", glibc="2.42", "linux"="7.0.8" },
+]
+"#;
+
+        let (tmp, workspace) = workspace_from(toml);
+
+        let customised = vec![gvp("__glibc", "2.42"), gvp("__linux", "7.0.8")];
+        let candidate = PixiPlatform::from_detection(None, Subdir::Linux64, customised).unwrap();
+
+        add_auto_detected(
+            &MockInterface,
+            workspace.modify().unwrap(),
+            candidate,
+            false,
+            true,
+            FeatureName::Default,
+            LockFileUsage::Update,
+        )
+        .await
+        .unwrap();
+
+        let path = tmp.path().join("pixi.toml");
+        let actual_toml = fs_err::read_to_string(&path).unwrap();
+        assert_snapshot!(actual_toml, @r#"
+
+        [workspace]
+        name = "foo"
+        channels = []
+        platforms = [
+            { name="existing-machine", subdir = "linux-64", glibc="2.42", "linux"="7.0.8" },
+            "win-64",
+        ]
+        "#);
     }
 }
