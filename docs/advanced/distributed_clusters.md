@@ -1,8 +1,7 @@
-!!!warning "Only on Unix-like systems"
-    The following approach only works on Unix-like systems (i.e. primarily Linux/BSD and in theory macOS).
+# Pixi on distributed clusters
 
-For cluster systems with distributed filesystems, it is beneficial (though not mandatory) to keep Pixi and its deployments away from the shared filesystem and work on local storage instead.
-This way, we trade off I/O pressure with slight (but due to Pixi's speed rather negligible) network traffic overhead.
+On Unix-like clusters, keeping Pixi and its environments on node-local storage reduces I/O on the shared filesystem.
+Nodes can still [reuse a shared read-only package cache](#reuse-a-shared-read-only-package-cache) instead of downloading common packages separately.
 
 ## For users
 
@@ -60,7 +59,19 @@ Assuming that `$LOCALSCRATCH` is a path within a machine-local, non-distributed,
 detached-environments = true
 ```
 
-Pixi/rattler will ensure that concurrent writes to all configured locations will be race condition free.
+### Reuse a shared read-only package cache
+
+If you maintain a conda package cache on a shared mount, add it to `/etc/pixi/config.toml`:
+
+```toml
+[[package-cache.layers]]
+path = "/shared/conda/pkgs"
+writable = false
+```
+
+Pixi looks for extracted packages on the mount before checking the user's node-local cache.
+If neither has the package, Pixi writes it to the node-local cache, not the shared mount.
+See [`package-cache`](../reference/pixi_configuration.md#package-cache) for layer order, package filters, and write policies.
 
 ## Caveat: global installs become machine-local
 

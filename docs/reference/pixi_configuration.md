@@ -525,7 +525,8 @@ Pixi itself does not use them; `pixi publish` takes a `--package-format` option 
 
 ### `cache`
 
-The `[cache]` table lets you redirect specific pixi caches independently.
+The `[cache]` table lets you redirect individual Pixi caches. To move Pixi's own conda package cache, use `cache.conda-packages`.
+To search additional directories before it, use [`package-cache.layers`](#package-cache).
 
 ```toml title="config.toml"
 --8<-- "docs/source_files/pixi_config_tomls/main_config.toml:cache"
