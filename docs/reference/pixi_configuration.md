@@ -373,7 +373,7 @@ Pixi searches these layers in order before its own conda package cache, includin
 
 ```toml
 [package-cache]
-validation = "fast" # skip, fast, or full; layers can override this
+validation = "skip" # default; use "fast" to check files or "full" to also verify hashes
 
 [[package-cache.layers]]
 path = "/shared/conda/pkgs"
@@ -384,6 +384,10 @@ path = "/scratch/team/pkgs"
 include = ["pytorch"]
 writable = true
 ```
+
+Each layer inherits `package-cache.validation` unless it sets its own `validation`.
+In this example, Pixi uses `/scratch/team/pkgs` only to read or write `pytorch` packages.
+Other packages skip that layer. Both `include` and `exclude` accept conda match specs; `exclude` takes precedence.
 
 Use literal absolute paths (`C:\cache\pkgs` on Windows); Pixi does not expand `~` or environment variables.
 On a cache miss, `writable` controls what Pixi does at each matching layer:
