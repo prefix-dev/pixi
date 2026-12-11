@@ -54,6 +54,7 @@ impl<'a> PixiEnvironmentProvider<'a> {
         // No workspace registry, manifest, lockfile, or detected host is involved.
         let builder = CommandDispatcher::builder()
             .with_gateway(gateway)
+            .with_package_cache_config(config.package_cache.clone())
             .with_download_client(client)
             .with_cache_dirs(
                 CacheDirs::new(root_dir.clone()).with_override::<PackagesDir>(packages_dir),

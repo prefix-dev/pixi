@@ -1504,6 +1504,7 @@ impl Workspace {
         let rayon_primer = std::sync::Arc::new(crate::rayon_primer::RayonPrimer::default());
         let builder = CommandDispatcher::builder()
             .with_gateway(self.repodata_gateway()?.clone())
+            .with_package_cache_config(self.config().package_cache.clone())
             .with_cache_dirs(cache_dirs)
             .with_root_dir(root_dir)
             .with_download_client(self.authenticated_client()?.clone())

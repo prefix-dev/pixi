@@ -1,23 +1,19 @@
-!!!warning "Only on Unix-like systems"
-    The following approach only works on Unix-like systems (i.e. primarily Linux/BSD and in theory macOS).
+# Pixi on Distributed Clusters
 
-For cluster systems with distributed filesystems, it is beneficial (though not mandatory) to keep Pixi and its deployments away from the shared filesystem and work on local storage instead.
-This way, we trade off I/O pressure with slight (but due to Pixi's speed rather negligible) network traffic overhead.
+On Unix-like clusters, keeping Pixi and its environments on node-local storage reduces I/O on the shared filesystem.
+Nodes can still [reuse a shared read-only package cache](#reuse-a-shared-read-only-package-cache) instead of downloading common packages separately.
 
 ## For users
 
-For users without administrator permissions, this can be achieved by providing Pixi via an sh function that installs it on-the-fly to a PIXI_HOME that is machine-local by creating/extending `~/.shrc` with the following:
+Without administrator access, add the following function to `~/.shrc`. It installs Pixi on each node the first time you use it.
+Set `PIXI_HOME` to a directory on local storage. If your administrator already sets `XDG_CACHE_HOME` to a node-local directory, keep that setting.
 
 ```bash
-# ~/.shrc
-# Configuration of Pixi deployment
-# path to machine-local Pixi installation
-export PIXI_HOME=...
-# path to desired (machine-local) cache. Ideally, this should be already defined by your admins and can be skipped in such a case. If not set it to a reasonable machine-local path as well.
-export XDG_CACHE_HOME=...
+# Example for a cluster that provides a node-local $LOCALSCRATCH.
+export PIXI_HOME="$LOCALSCRATCH/$USER/pixi"
+export XDG_CACHE_HOME="$LOCALSCRATCH/$USER/cache"
 export PATH=$PIXI_HOME/bin:$PATH
 
-# Self-deploying Pixi entrypoint
 pixi() {
     local entrypoint="$PIXI_HOME/bin/pixi"
 
@@ -27,43 +23,49 @@ pixi() {
         (curl -fsSL https://pixi.sh/install.sh | PIXI_NO_PATH_UPDATE=true sh) > /dev/null
     fi
 
-    # ensure that workspace envs are stored in the Pixi cache
-    command $entrypoint config set detached-environments true
-    command $entrypoint "$@"
+    # Keep workspace environments off the shared filesystem.
+    command "$entrypoint" config set detached-environments true
+    command "$entrypoint" "$@"
 }
 ```
 
-In addition, source `.shrc` in your preferred shell and ensure that `.shrc` is loaded by plain sh shells, by e.g. appending the following to `~/.bashrc`:
+Load `~/.shrc` from your shell and set `ENV` for interactive `sh` sessions. For Bash, add this to `~/.bashrc`:
 
 ```bash
 export ENV="$HOME/.shrc"
-source $ENV
+source "$ENV"
 ```
-
-The result is that Pixi will deploy itself whenever the function is called on a machine that does not have a Pixi installation yet.
-If the two environment variables `$PIXI_HOME` and `$XDG_CACHE_HOME` are setup accordingly, package cache, Pixi itself, installations with `pixi global`, and any workspace environments will be machine-local, thus not causing pressure on the shared network filesystem.
-
 
 ## For administrators
 
-Administrators can instead choose to orchestrate the installation of Pixi to each local machine via tools like Ansible.
-In addition, one should (analogously to above user-specific settings) do the following.
+If you deploy Pixi to each node centrally, set these variables in users' shells. Here `$LOCALSCRATCH` is a node-local filesystem:
 
-Assuming that `$LOCALSCRATCH` is a path within a machine-local, non-distributed, filesystem.
+```bash
+export XDG_CACHE_HOME="$LOCALSCRATCH/$USER/cache"
+export PIXI_HOME="$LOCALSCRATCH/$USER/pixi"
+export PATH="$PIXI_HOME/bin:$PATH"
+```
 
-1. One should instruct Pixi (as well as many other tools) to use a machine-local package cache, e.g. `export XDG_CACHE_HOME=$LOCALSCRATCH/$USER/cache`.
-2. One should instruct Pixi to store its global data into a user specific but machine-local folder, e.g. `export PIXI_HOME=$LOCALSCRATCH/$USER/pixi`.
-3. One should expose the global bin path of Pixi via `export PATH=$PIXI_HOME/bin:$PATH`
-4. One should instruct Pixi to store deployed environments only machine-local (within `$PIXI_HOME`), using the following setting in `/etc/pixi/config.toml`:
+To keep workspace environments on the node rather than alongside the manifest, set this in `/etc/pixi/config.toml`:
 
 ```toml
 detached-environments = true
 ```
 
-Pixi/rattler will ensure that concurrent writes to all configured locations will be race condition free.
+### Reuse a shared read-only package cache
 
-## Caveat: global installs become machine-local
+If you maintain a conda package cache on a shared mount, add it to `/etc/pixi/config.toml`:
 
-An important caveat with both versions of above setup is that any installs via `pixi global` are machine-local.
-In other words, users will have to repeat them on each machine before using the respective tools.
-In contrast, any Pixi workspaces within the distributed filesystem will transparently self-deploy to the respective machine-local folders when used with `pixi run` or `pixi shell`.
+```toml
+[[package-cache.layers]]
+path = "/shared/conda/pkgs"
+writable = false
+```
+
+Pixi reuses packages from the mount and writes missing packages to the user's node-local cache.
+See [cache layers](../reference/pixi_configuration.md#cache-layers) for other configurations.
+
+## Global tools are local to each node
+
+With a node-local `PIXI_HOME`, install global tools on each node where you need them.
+For a workspace on the shared filesystem, `pixi run` or `pixi shell` creates the local environment on demand.

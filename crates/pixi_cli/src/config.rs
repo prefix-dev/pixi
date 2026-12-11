@@ -1503,6 +1503,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn package_cache_edits_preserve_sibling_settings() {
+        let mut context = TestContext::setup(Some("[package-cache]\nvalidation = \"full\"\n"));
+        context.common_args.shared = true;
+        alter_config(
+            &context.common_args,
+            "package-cache.layers",
+            Some("[]".into()),
+            AlterMode::Set,
+        )
+        .await
+        .unwrap();
+        insta::assert_snapshot!(context.read_config(), @r#"
+        [package-cache]
+        validation = "full"
+        layers = []
+        "#);
+        let original = context.read_config();
+        assert!(
+            alter_config(
+                &context.common_args,
+                "package-cache",
+                Some(r#"{"layers":[{"path":"relative"}]}"#.into()),
+                AlterMode::Set
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(context.read_config(), original);
+        alter_config(
+            &context.common_args,
+            "package-cache.layers",
+            None,
+            AlterMode::Unset,
+        )
+        .await
+        .unwrap();
+        insta::assert_snapshot!(context.read_config(), @r#"
+        [package-cache]
+        validation = "full"
+        "#);
+    }
+
+    #[tokio::test]
     async fn shared_edits_ignore_foreign_value_types() {
         let mut context = TestContext::setup(Some(
             "shell = \"foreign-tool-setting\"\ntls-no-verify = false\n",

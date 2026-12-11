@@ -11,6 +11,8 @@ Offline mode also reads repodata from the cache only, so each test warms the
 cache for its channel URL first.
 """
 
+import json
+import sys
 from collections.abc import Iterator
 from pathlib import Path
 
@@ -187,6 +189,37 @@ def test_exec_restricts_the_solve(pixi: Path, tmp_path: Path, dummy_http: str) -
         env=env,
         stderr_contains=EXCLUDED,
     )
+
+
+def test_offline_install_and_exec_use_configured_cache_layers(
+    pixi: Path, tmp_path: Path, tmp_pixi_workspace: Path
+) -> None:
+    shared = tmp_path / "team-cache"
+    env = isolated_cache(tmp_path) | isolated_home(tmp_path)
+    config = Path(env["PIXI_HOME"]) / "config.toml"
+
+    def set_layer(*, writable: bool) -> None:
+        layers = json.dumps([{"path": str(shared), "writable": writable}])
+        verify_cli_command(
+            [pixi, "config", "set", "--path", config, "package-cache.layers", layers], env=env
+        )
+
+    set_layer(writable=True)
+    with serving(CHANNELS / "dummy_channel_1") as channel:
+        warm_package_cache(pixi, channel, tmp_path / "warm", env)
+    assert any(shared.glob("dummy-a-*/info/index.json"))
+    verify_cli_command([pixi, "clean", "cache", "--conda", "--yes"], env=env, cwd=tmp_path)
+    assert any(shared.glob("dummy-a-*/info/index.json"))
+
+    # With the channel offline, both fresh prefixes must install from the shared layer.
+    set_layer(writable=False)
+    manifest = write_manifest(tmp_pixi_workspace, channel)
+    verify_cli_command([pixi, "install", "--offline", "--manifest-path", manifest], env=env)
+    verify_cli_command(
+        [pixi, "exec", "--offline", "-c", channel, "--spec", "dummy-a", sys.executable, "-V"],
+        env=env,
+    )
+    assert not list((Path(env["PIXI_CACHE_DIR"]) / "pkgs").glob("dummy-a-*"))
 
 
 def exec_prefix_versions(cache: Path) -> list[str]:
