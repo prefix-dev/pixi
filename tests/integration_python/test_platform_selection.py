@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import errno
 import json
 import os
-import select
-import signal
-import time
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -823,59 +820,36 @@ def test_frozen_no_install_shell_activates_locked_alias(
     before = (tmp_pixi_workspace / "pixi.lock").read_bytes()
     home = tmp_pixi_workspace / "home"
     home.mkdir()
-    # The prompt is printed after pixi has sourced its activation script.
-    (home / ".bashrc").write_text("PS1='PLATFORM_TEST_READY> '\n")
-    pid, fd = pty.fork()
-    if pid == 0:
-        os.execve(
-            str(pixi),
-            [
-                str(pixi),
-                "shell",
-                "--frozen",
-                "--no-install",
-                "--manifest-path",
-                str(tmp_pixi_workspace),
-            ],
-            dict(os.environ)
-            | {"CONDA_OVERRIDE_CUDA": "", "SHELL": "/bin/bash", "HOME": str(home), "TERM": "dumb"},
-        )
-    output = b""
-    sent = False
-    exited = False
-    eof = False
-    deadline = time.monotonic() + 30
+    # Bash runs PROMPT_COMMAND again after Pixi sources its activation script.
+    # Record the values inside the shell rather than racing its final PTY output.
+    (home / ".bashrc").write_text(
+        """record_activation() {
+    if [[ $PS1 == '(lock-fallback) '* ]]; then
+        printf '%s-%s\\n' "$SELECTION" "$SCRIPT_SELECTION" > "$HOME/activated"
+        exit
+    fi
+}
+PROMPT_COMMAND=record_activation
+"""
+    )
+    master, slave = pty.openpty()
     try:
-        while time.monotonic() < deadline:
-            if not select.select([fd], [], [], max(0, deadline - time.monotonic()))[0]:
-                break
-            try:
-                chunk = os.read(fd, 4096)
-            except OSError as error:
-                if error.errno != errno.EIO:
-                    raise
-                eof = True
-                break
-            if not chunk:
-                eof = True
-                break
-            output += chunk
-            if not sent and b"PLATFORM_TEST_READY> " in output:
-                os.write(
-                    fd,
-                    b'printf "ACTIVATED-%s-%s\\n" "$SELECTION" "$SCRIPT_SELECTION"\nexit\n',
-                )
-                sent = True
-        waited, status = os.waitpid(pid, 0 if eof else os.WNOHANG)
-        exited = waited == pid
-        assert exited, output.decode(errors="replace")
-        assert os.waitstatus_to_exitcode(status) == 0, output.decode(errors="replace")
-        assert b"ACTIVATED-plain-plain\r\n" in output
+        subprocess.run(
+            # Pixi prefers its parent shell over $SHELL. Keep bash as its
+            # parent even when pytest itself was started from another shell.
+            ["/bin/bash", "-c", '"$@"; exit $?', "bash", pixi, "shell", "--frozen", "--no-install"],
+            cwd=tmp_pixi_workspace,
+            env=os.environ
+            | {"CONDA_OVERRIDE_CUDA": "", "SHELL": "/bin/bash", "HOME": str(home), "TERM": "dumb"},
+            stdin=slave,
+            stdout=slave,
+            timeout=30,
+            check=True,
+        )
     finally:
-        if not exited:
-            os.kill(pid, signal.SIGKILL)
-            os.waitpid(pid, 0)
-        os.close(fd)
+        os.close(master)
+        os.close(slave)
+    assert (home / "activated").read_text() == snapshot("plain-plain\n")
     assert (tmp_pixi_workspace / "pixi.lock").read_bytes() == before
     assert not _marker(tmp_pixi_workspace).exists()
 

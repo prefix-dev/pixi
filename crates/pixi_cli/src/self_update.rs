@@ -13,11 +13,63 @@ use reqwest_middleware::ClientWithMiddleware;
 use tempfile::{NamedTempFile, TempDir};
 use url::Url;
 
-use rattler_conda_types::Version;
 use std::str::FromStr;
 
 use crate::GlobalOptions;
 use pixi_reporters::format_release_notes;
+
+/// Pixi publishes stable releases and `git describe` nightlies. A nightly
+/// follows its base release; its commit distance is compared numerically.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Version {
+    release: rattler_conda_types::Version,
+    nightly: Option<(u64, String)>,
+}
+
+impl FromStr for Version {
+    type Err = VersionError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let (release, nightly) = match value.split_once('-') {
+            None => (value, None),
+            Some((release, suffix)) => {
+                let (distance, hash) = suffix.split_once("-g").ok_or(VersionError::Nightly)?;
+                if hash.is_empty() || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return Err(VersionError::Nightly);
+                }
+                (
+                    release,
+                    Some((
+                        distance.parse().map_err(|_| VersionError::Nightly)?,
+                        hash.to_owned(),
+                    )),
+                )
+            }
+        };
+        Ok(Self {
+            release: release.parse()?,
+            nightly,
+        })
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum VersionError {
+    #[error(transparent)]
+    Release(#[from] rattler_conda_types::ParseVersionError),
+    #[error("expected a nightly version of the form <release>-<distance>-g<hash>")]
+    Nightly,
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.release)?;
+        if let Some((distance, hash)) = &self.nightly {
+            write!(f, "-{distance}-g{hash}")?;
+        }
+        Ok(())
+    }
+}
 
 /// Update pixi to the latest version or a specific version.
 #[derive(Debug, clap::Parser)]
@@ -606,8 +658,10 @@ mod tests {
     fn nightly_versions_round_trip_to_their_tag() {
         // The download URL is built from the parsed version, so it has to
         // render back to the `git describe` tag of the nightly release.
-        let version = super::Version::from_str("0.84.0-10-ge4b92dc9f").unwrap();
-        assert_eq!(version.to_string(), "0.84.0-10-ge4b92dc9f");
+        let tag = "0.84.0-10-ge4b92dc9f";
+        let args =
+            super::Args::try_parse_from(["self-update", "--nightly", "--version", tag]).unwrap();
+        assert_eq!(args.version.unwrap().to_string(), tag);
     }
 
     #[test]

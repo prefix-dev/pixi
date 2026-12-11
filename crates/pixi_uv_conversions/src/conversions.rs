@@ -830,7 +830,10 @@ pub fn configure_insecure_hosts_for_tls_bypass(
 fn to_exclude_newer_timestamp(
     exclude_newer: chrono::DateTime<chrono::Utc>,
 ) -> uv_resolver::ExcludeNewerValue {
-    pixi_spec::to_saturating_jiff_timestamp(exclude_newer).into()
+    let timestamp = pixi_spec::to_saturating_jiff_timestamp(exclude_newer);
+    jiff_uv::Timestamp::new(timestamp.as_second(), timestamp.subsec_nanosecond())
+        .expect("both jiff versions support the same timestamp range")
+        .into()
 }
 
 /// Converts a per-index `exclude-newer` override to uv's [`ExcludeNewerOverride`].

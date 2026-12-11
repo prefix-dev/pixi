@@ -1344,7 +1344,7 @@ async fn platform_commands_round_trip_friendly_and_canonical_virtual_packages() 
                 "__platform=2=h2",
                 "__windows=3=h3",
                 "__macos=4=h4",
-                "__kernel_api=linux-64",
+                "__kernel_api=linux_64",
                 "--no-install",
             ],
         )
@@ -1370,7 +1370,7 @@ async fn platform_commands_round_trip_friendly_and_canonical_virtual_packages() 
     assert!(
         packages
             .iter()
-            .any(|package| package == "__kernel_api=linux-64")
+            .any(|package| package == "__kernel_api=linux_64")
     );
     for package in [
         "__name=1=h1",
