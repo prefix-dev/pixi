@@ -369,28 +369,10 @@ Now `proxy-config` table supports the following options:
 
 ### `package-cache`
 
-#### Validation
-
-The default, `"skip"`, checks the package directory and its `index.json` but not individual files.
-Use `"fast"` to check that files exist or `"full"` to also verify their hashes.
-Each layer inherits this setting unless it sets its own `validation`.
-
-```toml
-[package-cache]
-validation = "full"
-```
-
-```shell
-pixi config set package-cache.validation full
-```
-
 #### Cache layers
 
-Pixi searches the listed layers in order before its own conda package cache, including for offline solves and `pixi exec`.
-Layer paths are independent of the cache root. For example, with `PIXI_CACHE_DIR=/scratch/pixi`,
-the two layers below still use `/shared/conda/pkgs` and `/scratch/team/pkgs`; only the default package
-directory is derived from the root (`/scratch/pixi/pkgs`). `RATTLER_CACHE_DIR` sets the same root
-when `PIXI_CACHE_DIR` is unset. The root also supplies defaults for [other Pixi caches](#cache).
+Pixi searches these directories in order, then its own conda package cache.
+Use absolute paths. Changing the [cache root](#cache) with `PIXI_CACHE_DIR` or `RATTLER_CACHE_DIR` does not change layer paths.
 
 ```toml
 [[package-cache.layers]]
@@ -403,26 +385,21 @@ include = ["pytorch"]
 writable = true
 ```
 
-`include = ["pytorch"]` matches only the exact conda package name `pytorch`, regardless of version, build, or architecture.
-Pixi skips `/scratch/team/pkgs` for other package names, including `torchvision` and `pytorch-cuda`.
-Both `include` and `exclude` accept conda match specs; `exclude` takes precedence.
+The first layer is read-only. The second layer accepts reads and writes for the exact package name `pytorch` (any version or build).
+If you omit `writable`, Pixi uses `"detect"`: it tries to write and skips to the next layer if the destination denies the write or is read-only.
+With `writable = true`, it reports the error instead.
 
-Use literal absolute paths (`C:\cache\pkgs` on Windows); Pixi does not expand `~` or environment variables.
-On a cache miss, `writable` controls what Pixi does at each matching layer:
+A workspace's `layers` list replaces the inherited list; `layers = []` disables inherited layers.
 
-- `false`: never write to this layer.
-- `true`: write here or report the error.
-- `"detect"` (default): try the next layer if the destination denies the write or is read-only. Report other errors, including fetch failures.
+#### Validation
 
-To replace the list from the command line:
+The default (`"skip"`) checks the package's `index.json`. Use `"fast"` to check that files exist or `"full"` to also verify their hashes.
+Set the default for all layers as shown below, or set `validation` on an individual layer.
 
-```shell
-pixi config set package-cache.layers '[{"path":"/shared/conda/pkgs","writable":false}]'
+```toml
+[package-cache]
+validation = "full"
 ```
-
-A higher-precedence `layers` list replaces the inherited list. Set it to `[]` to disable inherited layers;
-`pixi config unset package-cache.layers` restores inheritance.
-`pixi clean cache` cleans Pixi's own cache directories, not additional paths listed here.
 
 ### `repodata-config`
 
@@ -546,10 +523,8 @@ Pixi itself does not use them; `pixi publish` takes a `--package-format` option 
 
 ### `cache`
 
-The `[cache]` table sets directories for individual caches. For example, `conda-packages = "/scratch/pkgs"`
-under `[cache]` selects that exact directory for extracted packages, rather than `pkgs` under the cache root.
-It does not migrate files or add a search location. To keep the default directory and also search a shared
-package cache, use [`package-cache.layers`](#package-cache).
+Use `cache.conda-packages` to choose Pixi's directory for extracted conda packages.
+To search additional directories instead, use [cache layers](#cache-layers).
 
 ```toml title="config.toml"
 --8<-- "docs/source_files/pixi_config_tomls/main_config.toml:cache"

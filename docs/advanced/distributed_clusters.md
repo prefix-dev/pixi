@@ -1,4 +1,4 @@
-# Pixi on distributed clusters
+# Pixi on Distributed Clusters
 
 On Unix-like clusters, keeping Pixi and its environments on node-local storage reduces I/O on the shared filesystem.
 Nodes can still [reuse a shared read-only package cache](#reuse-a-shared-read-only-package-cache) instead of downloading common packages separately.
@@ -62,9 +62,8 @@ path = "/shared/conda/pkgs"
 writable = false
 ```
 
-Pixi looks for extracted packages on the mount before checking the user's node-local cache.
-If neither has the package, Pixi writes it to the node-local cache, not the shared mount.
-See [`package-cache`](../reference/pixi_configuration.md#package-cache) for layer order, package filters, and write policies.
+Pixi reuses packages from the mount and writes missing packages to the user's node-local cache.
+See [cache layers](../reference/pixi_configuration.md#cache-layers) for other configurations.
 
 ## Global tools are local to each node
 
