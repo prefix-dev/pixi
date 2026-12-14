@@ -927,13 +927,14 @@ async fn execute_list(
         platforms.push(autodetected_to_json(&machine));
         // Reuse the complete host detection, and probe each other subdir once.
         let mut probed: HashMap<Subdir, Vec<GenericVirtualPackage>> = HashMap::new();
+        let cache_dir = pixi_config::get_cache_dir().ok();
         for p in &workspace_platforms {
             let detected: &[GenericVirtualPackage] = if p.subdir() == machine.subdir {
                 &machine.detected
             } else {
                 probed
                     .entry(p.subdir())
-                    .or_insert_with(|| machine_virtual_packages(p.subdir()))
+                    .or_insert_with(|| machine_virtual_packages(p.subdir(), cache_dir.as_deref()))
             };
             let users = environments_and_features_using(workspace, p);
             platforms.push(show_to_json(p, &users, detected));

@@ -1,7 +1,6 @@
+use pixi_manifest::platform::host::probe_machine;
 use rattler_conda_types::{GenericVirtualPackage, Subdir};
-use rattler_virtual_packages::{
-    DetectVirtualPackageError, VirtualPackageOverrides, VirtualPackages,
-};
+use rattler_virtual_packages::DetectVirtualPackageError;
 use serde::Serialize;
 
 /// Contains information about the build and host environments.
@@ -29,18 +28,10 @@ impl BuildEnvironment {
 
 impl Default for BuildEnvironment {
     fn default() -> Self {
-        let virtual_packages: Vec<_> =
-            VirtualPackages::detect(&VirtualPackageOverrides::default(), None)
-                .unwrap_or_default()
-                .into_generic_virtual_packages()
-                .collect();
-
-        Self {
-            host_platform: Subdir::current().unwrap_or(Subdir::NoArch),
-            host_virtual_packages: virtual_packages.clone(),
-            build_platform: Subdir::current().unwrap_or(Subdir::NoArch),
-            build_virtual_packages: virtual_packages,
-        }
+        let platform = Subdir::current().unwrap_or(Subdir::NoArch);
+        let packages = probe_machine(platform, pixi_config::get_cache_dir().ok().as_deref())
+            .unwrap_or_default();
+        Self::simple(platform, packages)
     }
 }
 
@@ -48,16 +39,15 @@ impl BuildEnvironment {
     /// Constructs a build environment that targets a specific `target_platform`
     /// from the current platform.
     pub fn simple_cross(target_platform: Subdir) -> Result<Self, DetectVirtualPackageError> {
+        let build_platform = Subdir::current().unwrap_or(Subdir::NoArch);
         Ok(Self {
             host_platform: target_platform,
             host_virtual_packages: vec![],
-            build_platform: Subdir::current().unwrap_or(Subdir::NoArch),
-            build_virtual_packages: VirtualPackages::detect(
-                &VirtualPackageOverrides::default(),
-                None,
-            )?
-            .into_generic_virtual_packages()
-            .collect(),
+            build_platform,
+            build_virtual_packages: probe_machine(
+                build_platform,
+                pixi_config::get_cache_dir().ok().as_deref(),
+            )?,
         })
     }
 
