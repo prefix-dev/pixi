@@ -41,6 +41,13 @@ use pixi_build_ros::package_xml::PackageXml;
 use pixi_build_ros::requirements::Rules;
 use pixi_build_ros::{package_map, workspace_discovery};
 
+/// The variant that holds the name of the ROS distribution a package is built
+/// for. Every recipe uses it, so the distribution is part of the package hash:
+/// `ros2-<name>` doesn't say which distribution a package belongs to, and
+/// without it the builds of the same package for two distributions would get
+/// the same file name.
+const DISTRO_VARIANT_KEY: &str = "ros_distro";
+
 #[derive(Default, Clone)]
 pub struct RosGenerator {}
 
@@ -319,6 +326,18 @@ impl RosGenerator {
                 .with_secrets(model.secrets.iter().cloned().collect())
         };
 
+        let use_keys = &mut generated_recipe.recipe.build.variant.use_keys;
+        *use_keys = ConditionalList::new(
+            use_keys
+                .iter()
+                .cloned()
+                .chain([Item::Value(Value::new_concrete(
+                    DISTRO_VARIANT_KEY.to_string(),
+                    None,
+                ))])
+                .collect(),
+        );
+
         Ok(generated_recipe)
     }
 }
@@ -419,9 +438,17 @@ impl GenerateRecipe for RosGenerator {
 
     fn default_variants(
         &self,
+        config: &Self::Config,
         host_platform: Subdir,
+        channels: &[ChannelUrl],
     ) -> miette::Result<BTreeMap<NormalizedKey, Vec<Variable>>> {
-        Ok(default_compiler_variants(host_platform))
+        let mut variants = default_compiler_variants(host_platform);
+        let distro = resolve_distro(config, channels)?;
+        variants.insert(
+            NormalizedKey::from(DISTRO_VARIANT_KEY),
+            vec![Variable::from(distro.name)],
+        );
+        Ok(variants)
     }
 }
 

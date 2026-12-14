@@ -304,7 +304,9 @@ impl GenerateRecipe for RGenerator {
 
     fn default_variants(
         &self,
+        _config: &Self::Config,
         _host_platform: Subdir,
+        _channels: &[ChannelUrl],
     ) -> miette::Result<BTreeMap<NormalizedKey, Vec<Variable>>> {
         // R packages don't typically need special default variants
         // Compiler variants are handled by rattler-build defaults

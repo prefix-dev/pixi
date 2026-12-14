@@ -185,6 +185,37 @@ def test_ros_cmake_rebuild_omits_removed_file(
 
 
 @pytest.mark.slow
+def test_ros_distros_build_distinct_artifacts(
+    pixi: Path, build_data: Path, tmp_pixi_workspace: Path
+) -> None:
+    """
+    `ros2-<name>` doesn't say which distro a package belongs to, so the distro
+    has to be part of the hash for its builds to share a channel.
+    """
+    workspace = _prepare_ros_workspace(build_data, tmp_pixi_workspace)
+    manifest_path = workspace.joinpath("src", "distro_less_package", "pixi.toml")
+
+    humble_package = _publish(pixi, manifest_path, workspace.joinpath("dist-humble"))
+
+    workspace_manifest = workspace.joinpath("pixi.toml")
+    workspace_manifest.write_text(
+        workspace_manifest.read_text().replace(
+            '"https://prefix.dev/robostack-humble"', '"https://prefix.dev/robostack-jazzy"'
+        )
+    )
+    jazzy_package = _publish(pixi, manifest_path, workspace.joinpath("dist-jazzy"))
+
+    def build_hash(package: Path) -> str:
+        """The hash in the build string `<prefix>h<hash>_<number>`."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            extract(package, Path(temp_dir))
+            build = json.loads(Path(temp_dir, "info", "index.json").read_text())["build"]
+        return build.rsplit("_", 1)[0]
+
+    assert build_hash(humble_package) != build_hash(jazzy_package)
+
+
+@pytest.mark.slow
 def test_ros_python_rebuild_omits_removed_module(
     pixi: Path, build_data: Path, tmp_pixi_workspace: Path
 ) -> None:
