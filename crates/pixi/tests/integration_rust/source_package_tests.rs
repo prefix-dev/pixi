@@ -4690,3 +4690,61 @@ my-package = {{ path = "./my-package" }}
         .expect_err("`pixi lock --check --dry-run` must fail when a host dependency changed");
     assert!(format_diagnostic(err.as_ref()).contains("not up-to-date"));
 }
+
+/// Regression test for <https://github.com/prefix-dev/pixi/issues/7486>: a host
+/// dependency whose `when` condition does not hold on the platform is not
+/// installed by the solver, so the lock file check must not require it.
+#[tokio::test]
+async fn test_lock_check_skips_unmet_conditional_host_dependency() {
+    setup_tracing();
+
+    let mut package_database = MockRepoData::default();
+    package_database.add_package(Package::build("bar", "1").finish());
+    let channel = package_database.into_channel().await.unwrap();
+
+    let pixi = PixiControl::new()
+        .unwrap()
+        .with_backend_override(BackendOverride::from_memory(
+            PassthroughBackend::instantiator(),
+        ));
+
+    // A virtual package that the current platform does not provide.
+    let absent_virtual_package = if cfg!(windows) { "__unix" } else { "__win" };
+    let source_dir = pixi.workspace_path().join("my-package");
+    fs::create_dir_all(&source_dir).unwrap();
+    fs::write(
+        source_dir.join("pixi.toml"),
+        format!(
+            r#"
+[package]
+name = "my-package"
+version = "1.0.0"
+[package.build]
+backend = {{ name = "in-memory", version = "0.1.0" }}
+[package.host-dependencies]
+bar = {{ version = "*", when = "{absent_virtual_package}" }}
+"#
+        ),
+    )
+    .unwrap();
+    pixi.update_manifest(&format!(
+        r#"
+[workspace]
+channels = ["{channel}"]
+platforms = ["{platform}"]
+preview = ["pixi-build"]
+[dependencies]
+my-package = {{ path = "./my-package" }}
+"#,
+        channel = channel.url(),
+        platform = Subdir::current().unwrap_or(Subdir::NoArch),
+    ))
+    .unwrap();
+    pixi.lock().await.unwrap();
+
+    pixi.lock()
+        .with_check(true)
+        .with_dry_run(true)
+        .await
+        .expect("an unmet conditional host dependency must not invalidate the lock file");
+}

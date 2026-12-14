@@ -1438,21 +1438,29 @@ fn condition_is_met(
     locked_pixi_records: &PixiRecordsByName,
     virtual_packages: &HashMap<PackageName, GenericVirtualPackage>,
 ) -> bool {
+    condition_holds(condition, &|spec| {
+        locked_pixi_records
+            .records
+            .iter()
+            .any(|record| spec.matches(record))
+            || virtual_packages.values().any(|vpkg| vpkg.matches(spec))
+    })
+}
+
+/// Evaluates a matchspec `when=` condition, where `is_present` decides
+/// whether a single matchspec is satisfied by the solved environment.
+/// `And` / `Or` recurse over their operands.
+pub(super) fn condition_holds(
+    condition: &MatchSpecCondition,
+    is_present: &dyn Fn(&MatchSpec) -> bool,
+) -> bool {
     match condition {
-        MatchSpecCondition::MatchSpec(spec) => {
-            locked_pixi_records
-                .records
-                .iter()
-                .any(|record| spec.matches(record))
-                || virtual_packages.values().any(|vpkg| vpkg.matches(spec))
-        }
+        MatchSpecCondition::MatchSpec(spec) => is_present(spec),
         MatchSpecCondition::And(lhs, rhs) => {
-            condition_is_met(lhs, locked_pixi_records, virtual_packages)
-                && condition_is_met(rhs, locked_pixi_records, virtual_packages)
+            condition_holds(lhs, is_present) && condition_holds(rhs, is_present)
         }
         MatchSpecCondition::Or(lhs, rhs) => {
-            condition_is_met(lhs, locked_pixi_records, virtual_packages)
-                || condition_is_met(rhs, locked_pixi_records, virtual_packages)
+            condition_holds(lhs, is_present) || condition_holds(rhs, is_present)
         }
     }
 }
@@ -1599,7 +1607,7 @@ pub(super) fn failed_to_parse_match_spec_unsat(
     Box::new(PlatformUnsat::FailedToParseMatchSpec(name.to_string(), err))
 }
 
-trait MatchesMatchspec {
+pub(super) trait MatchesMatchspec {
     fn matches(&self, spec: &MatchSpec) -> bool;
 }
 
