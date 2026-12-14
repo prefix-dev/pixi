@@ -10148,6 +10148,9 @@ Package templates such as <code>cuda-nvcc-dev_${{ target_platform }}</code> are 
 For a conda mapping with several packages, a <code>package.xml</code> version constraint applies only to the first package. A pre-existing constraint on that package remains an error.
 The older <code>REQUIRE_GL</code> (<code>libgl-devel</code> on Linux) and <code>REQUIRE_OPENGL</code> (<code>libgl-devel</code> and <code>libopengl-devel</code> on Linux, <code>xorg-libx11</code> and <code>xorg-libxext</code> on Linux and macOS) markers still work in conda mappings; RoboStack's own mappings list these packages explicitly per platform instead.</p>
 <h2 id="default-variants">Default Variants<a class="headerlink" href="#default-variants" title="Permanent link">#</a></h2>
+<p>On every platform, the backend sets the <code>ros_distro</code> variant to the <a href="#distro-optional">distro</a> it builds for.
+Every package uses it, so the distro is part of the package hash: the builds of a package for two distros get different file names and can share a channel.
+Choose the distro with <code>distro</code> or the channels rather than this variant.</p>
 <p>On Windows platforms, the backend automatically sets the following default variants:</p>
 <ul>
 <li><code>c_compiler</code>: <code>vs2022</code> - Visual Studio 2022 C compiler</li>
