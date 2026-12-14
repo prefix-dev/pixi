@@ -1184,11 +1184,7 @@ fn is_known_archspec_name(name: &str) -> bool {
     Microarchitecture::known_targets().contains_key(name)
 }
 
-/// Format a virtual package the way it's stored in `pixi.lock` -- either
-/// `__name=version` or `__name=version=build_string`. The default build `"0"`
-/// is omitted, which keeps the entries pixi writes identical to the ones it
-/// wrote before rattler started printing the build string unconditionally.
-/// The inverse is [`parse_locked_virtual_package`].
+/// Format a virtual package for display, omitting the default build `"0"`.
 pub fn format_virtual_package(gvp: &GenericVirtualPackage) -> String {
     if is_default_build_string(gvp.build_string.as_str()) {
         format!("{}={}", gvp.name.as_normalized(), gvp.version)
@@ -1202,12 +1198,22 @@ pub fn format_virtual_package(gvp: &GenericVirtualPackage) -> String {
     }
 }
 
+/// Format a v7 lock entry. Pixi 0.81 expects an explicit `0` build for
+/// `__unix`, but an omitted default build for version-only packages like `__linux`.
+pub fn format_locked_virtual_package(gvp: &GenericVirtualPackage) -> String {
+    if gvp.name.as_normalized() == "__unix" && is_default_build_string(gvp.build_string.as_str()) {
+        format!("__unix={}=0", gvp.version)
+    } else {
+        format_virtual_package(gvp)
+    }
+}
+
 /// Parse a virtual-package entry the way it's stored in `pixi.lock` -- either
 /// `__name=version` or `__name=version=build_string` -- back into a
 /// [`GenericVirtualPackage`]. An omitted or empty build string is the default
 /// build `"0"`, so `__unix=0` and `__unix=0=0` parse to the same record. The
 /// lock-file serializer writes the same shape through
-/// [`format_virtual_package`]. Returns `None` if the input doesn't have the
+/// [`format_locked_virtual_package`]. Returns `None` if the input doesn't have the
 /// expected `=`-separated form (we don't trust pixi to repair a malformed
 /// lock-file entry from the satisfiability path).
 pub fn parse_locked_virtual_package(raw: &str) -> Option<GenericVirtualPackage> {
