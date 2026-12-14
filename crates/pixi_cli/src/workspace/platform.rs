@@ -777,30 +777,27 @@ async fn execute_add_auto_detected(
                 .channel_urls(&workspace.channel_config())
                 .map_err(HostProbeError::Channel)?
         }
-        FeatureName::Named(_) => PrioritizedChannel::sort_channels_by_priority(
-            workspace
-                .workspace_manifest()
-                .feature(&feature)
-                .and_then(|feature| feature.channels.as_ref())
-                .unwrap_or(&workspace.workspace_manifest().workspace.channels),
-        )
-        .unique()
-        .map(|channel| {
-            channel.clone().into_channel_or_multi_channel(
-                &workspace.workspace_manifest().workspace.multichannels,
+        FeatureName::Named(_) => {
+            let manifest = workspace.workspace_manifest();
+            let named = PrioritizedChannel::sort_channels_by_priority(
+                manifest
+                    .feature(&feature)
+                    .and_then(|feature| feature.channels.as_ref())
+                    .unwrap_or(&manifest.workspace.channels),
+            )
+            .unique()
+            .cloned();
+            pixi_manifest::resolve_channels(
+                named,
+                &manifest.workspace.multichannels,
                 &workspace.channel_config(),
             )
-        })
-        .map_ok(|channel| {
-            channel
-                .channels()
-                .iter()
-                .map(|c| c.base_url.clone())
-                .collect::<Vec<_>>()
-        })
-        .flatten_ok()
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(HostProbeError::Channel)?,
+            .map_err(HostProbeError::Channel)?
+            .iter()
+            .flat_map(|channel| channel.channels())
+            .map(|c| c.base_url.clone())
+            .collect()
+        }
     };
     let host = workspace
         .detect_host_with_all_detectors_for_channels(&channels)

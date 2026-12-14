@@ -34,7 +34,7 @@ mod workspace;
 pub use activation::Activation;
 pub use build_system::BuildBackend;
 pub use build_system::PackageBuild;
-pub use channel::PrioritizedChannel;
+pub use channel::{PrioritizedChannel, ResolveChannelsError, resolve_channel, resolve_channels};
 pub use dependencies::{CondaConstraints, CondaDependencies, PyPiConstraints, PyPiDependencies};
 pub use discovery::{
     DiscoveryStart, ExplicitManifestError, InvalidRequiresPixiError, LoadManifestsError, Manifests,

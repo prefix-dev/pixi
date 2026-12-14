@@ -473,4 +473,21 @@ async fn test_multichannel_shares_priority_tier_and_is_locked() {
             .iter()
             .all(|c| c.multichannel.is_none())
     );
+
+    // A channel appended to the last multichannel joins its priority tier,
+    // so the lock file is solved again instead of merely extended.
+    pixi.update_manifest(&manifest(
+        r#"["grp"]"#,
+        &format!("[workspace.multichannels]\ngrp = [\"{first_url}\"]"),
+    ))
+    .unwrap();
+    let lock_file = pixi.update_lock_file().await.unwrap();
+    assert!(lock_file.contains_match_spec("default", platform, "foo ==1"));
+    pixi.update_manifest(&manifest(
+        r#"["grp"]"#,
+        &format!("[workspace.multichannels]\ngrp = [\"{first_url}\", \"{second_url}\"]"),
+    ))
+    .unwrap();
+    let lock_file = pixi.update_lock_file().await.unwrap();
+    assert!(lock_file.contains_match_spec("default", platform, "foo ==2"));
 }

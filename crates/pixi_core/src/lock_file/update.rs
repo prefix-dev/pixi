@@ -54,7 +54,7 @@ use pixi_uv_conversions::{
 use pypi_mapping::{self, PurlDerivationClient};
 use pypi_modifiers::pypi_marker_env::determine_marker_environment;
 use rattler::package_cache::PackageCache;
-use rattler_conda_types::{Arch, MultiChannelError, PackageName};
+use rattler_conda_types::{Arch, PackageName};
 use rattler_lock::{LockFile, LockedPackage, ParseCondaLockError};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -644,7 +644,7 @@ pub enum UpdateLockFileError {
     ChannelPriority(#[from] ChannelPriorityCombinationError),
 
     #[error(transparent)]
-    ParseChannel(#[from] MultiChannelError),
+    ParseChannel(#[from] pixi_manifest::ResolveChannelsError),
 
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -792,7 +792,7 @@ pub enum SolveCondaEnvironmentError {
     PypiMappingFailed(#[source] Box<dyn Diagnostic + Send + Sync + 'static>),
 
     #[error(transparent)]
-    ParseChannels(#[from] Box<MultiChannelError>),
+    ParseChannels(#[from] Box<pixi_manifest::ResolveChannelsError>),
 
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -808,8 +808,8 @@ pub enum SolveCondaEnvironmentError {
     SourceConstraintNotSupported(String),
 }
 
-impl From<MultiChannelError> for SolveCondaEnvironmentError {
-    fn from(value: MultiChannelError) -> Self {
+impl From<pixi_manifest::ResolveChannelsError> for SolveCondaEnvironmentError {
+    fn from(value: pixi_manifest::ResolveChannelsError) -> Self {
         SolveCondaEnvironmentError::ParseChannels(Box::new(value))
     }
 }

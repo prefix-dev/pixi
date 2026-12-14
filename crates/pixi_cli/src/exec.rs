@@ -26,8 +26,8 @@ use rattler::{
     package_cache::PackageCache,
 };
 use rattler_conda_types::{
-    ChannelUrl, GenericVirtualPackage, MatchSpec, MultiChannelError, PackageName, PackageRecord,
-    Subdir, referenced_virtual_packages,
+    ChannelUrl, GenericVirtualPackage, MatchSpec, PackageName, PackageRecord, Subdir,
+    referenced_virtual_packages,
 };
 use rattler_repodata_gateway::{GatewayError, sparse::PackageFormatSelection};
 use rattler_solve::{SolveError, SolverImpl, SolverTask, resolvo::Solver};
@@ -115,7 +115,8 @@ pub enum ExecError {
     Spec(String),
 
     #[error(transparent)]
-    Channel(#[from] MultiChannelError),
+    #[diagnostic(transparent)]
+    Channel(#[from] pixi_manifest::ResolveChannelsError),
 
     #[error(transparent)]
     #[diagnostic(transparent)]

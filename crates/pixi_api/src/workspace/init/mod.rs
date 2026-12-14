@@ -116,6 +116,10 @@ pub enum InitError {
     #[error(transparent)]
     #[diagnostic(transparent)]
     ConfiguredExcludeNewer(#[from] Box<ConfiguredExcludeNewerError>),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Channels(#[from] pixi_manifest::ResolveChannelsError),
 }
 
 enum InitStrategy {
@@ -160,7 +164,7 @@ fn build_render_context(dir: &Path, options: &InitOptions, config: &Config) -> R
         index_url: config.pypi_config.index_url.clone(),
         extra_index_urls: config.pypi_config.extra_index_urls.clone(),
         s3_options: config.s3_options.clone(),
-        multichannels: config.multichannels.clone(),
+        multichannels: portable_multichannels(config),
         conda_pypi_mapping: options.conda_pypi_mapping.clone(),
     }
 }
@@ -181,6 +185,13 @@ pub async fn init<I: Interface>(
     // leave a half-created workspace behind.
     let exclude_newer = configured_exclude_newer(&config).map_err(Box::new)?;
     let render_ctx = build_render_context(&dir, &options, &config);
+    // Channels that don't resolve against the multichannels of the
+    // configuration would not resolve in the new workspace either.
+    pixi_manifest::resolve_channels(
+        render_ctx.channels.iter().cloned(),
+        &render_ctx.multichannels,
+        config.global_channel_config(),
+    )?;
 
     let strategy = calculate_strategy(&options, &dir, interface).await?;
 
@@ -408,6 +419,11 @@ async fn init_from_env_file<I: Interface>(
     // TODO: Improve this:
     //  - Use .condarc as channel config
     let (conda_deps, pypi_deps, channels) = env_file.to_manifest(config)?;
+    pixi_manifest::resolve_channels(
+        channels.iter().cloned(),
+        &render_ctx.multichannels,
+        config.global_channel_config(),
+    )?;
 
     let env = Environment::new();
     let rendered_workspace_template = render_workspace(
@@ -420,7 +436,7 @@ async fn init_from_env_file<I: Interface>(
         render_ctx.index_url.as_ref(),
         render_ctx.extra_index_urls.as_ref(),
         config.s3_options.clone(),
-        &config.multichannels,
+        &render_ctx.multichannels,
         Some(&env_vars),
         render_ctx.conda_pypi_mapping.as_ref(),
     );
@@ -483,14 +499,14 @@ async fn extend_pyproject<I: Interface>(
             context! {
                 name => &name,
                 pixi_name,
-                channels => Serde(&render_ctx.channels),
+                channels => render_channels(&render_ctx.channels),
                 platforms => render_ctx.platforms,
                 environments => Serde(&environments),
                 pypi_mapping,
                 index_url => Serde(render_ctx.index_url.as_ref()),
                 extra_index_urls => Serde(render_ctx.extra_index_urls),
                 multichannels => relevant_multichannels(&render_ctx.multichannels, &render_ctx.channels),
-                s3 => Serde(relevant_s3_options(render_ctx.s3_options, render_ctx.channels)),
+                s3 => Serde(relevant_s3_options(render_ctx.s3_options, &render_ctx.channels, &render_ctx.multichannels)),
             },
         )
         .expect("should be able to render the template");
@@ -563,13 +579,13 @@ async fn create_new_pyproject<I: Interface>(
                 pypi_package_name => &pypi_package_name,
                 version => render_ctx.version,
                 author => render_ctx.author,
-                channels => Serde(&render_ctx.channels),
+                channels => render_channels(&render_ctx.channels),
                 platforms=> render_ctx.platforms,
                 pypi_mapping,
                 index_url => Serde(render_ctx.index_url.as_ref()),
                 extra_index_urls => Serde(&render_ctx.extra_index_urls),
                 multichannels => relevant_multichannels(&render_ctx.multichannels, &render_ctx.channels),
-                s3 => Serde(relevant_s3_options(render_ctx.s3_options, render_ctx.channels)),
+                s3 => Serde(relevant_s3_options(render_ctx.s3_options, &render_ctx.channels, &render_ctx.multichannels)),
             },
         )
         .expect("should be able to render the template");
@@ -650,12 +666,12 @@ fn render_workspace(
         name,
         version,
         author,
-        channels => Serde(&channels),
+        channels => render_channels(&channels),
         platforms,
         index_url => Serde(index_url),
         extra_index_urls => Serde(extra_index_urls),
         multichannels => relevant_multichannels(multichannels, &channels),
-        s3 => Serde(relevant_s3_options(s3_options, channels)),
+        s3 => Serde(relevant_s3_options(s3_options, &channels, multichannels)),
         env_vars => {if let Some(env_vars) = env_vars {
             env_vars.iter().map(|(k, v)| format!("{k} = \"{v}\"")).collect::<Vec<String>>().join(", ")
         } else {String::new()}},
@@ -765,6 +781,40 @@ fn quote_toml_string(value: &str) -> String {
     quoted
 }
 
+/// The multichannels of `config` with their local channels as absolute
+/// urls, so they resolve to the same directories from the new workspace as
+/// from where the configuration was read.
+fn portable_multichannels(config: &Config) -> MultiChannels {
+    config
+        .multichannels
+        .iter()
+        .map(|(name, members)| {
+            let members = members
+                .iter()
+                .map(|member| match member {
+                    NamedChannelOrUrl::Path(_) => member
+                        .clone()
+                        .into_base_url(config.global_channel_config())
+                        .map_or_else(|_| member.clone(), |url| NamedChannelOrUrl::Url(url.into())),
+                    _ => member.clone(),
+                })
+                .collect();
+            (name.to_string(), members)
+        })
+        .collect()
+}
+
+/// Renders `channels` as a TOML array of strings.
+fn render_channels(channels: &[NamedChannelOrUrl]) -> String {
+    format!(
+        "[{}]",
+        channels
+            .iter()
+            .map(|channel| quote_toml_string(channel.as_str()))
+            .join(", ")
+    )
+}
+
 /// Renders the definitions of the multichannels that `channels` refer to by
 /// name as TOML lines, in the order of `channels`, so the manifest resolves
 /// them the same way the configuration does.
@@ -800,11 +850,19 @@ fn relevant_multichannels(
 
 fn relevant_s3_options(
     s3_options: S3OptionsMap,
-    channels: Vec<NamedChannelOrUrl>,
+    channels: &[NamedChannelOrUrl],
+    multichannels: &MultiChannels,
 ) -> HashMap<String, pixi_config::S3Options> {
-    // only take s3 options in manifest if they are used in the default channels
+    // only take s3 options in manifest if they are used in the default
+    // channels, directly or through a multichannel
     let s3_buckets = channels
         .iter()
+        .flat_map(|channel| match channel {
+            NamedChannelOrUrl::Name(name) if let Some(members) = multichannels.get(name) => {
+                members.to_vec()
+            }
+            _ => vec![channel.clone()],
+        })
         .filter_map(|channel| match channel {
             NamedChannelOrUrl::Name(_) => None,
             NamedChannelOrUrl::Path(_) => None,
@@ -999,7 +1057,7 @@ mod tests {
         );
         insta::assert_snapshot!(rendered, @r#"
         [workspace]
-        channels = ['conda-forge', 'defaults']
+        channels = ["conda-forge", "defaults"]
         name = "ws"
         platforms = ['linux-64']
         version = "0.1.0"

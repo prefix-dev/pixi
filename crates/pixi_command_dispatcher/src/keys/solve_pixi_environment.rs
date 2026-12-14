@@ -39,7 +39,7 @@ use tracing::instrument;
 use crate::{
     BuildBackendMetadataSpec, DerivedEnvKind, DevSourceMetadataKey, DevSourceMetadataSpec,
     EnvironmentRef, HasWorkspaceEnvRegistry, InlinePackage, InstalledSourceHints,
-    MissingChannelError, PixiSolveEnvironmentSpec, PixiSolveReporter, PtrArc,
+    MissingChannelError, MultiChannelUrls, PixiSolveEnvironmentSpec, PixiSolveReporter, PtrArc,
     SolvePixiEnvironmentError, SourceMetadata,
     build::PinnedSourceCodeLocation,
     compute_data::HasPixiSolveReporter,
@@ -60,6 +60,7 @@ use pixi_compute_sources::SourceCheckoutExt;
 fn check_missing_channels(
     binary_specs: DependencyMap<PackageName, BinarySpec>,
     channels: &[ChannelUrl],
+    multichannels: &[MultiChannelUrls],
     channel_config: &ChannelConfig,
 ) -> Result<(), Box<SolvePixiEnvironmentError>> {
     for (pkg, spec) in binary_specs.iter_specs() {
@@ -74,11 +75,23 @@ fn check_missing_channels(
                 })?;
 
             if !channels.iter().any(|c| c == &base_url) {
+                // A package can only come from one channel, not from the
+                // shared priority tier of a multichannel.
+                let advice = multichannels
+                    .iter()
+                    .find(|multichannel| multichannel.name == channel.as_str())
+                    .map(|multichannel| {
+                        format!(
+                            "'{}' is a multichannel, request one of its channels instead: {}",
+                            multichannel.name,
+                            multichannel.channels.iter().join(", ")
+                        )
+                    });
                 return Err(Box::new(SolvePixiEnvironmentError::MissingChannel(
                     Box::new(MissingChannelError {
                         package: pkg.as_normalized().to_string(),
                         channel: base_url,
-                        advice: None,
+                        advice,
                     }),
                 )));
             }
@@ -312,8 +325,13 @@ async fn compute_inner(
         spec.dependencies.clone().into_specs(),
     );
 
-    check_missing_channels(binary_specs.clone(), &env_spec.channels, &channel_config)
-        .map_err(|b| *b)?;
+    check_missing_channels(
+        binary_specs.clone(),
+        &env_spec.channels,
+        &env_spec.multichannels,
+        &channel_config,
+    )
+    .map_err(|b| *b)?;
 
     // BFS over (package, source_location) pairs. Driving the walk off
     // assembled records (not raw `CondaOutput.run_dependencies`) is

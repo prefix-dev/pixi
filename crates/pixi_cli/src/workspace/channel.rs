@@ -4,7 +4,7 @@ use pixi_api::workspace::ChannelOptions;
 use pixi_config::ConfigCli;
 use pixi_core::environment::LockFileUsage;
 use pixi_manifest::{EnvironmentName, FeatureName};
-use rattler_conda_types::{NamedChannelOrUrl, ParseChannelError};
+use rattler_conda_types::{MultiChannelError, NamedChannelOrUrl};
 
 use crate::{
     cli_config::{LockFileUpdateConfig, NoInstallConfig, ScriptWorkspaceConfig},
@@ -19,7 +19,7 @@ pub enum ChannelCommandError {
     ScriptOptions(String),
 
     #[error(transparent)]
-    ChannelUrl(#[from] ParseChannelError),
+    ChannelUrl(#[from] MultiChannelError),
 }
 
 /// Commands to manage workspace channels.
@@ -174,6 +174,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let is_script = args.workspace_config.script.is_some();
     let lock_file_exists = workspace.lock_file_path().is_file();
     let channel_config = workspace.channel_config();
+    let multichannels = workspace.workspace.value.workspace.multichannels.clone();
     let workspace_ctx = cli_workspace_context(workspace);
 
     match args.command {
@@ -199,18 +200,17 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                 ))?;
 
                 for channel in channels {
-                    crate::shared::stdout::println(format_args!(
-                        "- {}",
-                        if args.urls {
-                            channel
-                                .clone()
-                                .into_base_url(&channel_config)
-                                .map_err(ChannelCommandError::from)?
-                                .to_string()
-                        } else {
-                            channel.to_string()
-                        }
-                    ))?;
+                    if !args.urls {
+                        crate::shared::stdout::println(format_args!("- {channel}"))?;
+                        continue;
+                    }
+                    // A multichannel lists the urls of its channels.
+                    let resolved =
+                        pixi_manifest::resolve_channel(channel, &multichannels, &channel_config)
+                            .map_err(ChannelCommandError::from)?;
+                    for channel in resolved.channels() {
+                        crate::shared::stdout::println(format_args!("- {}", channel.base_url))?;
+                    }
                 }
             }
             Ok(())

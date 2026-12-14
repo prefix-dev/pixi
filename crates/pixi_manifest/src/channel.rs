@@ -1,6 +1,9 @@
 use itertools::Itertools;
 use pixi_spec::ExcludeNewer;
-use rattler_conda_types::NamedChannelOrUrl;
+use rattler_conda_types::{
+    ChannelConfig, ChannelOrMultiChannel, MultiChannelError, MultiChannels, NamedChannelOrUrl,
+    ParseChannelError,
+};
 use toml_edit::{Table, Value};
 
 /// A channel with an optional priority.
@@ -100,5 +103,165 @@ impl From<PrioritizedChannel> for Value {
             }
             (None, None) => Value::String(toml_edit::Formatted::new(channel.channel.to_string())),
         }
+    }
+}
+
+/// An error that can occur when resolving channels against multichannels.
+#[derive(Debug, Clone, thiserror::Error, miette::Diagnostic)]
+pub enum ResolveChannelsError {
+    #[error(transparent)]
+    MultiChannel(Box<MultiChannelError>),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Overlap(Box<ChannelOverlapError>),
+}
+
+/// A channel of a multichannel is also requested on its own or through
+/// another multichannel, which would put it in two priority tiers.
+#[derive(Debug, Clone, thiserror::Error, miette::Diagnostic)]
+#[error(
+    "'{channel}' is a channel of multichannel '{multichannel}' and is also requested {elsewhere}"
+)]
+#[diagnostic(help("a channel can only have one priority, so request it once"))]
+pub struct ChannelOverlapError {
+    channel: String,
+    multichannel: String,
+    elsewhere: String,
+}
+
+impl From<MultiChannelError> for ResolveChannelsError {
+    fn from(err: MultiChannelError) -> Self {
+        Self::MultiChannel(Box::new(err))
+    }
+}
+
+impl From<ParseChannelError> for ResolveChannelsError {
+    fn from(err: ParseChannelError) -> Self {
+        Self::MultiChannel(Box::new(err.into()))
+    }
+}
+
+/// Resolves `channels`, in order of preference, against `multichannels`: a
+/// name that refers to a multichannel resolves to it, anything else to a
+/// single channel.
+///
+/// A channel of a multichannel must not be requested a second time, on its
+/// own or through another multichannel, because the channels of a
+/// multichannel share one priority tier and a channel can only be in one.
+pub fn resolve_channels(
+    channels: impl IntoIterator<Item = NamedChannelOrUrl>,
+    multichannels: &MultiChannels,
+    channel_config: &ChannelConfig,
+) -> Result<Vec<ChannelOrMultiChannel>, ResolveChannelsError> {
+    let resolved = channels
+        .into_iter()
+        .map(|channel| resolve_channel(channel, multichannels, channel_config))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    for (index, group) in resolved.iter().enumerate() {
+        let Some(multichannel) = group.multi_channel_name() else {
+            continue;
+        };
+        for member in group.channels() {
+            let other = resolved.iter().enumerate().find(|(other_index, other)| {
+                *other_index != index
+                    && other
+                        .channels()
+                        .iter()
+                        .any(|channel| channel.base_url == member.base_url)
+            });
+            if let Some((_, other)) = other {
+                return Err(ResolveChannelsError::Overlap(Box::new(
+                    ChannelOverlapError {
+                        channel: member.base_url.to_string(),
+                        multichannel: multichannel.to_string(),
+                        elsewhere: match other.multi_channel_name() {
+                            Some(name) => format!("through multichannel '{name}'"),
+                            None => "on its own".to_string(),
+                        },
+                    },
+                )));
+            }
+        }
+    }
+    Ok(resolved)
+}
+
+/// Resolves `channel` against `multichannels`: a name that refers to one of
+/// them, possibly with a platform selector, resolves to that multichannel
+/// and anything else to a single channel, exactly as without multichannels.
+pub fn resolve_channel(
+    channel: NamedChannelOrUrl,
+    multichannels: &MultiChannels,
+    channel_config: &ChannelConfig,
+) -> Result<ChannelOrMultiChannel, MultiChannelError> {
+    if let NamedChannelOrUrl::Name(name) = &channel {
+        let base = name
+            .strip_suffix(']')
+            .and_then(|name| name.rfind('[').map(|start| &name[..start]))
+            .unwrap_or(name);
+        if multichannels.contains(base) {
+            return channel.into_channel_or_multi_channel(multichannels, channel_config);
+        }
+    }
+    Ok(ChannelOrMultiChannel::Channel(
+        channel.into_channel(channel_config)?,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn resolve(channels: &[&str]) -> Result<Vec<Option<String>>, String> {
+        let multichannels = MultiChannels::from_iter([
+            ("grp".to_string(), vec![NamedChannelOrUrl::Name("a".into())]),
+            (
+                "other".to_string(),
+                vec![
+                    NamedChannelOrUrl::Name("b".into()),
+                    NamedChannelOrUrl::Name("a".into()),
+                ],
+            ),
+        ]);
+        resolve_channels(
+            channels
+                .iter()
+                .map(|channel| channel.parse::<NamedChannelOrUrl>().unwrap()),
+            &multichannels,
+            &ChannelConfig::default_with_root_dir("/".into()),
+        )
+        .map(|resolved| {
+            resolved
+                .iter()
+                .map(|channel| channel.multi_channel_name().map(str::to_string))
+                .collect()
+        })
+        .map_err(|err| err.to_string())
+    }
+
+    #[test]
+    fn test_resolve_channels() {
+        assert_eq!(
+            resolve(&["grp", "b"]).unwrap(),
+            vec![Some("grp".to_string()), None]
+        );
+        // A selector on a channel that is not a multichannel stays part of
+        // the channel, as without multichannels.
+        assert_eq!(resolve(&["../a[osx-64]"]).unwrap(), vec![None]);
+    }
+
+    /// A channel can only be in one priority tier.
+    #[test]
+    fn test_resolve_channels_rejects_overlap() {
+        insta::assert_snapshot!(
+            resolve(&["a", "grp"]).unwrap_err(),
+            @"'https://conda.anaconda.org/a/' is a channel of multichannel 'grp' and is also requested on its own"
+        );
+        insta::assert_snapshot!(
+            resolve(&["grp", "other"]).unwrap_err(),
+            @"'https://conda.anaconda.org/a/' is a channel of multichannel 'grp' and is also requested through multichannel 'other'"
+        );
     }
 }
