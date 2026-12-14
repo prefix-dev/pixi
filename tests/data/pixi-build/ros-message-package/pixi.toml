@@ -2,7 +2,6 @@
 # CMake's FindPython3.
 [workspace]
 channels = [
-  "https://prefix.dev/pixi-build-backends",
   "https://prefix.dev/conda-forge",
   "https://prefix.dev/robostack-jazzy",
 ]
