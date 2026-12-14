@@ -173,8 +173,8 @@ impl Eq for SolveCondaKey {}
 /// used by the orchestrator.
 #[derive(Clone, Debug, Error, Diagnostic)]
 pub enum SolveCondaKeyError {
-    #[error("failed to solve the environment")]
-    Solve(#[source] Arc<SolveError>),
+    #[error(transparent)]
+    Solve(Arc<SolveError>),
 
     #[error(transparent)]
     SpecConversion(Arc<SpecConversionError>),

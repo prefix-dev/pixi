@@ -709,9 +709,7 @@ pub async fn test_unsolvable_build_environment_names_package() {
     × failed to resolve source package 'package_a' (at 'package_a')
     ├─▶   × failed to solve the build environment for package 'package_a'
 
-    ├─▶   × failed to solve the environment
-
-    ╰─▶ Cannot solve the request because of: No candidates were found for missing-build-dep *.
+    ╰─▶   × Cannot solve the request because of: No candidates were found for missing-build-dep *.
     ");
 }
 
@@ -755,9 +753,7 @@ pub async fn test_unsolvable_backend_names_package() {
     × failed to resolve source package 'package_a' (at 'package_a')
     ├─▶   × could not initialize the build-backend
 
-    ├─▶   × failed to solve the environment
-
-    ╰─▶ Cannot solve the request because of: No candidates were found for missing-backend *.
+    ╰─▶   × Cannot solve the request because of: No candidates were found for missing-backend *.
     ");
 }
 

@@ -210,8 +210,8 @@ pub enum EphemeralEnvError {
     #[error("failed to query the conda gateway")]
     Gateway(#[source] Arc<GatewayError>),
 
-    #[error("failed to solve the environment")]
-    Solve(#[source] Arc<SolveCondaEnvironmentError>),
+    #[error(transparent)]
+    Solve(Arc<SolveCondaEnvironmentError>),
 
     #[error("failed to construct the prefix at {0}")]
     CreatePrefix(PathBuf, #[source] Arc<std::io::Error>),

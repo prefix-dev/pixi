@@ -939,10 +939,7 @@ my-package = {{ path = "./my-package" }}
         .await
         .expect_err("source build env solve should inherit exclude-newer during lock update");
     let rendered = format_diagnostic(err.as_ref());
-    assert!(
-        rendered.contains("failed to solve the environment"),
-        "{rendered}"
-    );
+    assert!(rendered.contains("Cannot solve the request"), "{rendered}");
     assert!(rendered.contains("foo"), "{rendered}");
 }
 

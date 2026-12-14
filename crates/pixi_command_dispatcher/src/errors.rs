@@ -338,8 +338,8 @@ pub enum SolvePixiEnvironmentError {
     #[error(transparent)]
     QueryError(Arc<rattler_repodata_gateway::GatewayError>),
 
-    #[error("failed to solve the environment")]
-    SolveError(#[source] Arc<rattler_solve::SolveError>),
+    #[error(transparent)]
+    SolveError(Arc<rattler_solve::SolveError>),
 
     #[error("failed to read the package cache")]
     CacheIndexError(#[source] Arc<std::io::Error>),
