@@ -92,6 +92,15 @@ if [[ "${CONDA_BUILD_CROSS_COMPILATION:-}" == "1" ]]; then
   find $PREFIX/share/rosidl* -type f -exec sed -i "s~${PREFIX}/lib/python${ROS_PYTHON_VERSION}/site-packages~${BUILD_PREFIX}/lib/python${ROS_PYTHON_VERSION}/site-packages~g" {} + || true
   find $PREFIX/share/rosidl* -type f -exec sed -i "s~\${_IMPORT_PREFIX}/lib/python${ROS_PYTHON_VERSION}/site-packages~${BUILD_PREFIX}/lib/python${ROS_PYTHON_VERSION}/site-packages~g" {} + || true
   find $PREFIX/lib/cmake -type f -exec sed -i "s~message(FATAL_ERROR \"The imported target~message(WARNING \"The imported target~g" {} + || true
+  # The cross-python interpreter reports NumPy's headers in $BUILD_PREFIX, which
+  # CMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY hides from FindPython3; point it at the
+  # target's NumPy instead (numpy 2 moved them from core/ to _core/).
+  for NUMPY_INCLUDE_DIR in "$PREFIX"/lib/python${ROS_PYTHON_VERSION}/site-packages/numpy/{_core,core}/include; do
+    if [[ -d "$NUMPY_INCLUDE_DIR" ]]; then
+      PLATFORM_CMAKE_ARGS="$PLATFORM_CMAKE_ARGS -DPython3_NumPy_INCLUDE_DIR=$NUMPY_INCLUDE_DIR"
+      break
+    fi
+  done
 fi
 
 if [[ $target_platform =~ linux.* ]]; then
