@@ -342,6 +342,10 @@ The older `REQUIRE_GL` (`libgl-devel` on Linux) and `REQUIRE_OPENGL` (`libgl-dev
 
 ## Default Variants
 
+On every platform, the backend sets the `ros_distro` variant to the [distro](#distro-optional) it builds for.
+Every package uses it, so the distro is part of the package hash: the builds of a package for two distros get different file names and can share a channel.
+Choose the distro with `distro` or the channels rather than this variant.
+
 On Windows platforms, the backend automatically sets the following default variants:
 
 - `c_compiler`: `vs2022` - Visual Studio 2022 C compiler

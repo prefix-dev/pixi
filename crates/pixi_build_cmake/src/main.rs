@@ -169,7 +169,9 @@ impl GenerateRecipe for CMakeGenerator {
 
     fn default_variants(
         &self,
+        _config: &Self::Config,
         host_platform: Subdir,
+        _channels: &[ChannelUrl],
     ) -> miette::Result<BTreeMap<NormalizedKey, Vec<Variable>>> {
         Ok(default_compiler_variants(host_platform))
     }
