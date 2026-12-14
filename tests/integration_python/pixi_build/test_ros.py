@@ -243,6 +243,43 @@ def test_ros_python_package_cross_compiles(
 
 @pytest.mark.slow
 @pytest.mark.skipif(
+    CURRENT_PLATFORM != "linux-64", reason="cross-compiles from linux-64 to linux-aarch64"
+)
+def test_ros_message_package_cross_compiles(
+    pixi: Path, build_data: Path, tmp_pixi_workspace: Path
+) -> None:
+    """The Python bindings of messages need the target's NumPy headers."""
+    copytree_with_local_backend(
+        build_data.joinpath("ros-message-package"), tmp_pixi_workspace, dirs_exist_ok=True
+    )
+    output_dir = tmp_pixi_workspace.joinpath("dist")
+
+    verify_cli_command(
+        [
+            pixi,
+            "publish",
+            "--target-platform",
+            "linux-aarch64",
+            "--target-dir",
+            str(output_dir),
+            "--path",
+            tmp_pixi_workspace.joinpath("pixi.toml"),
+        ],
+    )
+
+    package = _ros2_artifact(output_dir)
+    with tempfile.TemporaryDirectory() as temp_dir:
+        extract(package, Path(temp_dir))
+        index = json.loads(Path(temp_dir, "info", "index.json").read_text())
+    assert index["subdir"] == "linux-aarch64"
+    assert any(
+        "/site-packages/array_msgs/array_msgs_s__rosidl_typesupport_c" in path
+        for path in package_files(package)
+    )
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(
     CURRENT_PLATFORM.startswith("win"), reason="the Windows script installs with setup.py"
 )
 @pytest.mark.parametrize(
