@@ -361,7 +361,17 @@ pub fn build_reqwest_middleware_stack(
     result.push(Arc::new(get_auth_middleware(config)?));
 
     // Reacts to `WWW-Authenticate` challenges
-    result.push(Arc::new(AuthChallengeMiddleware::default()));
+    let config = config.clone();
+    let flow = rattler_networking::trusted_publishing::PrefixAuthAmbientFlow::with_lazy_client(
+        rattler_networking::LazyClient::new_fallible(move || {
+            configured_client_builder(&config)
+                .map_err(rattler_networking::AuthFlowError::new)?
+                .build()
+                .map(ClientWithMiddleware::from)
+                .map_err(rattler_networking::AuthFlowError::new)
+        }),
+    );
+    result.push(Arc::new(AuthChallengeMiddleware::new(vec![Arc::new(flow)])));
 
     Ok(result.into_boxed_slice())
 }
@@ -417,6 +427,12 @@ pub struct LazyReqwestClient {
     pub client: Arc<LazyLock<reqwest::Client, Box<dyn FnOnce() -> reqwest::Client + Send + Sync>>>,
 }
 
+fn configured_client_builder(
+    config: &Config,
+) -> Result<reqwest::ClientBuilder, ReqwestClientError> {
+    Ok(reqwest_client_builder(Some(config))?.danger_accept_invalid_certs(config.tls_no_verify()))
+}
+
 impl LazyReqwestClient {
     pub fn new(config: &Config) -> Result<Self, ReqwestClientError> {
         let tls_no_verify = config.tls_no_verify();
@@ -426,8 +442,7 @@ impl LazyReqwestClient {
             );
         }
 
-        let builder =
-            reqwest_client_builder(Some(config))?.danger_accept_invalid_certs(tls_no_verify);
+        let builder = configured_client_builder(config)?;
         // The rustls platform verifier fails to build when the system has no
         // root certificates. Fall back to trusting no roots, so HTTPS requests
         // fail certificate verification instead of pixi aborting.
