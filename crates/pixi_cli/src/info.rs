@@ -713,12 +713,15 @@ async fn detect_host(
             .map_err(miette::Report::new),
         None => {
             let channel_config = config.global_channel_config();
-            let channels = config
-                .default_channels()
-                .into_iter()
-                .map(|channel| channel.into_base_url(channel_config))
-                .collect::<Result<Vec<_>, _>>()
-                .into_diagnostic()?;
+            let channels = pixi_manifest::resolve_channels(
+                config.default_channels(),
+                &config.multichannels,
+                channel_config,
+            )?
+            .iter()
+            .flat_map(|channel| channel.channels())
+            .map(|channel| channel.base_url.clone())
+            .collect::<Vec<_>>();
             HostDetector::new(config.clone(), Arc::new(DenyAll), None)?
                 .detect(&channels, WantedNames::All)
                 .await

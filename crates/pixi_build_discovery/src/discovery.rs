@@ -18,7 +18,7 @@ use pixi_manifest::{
 };
 use pixi_spec::{SourceLocationSpec, SpecConversionError};
 use pixi_spec_containers::DependencyMap;
-use rattler_conda_types::ChannelConfig;
+use rattler_conda_types::{ChannelConfig, ChannelUrl, MultiChannels, NamedChannelOrUrl};
 use thiserror::Error;
 
 use crate::{
@@ -310,14 +310,11 @@ impl DiscoveredBackend {
                 workspace_manifest.workspace.channels.iter(),
             )),
         };
-        let channels = named_channels
-            .map(|channel| {
-                channel
-                    .clone()
-                    .into_base_url(channel_config)
-                    .map_err(|err| SpecConversionError::InvalidChannel(channel.to_string(), err))
-            })
-            .collect::<Result<_, _>>()?;
+        let channels = channel_urls(
+            named_channels.cloned(),
+            &workspace_manifest.workspace.multichannels,
+            channel_config,
+        )?;
 
         let target_configuration = build_system
             .target_config
@@ -463,34 +460,53 @@ fn retrieve_channels(
     source_dir: &Path,
     channel_config: &ChannelConfig,
 ) -> Result<Vec<rattler_conda_types::ChannelUrl>, DiscoveryError> {
-    let named_channels =
+    let (named_channels, multichannels) =
         match WorkspaceDiscoverer::new(DiscoveryStart::SearchRoot(source_dir.to_path_buf()))
             .discover()
         {
             Err(e) => return Err(DiscoveryError::FailedToDiscoverPackage(e)),
-            Ok(None) => Config::load_global().default_channels(),
-            Ok(Some(workspace)) => PrioritizedChannel::sort_channels_by_priority(
-                &workspace.value.workspace.value.workspace.channels,
-            )
-            .cloned()
-            .collect(),
+            Ok(None) => {
+                let config = Config::load_global();
+                (config.default_channels(), config.multichannels)
+            }
+            Ok(Some(workspace)) => {
+                let workspace = workspace.value.workspace.value.workspace;
+                (
+                    PrioritizedChannel::sort_channels_by_priority(&workspace.channels)
+                        .cloned()
+                        .collect(),
+                    workspace.multichannels,
+                )
+            }
         };
 
-    let channels = named_channels
-        .into_iter()
-        .map(|channel| {
-            channel
-                .clone()
-                .into_base_url(channel_config)
+    channel_urls(named_channels, &multichannels, channel_config)
+        .map_err(DiscoveryError::SpecConversionError)
+}
+
+/// Resolves `channels` against `multichannels` into the urls of the channels,
+/// in order of preference. A multichannel contributes the urls of its
+/// channels.
+fn channel_urls(
+    channels: impl IntoIterator<Item = NamedChannelOrUrl>,
+    multichannels: &MultiChannels,
+    channel_config: &ChannelConfig,
+) -> Result<Vec<ChannelUrl>, SpecConversionError> {
+    let mut urls = Vec::new();
+    for channel in channels {
+        let resolved =
+            pixi_manifest::resolve_channel(channel.clone(), multichannels, channel_config)
                 .map_err(|err| {
-                    DiscoveryError::SpecConversionError(SpecConversionError::InvalidChannel(
-                        channel.to_string(),
-                        err,
-                    ))
-                })
-        })
-        .collect::<Result<_, _>>()?;
-    Ok(channels)
+                    SpecConversionError::InvalidMultiChannel(channel.to_string(), Box::new(err))
+                })?;
+        urls.extend(
+            resolved
+                .channels()
+                .iter()
+                .map(|channel| channel.base_url.clone()),
+        );
+    }
+    Ok(urls)
 }
 
 /// Look for a pixi workspace manifest at or above `start` and return its

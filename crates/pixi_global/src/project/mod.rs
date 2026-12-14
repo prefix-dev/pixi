@@ -283,7 +283,8 @@ pub enum InstallEnvironmentError {
     Channel(#[from] ParseChannelError),
 
     #[error(transparent)]
-    MultiChannel(#[from] rattler_conda_types::MultiChannelError),
+    #[diagnostic(transparent)]
+    MultiChannel(#[from] pixi_manifest::ResolveChannelsError),
 
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -1066,6 +1067,7 @@ impl Project {
         resolve_exclude_newer(
             &self.manifest.parsed.exclude_newer,
             channels,
+            &self.config.multichannels,
             self.global_channel_config(),
             std::iter::empty(),
             chrono::Utc::now(),
@@ -1083,6 +1085,7 @@ impl Project {
             self.environments()
                 .values()
                 .map(|environment| &environment.channels),
+            &self.config.multichannels,
             self.global_channel_config(),
             std::iter::empty(),
             now,
@@ -1154,16 +1157,11 @@ impl Project {
             .ok_or_else(|| ManifestError::EnvironmentNotFound(env_name.clone()))?;
         // Channel names resolve against the multichannels of the global
         // configuration, e.g. `defaults`.
-        let resolved_channels = environment
-            .channels()
-            .into_iter()
-            .map(|channel| {
-                channel.clone().into_channel_or_multi_channel(
-                    &self.config.multichannels,
-                    self.config.global_channel_config(),
-                )
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let resolved_channels = pixi_manifest::resolve_channels(
+            environment.channels().into_iter().cloned(),
+            &self.config.multichannels,
+            self.config.global_channel_config(),
+        )?;
         let channels = resolved_channels
             .iter()
             .flat_map(|channel| channel.channels())
@@ -2406,18 +2404,12 @@ impl Project {
         let pinned_source_spec = checkout.pinned;
 
         // Create the metadata spec
-        let resolved_channels = channels
-            .iter()
-            .filter_map(|c| {
-                c.channel
-                    .clone()
-                    .into_channel_or_multi_channel(
-                        &self.config.multichannels,
-                        self.global_channel_config(),
-                    )
-                    .ok()
-            })
-            .collect::<Vec<_>>();
+        let resolved_channels = pixi_manifest::resolve_channels(
+            channels.iter().map(|c| c.channel.clone()),
+            &self.config.multichannels,
+            self.global_channel_config(),
+        )
+        .unwrap_or_default();
         let (channels, multichannels) = pixi_command_dispatcher::split_channels(&resolved_channels);
         let metadata_spec = BuildBackendMetadataSpec {
             manifest_source: pinned_source_spec.clone(),

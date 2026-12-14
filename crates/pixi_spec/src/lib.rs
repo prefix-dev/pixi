@@ -66,6 +66,13 @@ pub enum SpecConversionError {
     #[error("the channel '{0}' could not be resolved")]
     InvalidChannel(String, #[source] ParseChannelError),
 
+    /// Encountered a multichannel that could not be resolved
+    #[error("the channel '{0}' could not be resolved")]
+    InvalidMultiChannel(
+        String,
+        #[source] Box<rattler_conda_types::MultiChannelError>,
+    ),
+
     /// The `name` field is missing in the spec.
     #[error("the `package.name` must be provided in versions of pixi-build-api-version <2")]
     MissingName,

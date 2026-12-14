@@ -1412,7 +1412,21 @@ impl Workspace {
                     .flatten()
                     .map(|prioritized| &prioritized.channel),
             )
-            .filter_map(|channel| channel.clone().into_base_url(&channel_config).ok())
+            .filter_map(|channel| {
+                pixi_manifest::resolve_channel(
+                    channel.clone(),
+                    &manifest.workspace.multichannels,
+                    &channel_config,
+                )
+                .ok()
+            })
+            .flat_map(|channel| {
+                channel
+                    .channels()
+                    .iter()
+                    .map(|channel| channel.base_url.clone())
+                    .collect::<Vec<_>>()
+            })
             .collect();
         for (key, value) in stdlib_variants::derive_stdlib_variants(
             platform,
@@ -2366,6 +2380,28 @@ packages: []
         assert_eq!(
             variants.get("c_stdlib_version"),
             Some(&vec![VariantValue::String("2.28".to_string())])
+        );
+    }
+
+    /// conda-forge inside a multichannel still counts as conda-forge, so the
+    /// stdlib variants are derived as for a plain conda-forge channel.
+    #[test]
+    fn stdlib_variants_see_conda_forge_inside_a_multichannel() {
+        let file_contents = r#"
+            [workspace]
+            name = "foo"
+            channels = ["science"]
+            platforms = [{ subdir = "linux-64", glibc = "2.17" }]
+
+            [workspace.multichannels]
+            science = ["conda-forge", "bioconda"]
+            "#;
+        let workspace = Workspace::from_str(Path::new("pixi.toml"), file_contents).unwrap();
+        let platform = workspace.pixi_platform_for_subdir(Subdir::Linux64);
+        let variants = workspace.variants(&platform).unwrap().variant_configuration;
+        assert_eq!(
+            variants.get("c_stdlib_version"),
+            Some(&vec![VariantValue::String("2.17".to_string())])
         );
     }
 

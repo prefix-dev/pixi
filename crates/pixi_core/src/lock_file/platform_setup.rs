@@ -17,7 +17,7 @@ use pixi_command_dispatcher::{
     BuildEnvironment, CommandDispatcher, EnvironmentSpec, WorkspaceEnvRef,
 };
 use pixi_manifest::{FeaturesExt, PixiPlatform};
-use rattler_conda_types::{ChannelConfig, GenericVirtualPackage, MultiChannelError};
+use rattler_conda_types::{ChannelConfig, GenericVirtualPackage};
 use thiserror::Error;
 
 use crate::workspace::{Environment, HasWorkspaceRef, errors::VariantsError};
@@ -43,7 +43,7 @@ pub(crate) struct PlatformSetup {
 pub(crate) enum PlatformSetupError {
     /// A workspace channel could not be resolved.
     #[error(transparent)]
-    InvalidChannel(#[from] MultiChannelError),
+    InvalidChannel(#[from] pixi_manifest::ResolveChannelsError),
 
     /// The workspace's variant configuration for this platform is
     /// malformed.

@@ -6,12 +6,13 @@ use miette::Diagnostic;
 use pixi_spec::ResolvedExcludeNewer;
 use pixi_spec_containers::DependencyMap;
 use rattler_conda_types::{
-    ChannelConfig, ChannelOrMultiChannel, ChannelUrl, MultiChannelError, NamedChannelOrUrl, Subdir,
+    ChannelConfig, ChannelOrMultiChannel, ChannelUrl, NamedChannelOrUrl, Subdir,
 };
 
 use crate::{
     CondaConstraints, CondaDependencies, Feature, PixiPlatform, PixiPlatformName,
-    PrioritizedChannel, PyPiConstraints, PyPiDependencies, SpecType,
+    PrioritizedChannel, PyPiConstraints, PyPiDependencies, ResolveChannelsError, SpecType,
+    channel::resolve_channels,
     dependencies::CondaDevDependencies,
     exclude_newer::{ExcludeNewerError, resolve_exclude_newer, resolve_pypi_exclude_newer},
     has_features_iter::HasFeaturesIter,
@@ -79,13 +80,12 @@ pub trait FeaturesExt<'source>: HasWorkspaceManifest<'source> + HasFeaturesIter<
     fn resolved_channels(
         &self,
         channel_config: &ChannelConfig,
-    ) -> Result<Vec<ChannelOrMultiChannel>, MultiChannelError> {
-        let multichannels = &self.workspace_manifest().workspace.multichannels;
-        self.channels()
-            .into_iter()
-            .cloned()
-            .map(|channel| channel.into_channel_or_multi_channel(multichannels, channel_config))
-            .collect()
+    ) -> Result<Vec<ChannelOrMultiChannel>, ResolveChannelsError> {
+        resolve_channels(
+            self.channels().into_iter().cloned(),
+            &self.workspace_manifest().workspace.multichannels,
+            channel_config,
+        )
     }
 
     /// Returns the urls of the channels associated with this collection, in
@@ -94,7 +94,7 @@ pub trait FeaturesExt<'source>: HasWorkspaceManifest<'source> + HasFeaturesIter<
     fn channel_urls(
         &self,
         channel_config: &ChannelConfig,
-    ) -> Result<Vec<ChannelUrl>, MultiChannelError> {
+    ) -> Result<Vec<ChannelUrl>, ResolveChannelsError> {
         Ok(self
             .resolved_channels(channel_config)?
             .iter()
@@ -131,6 +131,7 @@ pub trait FeaturesExt<'source>: HasWorkspaceManifest<'source> + HasFeaturesIter<
         resolve_exclude_newer(
             &workspace.exclude_newer,
             self.prioritized_channels().into_values(),
+            &workspace.multichannels,
             channel_config,
             &workspace.exclude_newer_package_overrides,
             self.workspace_manifest().loaded_at,

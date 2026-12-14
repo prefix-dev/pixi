@@ -14,7 +14,7 @@ use pixi_manifest::{
 use pixi_pypi_spec::PixiPypiSource;
 use pixi_record::LockFileResolver;
 use pypi_modifiers::Tags;
-use rattler_conda_types::{ChannelUrl, MultiChannelError, NamedChannelOrUrl, Subdir};
+use rattler_conda_types::{ChannelUrl, NamedChannelOrUrl, Subdir};
 use rattler_lock::{LockedPackage, PypiIndexes, UrlOrPath};
 use url::Url;
 use uv_distribution_filename::{DistExtension, ExtensionError, SourceDistExtension, WheelFilename};
@@ -63,7 +63,7 @@ pub fn verify_environment_satisfiability(
                 .unwrap_or_else(|_err| NamedChannelOrUrl::Name(c.url.clone()))
                 .into_base_url(&config)
                 .map(|url| (url, c.multichannel.clone()))
-                .map_err(MultiChannelError::from)
+                .map_err(pixi_manifest::ResolveChannelsError::from)
         })
         .try_collect()?;
 
@@ -71,6 +71,15 @@ pub fn verify_environment_satisfiability(
     // If locked_channels is a prefix of channels, only lower-priority channels were added,
     // which doesn't affect existing package selections due to channel priority semantics.
     if channels.starts_with(&locked_channels) {
+        // A channel appended to the multichannel of the last locked channel
+        // shares its priority tier, so it can change existing selections.
+        let extends_last_multichannel = locked_channels
+            .last()
+            .zip(channels.get(locked_channels.len()))
+            .is_some_and(|((_, last), (_, next))| last.is_some() && last == next);
+        if extends_last_multichannel {
+            return Err(EnvironmentUnsat::ChannelsMismatch);
+        }
         if channels.len() > locked_channels.len() {
             // Channels were extended - lock file needs update but packages are still valid
             return Err(EnvironmentUnsat::ChannelsExtended);

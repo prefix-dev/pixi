@@ -6,7 +6,7 @@ use itertools::Itertools;
 use miette::IntoDiagnostic;
 use pep508_rs::Requirement;
 use pixi_build_frontend::BackendOverride;
-use pixi_config::Config;
+use pixi_config::{Config, GlobalConfigSource};
 use pixi_consts::consts;
 use pixi_core::DependencyType;
 use pixi_core::Workspace;
@@ -158,8 +158,19 @@ impl ChannelsConfig {
     pub(crate) fn resolve_from_project(
         &self,
         project: Option<&Workspace>,
+        config_source: &GlobalConfigSource,
     ) -> miette::Result<IndexSet<Channel>> {
         match project {
+            // Channels given on the command line resolve against the
+            // multichannels of the configuration, like outside a workspace,
+            // and the channels of the workspace against its own.
+            Some(project) if !self.channels.is_empty() => self
+                .resolve(
+                    &project.channel_config(),
+                    &project.config().multichannels,
+                    Vec::new(),
+                )
+                .map(flatten),
             Some(project) => {
                 let channels = project
                     .default_environment()
@@ -174,7 +185,7 @@ impl ChannelsConfig {
                 )
                 .map(flatten)
             }
-            None => self.resolve_from_config(&Config::try_load_global()?),
+            None => self.resolve_from_config(&Config::try_load_global_with(config_source)?),
         }
     }
 
@@ -190,11 +201,11 @@ impl ChannelsConfig {
         } else {
             self.channels.clone()
         };
-        channels
-            .into_iter()
-            .map(|c| c.into_channel_or_multi_channel(multichannels, channel_config))
-            .try_collect()
-            .into_diagnostic()
+        Ok(pixi_manifest::resolve_channels(
+            channels,
+            multichannels,
+            channel_config,
+        )?)
     }
 }
 

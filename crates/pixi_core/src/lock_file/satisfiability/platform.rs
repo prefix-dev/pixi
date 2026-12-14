@@ -1588,6 +1588,9 @@ pub(super) fn spec_conversion_to_match_spec_error(e: SpecConversionError) -> Par
         SpecConversionError::WildcardTargetSelector(_) => {
             unreachable!("target selectors are never converted while parsing match specs")
         }
+        SpecConversionError::InvalidMultiChannel(..) => {
+            unreachable!("multichannels are never resolved while parsing match specs")
+        }
     }
 }
 

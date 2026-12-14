@@ -10,8 +10,8 @@ use clap::{ArgAction, Parser};
 use itertools::Itertools;
 use pixi_consts::consts;
 use rattler_conda_types::{
-    ChannelConfig, ChannelUrl, MultiChannels, NamedChannelOrUrl, Subdir, Version, VersionBumpType,
-    VersionSpec,
+    ChannelConfig, ChannelUrl, MultiChannelError, MultiChannels, NamedChannelOrUrl, Subdir,
+    Version, VersionBumpType, VersionSpec,
     version_spec::{EqualityOperator, LogicalOperator, RangeOperator},
 };
 use rattler_config::config::{CommonConfig, ConfigBase};
@@ -2296,6 +2296,20 @@ pub enum SetConfigError {
     DetectorConsent(String),
 }
 
+/// Checks every multichannel definition, including channels that are
+/// written differently but resolve to the same URL.
+fn validate_multichannels(
+    multichannels: &MultiChannels,
+    channel_config: &ChannelConfig,
+) -> Result<(), MultiChannelError> {
+    for (name, _) in multichannels.iter() {
+        if let Some(Err(err)) = multichannels.resolve(name, channel_config) {
+            return Err(err);
+        }
+    }
+    Ok(())
+}
+
 fn invalid_value<E: std::error::Error + Send + Sync + 'static>(
     key: &str,
 ) -> impl FnOnce(E) -> SetConfigError + '_ {
@@ -3098,27 +3112,35 @@ impl Config {
                     .unwrap_or_default();
             }
             "multichannels" => {
-                self.multichannels = value
+                let multichannels: MultiChannels = value
                     .map(|v| serde_json::de::from_str(&v))
                     .transpose()
                     .map_err(invalid_value(key))?
                     .unwrap_or_default();
+                validate_multichannels(&multichannels, &self.channel_config)
+                    .map_err(invalid_value(key))?;
+                self.multichannels = multichannels;
             }
             key if key.starts_with("multichannels.") => {
-                let name = &key["multichannels.".len()..];
+                // The name is a TOML key, so a name with a `.` is quoted.
+                let name = match toml_edit::Key::parse(&key["multichannels.".len()..]).as_deref() {
+                    Ok([name]) => name.get().to_string(),
+                    _ => return Err(err),
+                };
+                let mut multichannels = self.multichannels.clone();
                 match value {
                     Some(value) => {
                         let channels: Vec<NamedChannelOrUrl> =
                             serde_json::de::from_str(&value).map_err(invalid_value(key))?;
-                        self.multichannels
-                            .validate_definition(name, &channels)
-                            .map_err(invalid_value(key))?;
-                        self.multichannels.insert(name, channels);
+                        multichannels.insert(name, channels);
                     }
                     None => {
-                        self.multichannels.remove(name);
+                        multichannels.remove(&name);
                     }
                 }
+                validate_multichannels(&multichannels, &self.channel_config)
+                    .map_err(invalid_value(key))?;
+                self.multichannels = multichannels;
             }
             "detached-environments" => {
                 self.detached_environments = value
