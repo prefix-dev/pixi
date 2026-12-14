@@ -649,7 +649,13 @@ impl SourceRecord<FullSourceRecordData> {
 
 impl Matches<SourceRecord<FullSourceRecordData>> for NamelessMatchSpec {
     fn matches(&self, pkg: &SourceRecord<FullSourceRecordData>) -> bool {
-        if !self.matches(&pkg.data.package_record) {
+        self.matches(&pkg.data)
+    }
+}
+
+impl Matches<FullSourceRecordData> for NamelessMatchSpec {
+    fn matches(&self, data: &FullSourceRecordData) -> bool {
+        if !self.matches(&data.package_record) {
             return false;
         }
 

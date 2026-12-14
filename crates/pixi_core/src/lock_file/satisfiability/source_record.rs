@@ -695,13 +695,15 @@ impl<'a> LockedConda<'a> {
     /// Locked partial source records match by name only: their
     /// version/build aren't materialized in the lock file, but they
     /// will be re-evaluated when the solver runs, so accepting them
-    /// here avoids spurious unsat for the deferred case.
+    /// here avoids spurious unsat for the deferred case. Like every
+    /// source record they have no channel, so a spec that requires one
+    /// never matches them.
     fn satisfies_binary(&self, name: &PackageName, spec: &NamelessMatchSpec) -> bool {
         self.records_for(name).iter().any(|r| match r {
             pixi_record::UnresolvedPixiRecord::Binary(b) => spec.matches(b.as_ref()),
             pixi_record::UnresolvedPixiRecord::Source(s) => match &s.data {
-                SourceRecordData::Full(full) => spec.matches(&full.package_record),
-                SourceRecordData::Partial(_) => true,
+                SourceRecordData::Full(full) => spec.matches(full),
+                SourceRecordData::Partial(_) => spec.channel.is_none(),
             },
         })
     }
@@ -1360,6 +1362,39 @@ mod tests {
             BuildOrHostEnv::Host,
         );
         assert!(result.is_ok(), "verification should pass: {result:?}");
+    }
+
+    /// A source record has no channel, so a backend-declared binary spec
+    /// that requires one is not satisfied by a locked source record of the
+    /// same name, whether full or partial.
+    #[test]
+    fn source_record_does_not_satisfy_channel_binary_spec() {
+        let records = vec![
+            UnresolvedPixiRecord::Source(Arc::new(make_full_source_record(
+                "bar",
+                Vec::new(),
+                Vec::new(),
+            ))),
+            UnresolvedPixiRecord::Source(Arc::new(make_partial_source_record(
+                "baz",
+                "./baz",
+                Vec::new(),
+                Vec::new(),
+            ))),
+        ];
+        let view = super::LockedConda::new(&records);
+        let satisfies = |spec: &str| {
+            let spec = MatchSpec::from_str(spec, rattler_conda_types::ParseStrictness::Lenient)
+                .expect("valid spec");
+            let (name, nameless) = spec.into_nameless();
+            let name = name.as_exact().expect("exact name").clone();
+            view.satisfies_binary(&name, &nameless)
+        };
+
+        assert!(satisfies("bar"));
+        assert!(!satisfies("conda-forge::bar"));
+        assert!(satisfies("baz"));
+        assert!(!satisfies("conda-forge::baz"));
     }
 
     /// `LockedConda::condition_is_met` matches each record the way
