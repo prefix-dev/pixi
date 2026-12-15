@@ -7556,7 +7556,7 @@ dependencies = [
  "chrono",
  "dunce",
  "fs-err",
- "jiff 0.2.46",
+ "jiff 1.1.0",
  "miette 7.6.0",
  "pathdiff",
  "pep440_rs",
