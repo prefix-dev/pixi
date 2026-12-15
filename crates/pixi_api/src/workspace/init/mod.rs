@@ -1460,54 +1460,63 @@ mod tests {
                 .trim()
                 .to_string()
         };
-        let init_with_s3_config = |format: ManifestFormat, existing_pyproject: bool| async move {
-            let tmp_dir = tempfile::tempdir().unwrap();
-            fs_err::create_dir_all(tmp_dir.path().join(consts::PIXI_DIR)).unwrap();
-            fs_err::write(
-                tmp_dir
-                    .path()
-                    .join(consts::PIXI_DIR)
-                    .join(consts::CONFIG_FILE),
-                r#"default-channels = ["s3://private-bucket/packages"]
+        let init_with_s3_config =
+            |format: ManifestFormat, existing_pyproject: bool, addressing_style: &'static str| async move {
+                let tmp_dir = tempfile::tempdir().unwrap();
+                fs_err::create_dir_all(tmp_dir.path().join(consts::PIXI_DIR)).unwrap();
+                fs_err::write(
+                    tmp_dir
+                        .path()
+                        .join(consts::PIXI_DIR)
+                        .join(consts::CONFIG_FILE),
+                    format!(
+                        r#"default-channels = ["s3://private-bucket/packages"]
 
 [s3-options.private-bucket]
 endpoint-url = "https://s3.example.com"
 region = "us-east-1"
-addressing-style = "path"
-"#,
-            )
-            .unwrap();
-            if existing_pyproject {
-                fs_err::write(
-                    tmp_dir.path().join(consts::PYPROJECT_MANIFEST),
-                    "[project]\nname = \"existing\"\nversion = \"0.1.0\"\n",
+addressing-style = "{addressing_style}"
+"#
+                    ),
                 )
                 .unwrap();
-            }
-            let workspace = init(
-                &MockInterface {
-                    confirm_response: true,
-                },
-                init_options(tmp_dir.path(), format),
-            )
-            .await
-            .unwrap();
-            s3_section(&workspace.workspace.provenance.path)
-        };
+                if existing_pyproject {
+                    fs_err::write(
+                        tmp_dir.path().join(consts::PYPROJECT_MANIFEST),
+                        "[project]\nname = \"existing\"\nversion = \"0.1.0\"\n",
+                    )
+                    .unwrap();
+                }
+                let workspace = init(
+                    &MockInterface {
+                        confirm_response: true,
+                    },
+                    init_options(tmp_dir.path(), format),
+                )
+                .await
+                .unwrap();
+                s3_section(&workspace.workspace.provenance.path)
+            };
 
-        insta::assert_snapshot!(init_with_s3_config(ManifestFormat::Pixi, false).await, @r#"
+        insta::assert_snapshot!(init_with_s3_config(ManifestFormat::Pixi, false, "path").await, @r#"
         [workspace.s3-options.private-bucket]
         endpoint-url = "https://s3.example.com/"
         region = "us-east-1"
         force-path-style = true
         "#);
-        insta::assert_snapshot!(init_with_s3_config(ManifestFormat::Pyproject, false).await, @r#"
+        insta::assert_snapshot!(init_with_s3_config(ManifestFormat::Pixi, false, "virtual-host").await, @r#"
+        [workspace.s3-options.private-bucket]
+        endpoint-url = "https://s3.example.com/"
+        region = "us-east-1"
+        force-path-style = false
+        "#);
+        insta::assert_snapshot!(init_with_s3_config(ManifestFormat::Pyproject, false, "path").await, @r#"
         [tool.pixi.workspace.s3-options.private-bucket]
         endpoint-url = "https://s3.example.com/"
         region = "us-east-1"
         force-path-style = true
         "#);
-        insta::assert_snapshot!(init_with_s3_config(ManifestFormat::Pyproject, true).await, @r#"
+        insta::assert_snapshot!(init_with_s3_config(ManifestFormat::Pyproject, true, "path").await, @r#"
         [tool.pixi.workspace.s3-options.private-bucket]
         endpoint-url = "https://s3.example.com/"
         region = "us-east-1"
