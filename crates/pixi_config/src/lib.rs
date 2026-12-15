@@ -325,6 +325,12 @@ static CONFIG_OPTION_DESCRIPTIONS: &[ConfigOptionDescription] = &[
         default: "\"disabled\"",
     },
     ConfigOptionDescription {
+        key: "pypi-config.proxy-index",
+        description: "Runtime Python index mirrors with optional authentication, ignored HTTP status codes and cache settings.",
+        value_type: "array of tables",
+        default: "[]",
+    },
+    ConfigOptionDescription {
         key: "repodata-config",
         description: "Repodata fetch configuration. See `repodata-config.*` keys; can also be set as a JSON object.",
         value_type: "table",
@@ -1390,6 +1396,64 @@ pub enum KeyringProvider {
     Subprocess,
 }
 
+/// Expand the official index shorthand before merging configuration layers.
+fn deserialize_proxy_for<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Url, D::Error> {
+    let target = String::deserialize(deserializer)?;
+    if target == "pypi" {
+        return Ok(consts::DEFAULT_PYPI_INDEX_URL.clone());
+    }
+    Url::parse(&target).map_err(|_| serde::de::Error::custom("expected a Simple API URL or `pypi`"))
+}
+
+/// Authentication policy for a proxy's Simple API.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum PyPIProxyAuth {
+    Auto,
+    Always,
+    Never,
+}
+
+/// Cache-Control overrides for the proxy's API and package downloads.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PyPIProxyCacheControl {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<String>,
+}
+
+/// A runtime mirror for the Simple API and package files of one index.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PyPIProxyIndex {
+    /// Unique name used for credential lookup.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Upstream Simple API URL.
+    #[serde(deserialize_with = "deserialize_proxy_for")]
+    pub proxy_for: Url,
+    /// Canonical package file prefix. uv supplies the default for PyPI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_artifact_base_url: Option<Url>,
+
+    /// Mirror's Simple API URL.
+    pub url: Url,
+    /// Prefix for package files served by the mirror.
+    pub artifact_base_url: Url,
+
+    /// Request policies are optional so uv can supply its own defaults.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authenticate: Option<PyPIProxyAuth>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ignore_error_codes: Option<Vec<u16>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_control: Option<PyPIProxyCacheControl>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub struct PyPIConfig {
@@ -1401,6 +1465,9 @@ pub struct PyPIConfig {
     #[serde(default)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub extra_index_urls: Vec<Url>,
+    /// Runtime mirrors, keyed by the upstream Simple API URL.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proxy_index: Vec<PyPIProxyIndex>,
     /// Whether to use the `keyring` executable to look up credentials.
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1548,7 +1615,17 @@ pub use rattler_config::config::concurrency::{
 
 impl PyPIConfig {
     /// Merge the given PyPIConfig into the current one.
-    pub fn merge(self, other: Self) -> Self {
+    pub fn merge(mut self, other: Self) -> Self {
+        // Higher layers replace only proxies for the same Simple API endpoint.
+        self.proxy_index.retain(|old| {
+            !other.proxy_index.iter().any(|new| {
+                new.proxy_for.as_str().trim_end_matches('/')
+                    == old.proxy_for.as_str().trim_end_matches('/')
+            })
+        });
+        self.proxy_index.extend(other.proxy_index);
+
+        // Extra indexes remain additive across configuration layers.
         let extra_index_urls = self
             .extra_index_urls
             .into_iter()
@@ -1558,6 +1635,7 @@ impl PyPIConfig {
         Self {
             index_url: other.index_url.or(self.index_url),
             extra_index_urls,
+            proxy_index: self.proxy_index,
             keyring_provider: other.keyring_provider.or(self.keyring_provider),
             allow_insecure_host: self
                 .allow_insecure_host
@@ -1581,9 +1659,7 @@ impl PyPIConfig {
     }
 
     fn is_default(&self) -> bool {
-        self.index_url.is_none()
-            && self.extra_index_urls.is_empty()
-            && self.keyring_provider.is_none()
+        self == &Self::default()
     }
 }
 
@@ -2750,6 +2826,7 @@ impl Config {
             "pypi-config.extra-index-urls",
             "pypi-config.index-url",
             "pypi-config.keyring-provider",
+            "pypi-config.proxy-index",
             "repodata-config",
             "repodata-config.disable-bzip2",
             "repodata-config.disable-sharded",
@@ -3220,6 +3297,13 @@ impl Config {
                     "extra-index-urls" => {
                         self.pypi_config.extra_index_urls = value
                             .map(|v| serde_json::de::from_str(&v))
+                            .transpose()
+                            .map_err(invalid_value(key))?
+                            .unwrap_or_default();
+                    }
+                    "proxy-index" => {
+                        self.pypi_config.proxy_index = value
+                            .map(|v| serde_json::from_str(&v))
                             .transpose()
                             .map_err(invalid_value(key))?
                             .unwrap_or_default();
@@ -4467,6 +4551,7 @@ UNUSED = "unused"
                     Url::parse("https://conda.anaconda.org/conda-forge").unwrap()
                 ]),
                 index_url: Some(Url::parse("https://conda.anaconda.org/conda-forge").unwrap()),
+                proxy_index: Vec::new(),
                 keyring_provider: Some(KeyringProvider::Subprocess),
             },
             s3_options: S3OptionsMap(IndexMap::from([(
