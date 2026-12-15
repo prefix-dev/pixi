@@ -2232,7 +2232,7 @@ pub enum ConfigError {
     Untrusted(#[source] SystemConfigError),
     #[error("failed to parse config file '{}'", .1.display())]
     #[diagnostic(help("{FIX_CONFIG_HELP}"))]
-    ParseError(#[source] ParseConfigError, PathBuf),
+    ParseError(#[source] Box<ParseConfigError>, PathBuf),
     #[error("invalid config file '{}'", .1.display())]
     #[diagnostic(help("{FIX_CONFIG_HELP}"))]
     ValidationError(#[source] ConfigValidationError, PathBuf),
@@ -2460,7 +2460,7 @@ impl Config {
 
     fn parse_tool(s: &str, path: &Path) -> Result<Config, ConfigError> {
         let (mut config, unused_keys) = Config::from_toml(s, Some(path))
-            .map_err(|e| ConfigError::ParseError(e, path.to_path_buf()))?;
+            .map_err(|e| ConfigError::ParseError(Box::new(e), path.to_path_buf()))?;
 
         if !unused_keys.is_empty() {
             tracing::warn!(
@@ -2512,7 +2512,7 @@ impl Config {
 
     fn parse_shared(s: &str, path: &Path) -> Result<Config, ConfigError> {
         let (base, unused_keys) = ConfigBase::<Config>::from_toml_str_shared(s)
-            .map_err(|e| ConfigError::ParseError(e.into(), path.to_path_buf()))?;
+            .map_err(|e| ConfigError::ParseError(Box::new(e.into()), path.to_path_buf()))?;
 
         // `rattler_config` folds the deprecated `tls-root-certs` spellings
         // into `system`, so read back what was actually written to keep

@@ -51,7 +51,7 @@ enum LockfileUnsat {
     EnvironmentRemoved(String),
 
     #[error("environment '{0}' does not satisfy the requirements of the project")]
-    Environment(String, #[source] EnvironmentUnsat),
+    Environment(String, #[source] Box<EnvironmentUnsat>),
 
     #[error(
         "environment '{0}' does not satisfy the requirements of the project for platform '{1}'"
@@ -137,7 +137,7 @@ async fn verify_lock_file_satisfiability(
             .environment(env.name().as_str())
             .ok_or_else(|| LockfileUnsat::EnvironmentMissing(env.name().to_string()))?;
         verify_environment_satisfiability(&env, locked_env, &resolver)
-            .map_err(|e| LockfileUnsat::Environment(env.name().to_string(), e))?;
+            .map_err(|e| LockfileUnsat::Environment(env.name().to_string(), Box::new(e)))?;
 
         for platform in env.platforms() {
             let ctx = VerifySatisfiabilityContext {
