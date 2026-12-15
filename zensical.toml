@@ -57,6 +57,7 @@ nav = [
       { "System Requirements" = "workspace/system_requirements.md" },
       { "Package Specifications" = "concepts/package_specifications.md" },
       { "Conda & PyPI" = "concepts/conda_pypi.md" },
+      { "conda-pypi Channel" = "concepts/conda_pypi_channel.md" },
       {
         "Global Tools" = [
           { "Manifest" = "global_tools/manifest.md" },

@@ -17,6 +17,8 @@ The simplified process is as follows:
 2. Map the conda packages to PyPI packages.
 3. Resolve the remaining PyPI dependencies.
 
+To get PyPI packages as conda packages in the first step, add the [conda-pypi channel](conda_pypi_channel.md), which serves pure Python wheels from PyPI.
+
 
 ## Tool Comparison
 
@@ -109,7 +111,7 @@ To override or change the mapping of conda packages to PyPI packages, you can us
 
 `conda-pypi-map` layers your entries on top of the default mapping.
 For each package, Pixi first consults your entries and falls back to the default mapping only when your mapping does not mention the package.
-As a final fallback, Pixi can assume that the conda package name is also the PyPI package name. This same-name heuristic is enabled by default for conda-forge and for the [conda-pypi](https://github.com/conda/conda-pypi) channel, and can be enabled explicitly for other channels.
+As a final fallback, Pixi can assume that the conda package name is also the PyPI package name. This same-name heuristic is enabled by default for conda-forge and for the [conda-pypi channel](conda_pypi_channel.md), and can be enabled explicitly for other channels.
 Packages from the conda-pypi channel are PyPI wheels, so Pixi derives their PURL from the package name directly and never consults the default mapping for them.
 
 This means fixing a single incorrectly mapped package is a one-liner:

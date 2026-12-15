@@ -64,6 +64,8 @@ If you want to use channels hosted on `anaconda.org` you only need to use the na
 --8<-- "docs/source_files/pixi_tomls/lots_of_channels.toml:project_channels_long"
 ```
 
+The `conda-pypi` channel serves pure Python wheels from PyPI as conda packages, see [the conda-pypi channel](../concepts/conda_pypi_channel.md).
+
 Channels situated on the file system are also supported with **absolute** file paths:
 
 ```toml
