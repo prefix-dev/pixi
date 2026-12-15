@@ -1,26 +1,105 @@
-use std::cmp::Ordering;
+use std::{cmp::Ordering, path::PathBuf};
 
 use clap::Parser;
-use fancy_display::FancyDisplay;
+use futures::TryFutureExt;
 use indexmap::{IndexMap, IndexSet};
 use itertools::Itertools;
-use miette::{IntoDiagnostic, MietteDiagnostic, WrapErr};
 use pep508_rs::Requirement;
+use pixi_api::workspace::{SaveManifestError, save};
 use pixi_config::ConfigCli;
 use pixi_core::{
-    lock_file::UpdateContext,
-    workspace::{MatchSpecs, PypiDeps, WorkspaceMut},
+    WorkspaceLocatorError,
+    host::HostProbeError,
+    lock_file::{LoadLockFileError, UpdateContext, UpdateLockFileError},
+    workspace::{
+        CommandDispatcherBuilderError, MatchSpecs, PypiDeps, UpdateDependenciesError, WorkspaceMut,
+    },
 };
 use pixi_diff::{LockFileDiff, LockFileJsonDiff};
 use pixi_manifest::{
-    DependencyOverwriteBehavior, EnvironmentName, FeatureName, PixiPlatform, SpecType,
-    TargetSelector, WorkspaceTarget,
+    DependencyOverwriteBehavior, EnvironmentName, FeatureName, LoadManifestsError, PixiPlatform,
+    SpecType, TargetSelector, WorkspaceTarget,
 };
 use pixi_pypi_spec::{PixiPypiSource, PixiPypiSpec, PypiPackageName};
 use pixi_spec::PixiSpec;
 use rattler_conda_types::{MatchSpec, PackageName, StringMatcher};
 
-use crate::cli_config::{LockFileUpdateConfig, NoInstallConfig, WorkspaceConfig};
+use crate::{
+    cli_config::{
+        DeprecatedNoLockFileUpdateError, LockFileUpdateConfig, NoInstallConfig, WorkspaceConfig,
+    },
+    shared::stdout::StdoutError,
+};
+
+/// An error from `pixi upgrade`.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum UpgradeCommandError {
+    #[error("environment '{0}' does not define any content inline")]
+    NoInlineContent(EnvironmentName),
+
+    #[error("could not find an environment named '{0}'")]
+    UnknownEnvironment(EnvironmentName),
+
+    #[error("could not find a feature named '{0}'")]
+    UnknownFeature(FeatureName),
+
+    #[error("could not find a package named '{name}'")]
+    UnknownPackage {
+        name: String,
+        #[help]
+        suggestions: Option<String>,
+    },
+
+    #[error("failed to print lock file diff")]
+    PrintDiff(#[source] std::io::Error),
+
+    #[error("failed to restore '{}'", .path.display())]
+    RestoreManifest {
+        path: PathBuf,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Locate(#[from] WorkspaceLocatorError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    LoadManifests(#[from] LoadManifestsError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    DeprecatedNoLockFileUpdate(#[from] DeprecatedNoLockFileUpdateError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    LoadLockFile(#[from] LoadLockFileError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    UpdateDependencies(#[from] UpdateDependenciesError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    HostProbe(#[from] HostProbeError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    CommandDispatcherBuilder(#[from] CommandDispatcherBuilderError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    UpdateLockFile(#[from] UpdateLockFileError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Save(#[from] SaveManifestError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Stdout(#[from] StdoutError),
+}
 
 /// Check if there are newer versions of the dependencies and upgrade them in the lock file and manifest file.
 ///
@@ -74,6 +153,10 @@ pub struct UpgradeSpecsArgs {
 }
 
 pub async fn execute(args: Args) -> miette::Result<()> {
+    Box::pin(upgrade(args)).await.map_err(miette::Report::new)
+}
+
+async fn upgrade(args: Args) -> Result<(), UpgradeCommandError> {
     let workspace = crate::workspace_locator()
         .with_global_config_source(args.config_source.source())
         .with_search_start(args.workspace_config.workspace_locator_start())
@@ -96,25 +179,20 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             match manifest.feature(&feature_name) {
                 Some(feature) => Vec::from([feature.clone()]),
                 None if manifest.environment(environment_arg).is_some() => {
-                    miette::bail!(
-                        "the environment {} does not define any content inline",
-                        environment_arg.fancy_display()
-                    );
+                    return Err(UpgradeCommandError::NoInlineContent(
+                        environment_arg.clone(),
+                    ));
                 }
                 None => {
-                    miette::bail!(
-                        "could not find an environment named {}",
-                        environment_arg.fancy_display()
-                    );
+                    return Err(UpgradeCommandError::UnknownEnvironment(
+                        environment_arg.clone(),
+                    ));
                 }
             }
         } else if let Some(feature_arg) = &args.specs.feature {
             // Ensure that the given feature exists
             let Some(feature) = workspace.workspace().workspace.value.feature(feature_arg) else {
-                miette::bail!(
-                    "could not find a feature named {}",
-                    feature_arg.fancy_display()
-                );
+                return Err(UpgradeCommandError::UnknownFeature(feature_arg.clone()));
             };
             Vec::from([feature.clone()])
         } else {
@@ -157,10 +235,10 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let specs_by_feature = features
         .into_iter()
         .map(|f| {
-            let specs = collect_specs_by_target(&f, &args, &workspace)?;
-            Ok((f.name.clone(), specs))
+            let specs = collect_specs_by_target(&f, &args, &workspace);
+            (f.name.clone(), specs)
         })
-        .collect::<miette::Result<SpecsByFeature>>()?;
+        .collect::<SpecsByFeature>();
 
     let lock_file_usage = args.lock_file_update_config.lock_file_usage()?;
 
@@ -205,9 +283,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             if let Some(update) = update {
                 let diff = update.lock_file_diff;
                 if !args.json {
-                    diff.print()
-                        .into_diagnostic()
-                        .context("failed to print lock file diff")?;
+                    diff.print().map_err(UpgradeCommandError::PrintDiff)?;
                 }
                 printed_any = true;
             }
@@ -244,9 +320,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                     if printed_any {
                         crate::shared::stdout::println("")?;
                     }
-                    diff.print()
-                        .into_diagnostic()
-                        .context("failed to print lock file diff")?;
+                    diff.print().map_err(UpgradeCommandError::PrintDiff)?;
                 }
                 printed_any = true;
             }
@@ -291,11 +365,11 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             let json = serde_json::to_string_pretty(&json_diff).expect("failed to convert to json");
             crate::shared::stdout::println(json)?;
             // Revert changes after computing the diff in dry-run mode.
-            let _ = workspace.revert().await.into_diagnostic()?;
+            revert(workspace).await?;
         } else {
             // Reload the resulting lock file and compute a combined diff against the original.
             // Use the silent version here since we already warned on the first load (line 144).
-            let saved_workspace = workspace.save().await.into_diagnostic()?;
+            let saved_workspace = save(workspace).await?;
             let updated_lock_file = saved_workspace
                 .load_lock_file()
                 .await?
@@ -309,11 +383,11 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     }
 
     // Persist or revert changes at the end (non-JSON path)
-    let _workspace = if args.dry_run {
-        workspace.revert().await.into_diagnostic()?
+    if args.dry_run {
+        revert(workspace).await?;
     } else {
-        workspace.save().await.into_diagnostic()?
-    };
+        save(workspace).await?;
+    }
 
     // Is there something to report?
     if !printed_any {
@@ -324,6 +398,18 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     }
 
     Ok(())
+}
+
+/// Reverts the in-memory edits to the workspace manifest, restoring the file
+/// if it was already written.
+///
+/// Not `async`: that would store the `revert` future and the workspace twice.
+fn revert(workspace: WorkspaceMut) -> impl Future<Output = Result<(), UpgradeCommandError>> {
+    let path = workspace.workspace().workspace.provenance.path.clone();
+    workspace
+        .revert()
+        .map_ok(drop)
+        .map_err(move |source| UpgradeCommandError::RestoreManifest { path, source })
 }
 
 /// A grouping of dependency specs by target table.
@@ -343,7 +429,7 @@ fn collect_specs_by_target(
     feature: &pixi_manifest::Feature,
     args: &Args,
     workspace: &WorkspaceMut,
-) -> miette::Result<SpecsByTarget> {
+) -> SpecsByTarget {
     // Determine default-owned names for partitioning
     let default_deps_names: IndexSet<_> = feature
         .dependencies(SpecType::Run, None)
@@ -356,12 +442,12 @@ fn collect_specs_by_target(
 
     // Parse default-target specs (written to default location)
     let (default_match_specs, default_pypi_deps) =
-        parse_specs_for_platform(feature, args, workspace, None)?;
+        parse_specs_for_platform(feature, args, workspace, None);
 
     // Parse each declared target's own specs and filter out default-owned names
     let mut per_target: IndexMap<TargetSelector, (MatchSpecs, PypiDeps)> = IndexMap::new();
     for (selector, target) in feature.targets.user_defined_targets() {
-        let (all_ms, all_py) = parse_specs_for_target(feature, args, workspace, selector, target)?;
+        let (all_ms, all_py) = parse_specs_for_target(feature, args, workspace, selector, target);
 
         let target_match_specs: MatchSpecs = all_ms
             .into_iter()
@@ -375,11 +461,11 @@ fn collect_specs_by_target(
         per_target.insert(selector.clone(), (target_match_specs, target_pypi_deps));
     }
 
-    Ok(SpecsByTarget {
+    SpecsByTarget {
         default_match_specs,
         default_pypi_deps,
         per_target,
-    })
+    }
 }
 
 /// Collects available package names (conda run + pypi) across the default
@@ -411,7 +497,7 @@ pub fn parse_specs_for_platform(
     args: &Args,
     workspace: &WorkspaceMut,
     platform: Option<&PixiPlatform>,
-) -> miette::Result<(MatchSpecs, PypiDeps)> {
+) -> (MatchSpecs, PypiDeps) {
     let match_spec_iter = feature
         .dependencies(SpecType::Run, platform)
         .into_iter()
@@ -439,7 +525,7 @@ fn parse_specs_for_target(
     workspace: &WorkspaceMut,
     selector: &TargetSelector,
     target: &WorkspaceTarget,
-) -> miette::Result<(MatchSpecs, PypiDeps)> {
+) -> (MatchSpecs, PypiDeps) {
     let match_spec_iter = target
         .dependencies(SpecType::Run)
         .cloned()
@@ -469,7 +555,7 @@ fn parse_specs(
     workspace: &WorkspaceMut,
     feature: &pixi_manifest::Feature,
     target: Option<&TargetSelector>,
-) -> miette::Result<(MatchSpecs, PypiDeps)> {
+) -> (MatchSpecs, PypiDeps) {
     let spec_type = SpecType::Run;
     // Note: package existence is validated across all targets in `execute`.
     let match_specs = match_spec_iter
@@ -584,16 +670,15 @@ fn parse_specs(
         })
         .collect();
 
-    Ok((match_specs, pypi_deps))
+    (match_specs, pypi_deps)
 }
 
-/// Ensures the existence of the specified package
-///
-/// # Returns
-///
-/// Returns `miette::Result` with a descriptive error message
-/// if the package does not exist.
-fn ensure_package_exists(package_name: &str, available_packages: &[String]) -> miette::Result<()> {
+/// Ensures the existence of the specified package, suggesting similar names
+/// if it does not exist.
+fn ensure_package_exists(
+    package_name: &str,
+    available_packages: &[String],
+) -> Result<(), UpgradeCommandError> {
     let similar_names = available_packages
         .iter()
         .unique()
@@ -614,22 +699,9 @@ fn ensure_package_exists(package_name: &str, available_packages: &[String]) -> m
         return Ok(());
     }
 
-    let message = format!("could not find a package named '{package_name}'");
-
-    Err(MietteDiagnostic {
-        message,
-        code: None,
-        severity: None,
-        help: if !similar_names.is_empty() {
-            Some(format!(
-                "did you mean '{}'?",
-                similar_names.iter().format("', '")
-            ))
-        } else {
-            None
-        },
-        url: None,
-        labels: None,
-    }
-    .into())
+    Err(UpgradeCommandError::UnknownPackage {
+        name: package_name.to_string(),
+        suggestions: (!similar_names.is_empty())
+            .then(|| format!("did you mean '{}'?", similar_names.iter().format("', '"))),
+    })
 }
