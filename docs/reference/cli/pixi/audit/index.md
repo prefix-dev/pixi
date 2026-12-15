@@ -16,7 +16,6 @@ pixi audit [OPTIONS] [COMMAND]
 ## Subcommands
 | Command | Description |
 |---------|-------------|
-| [`explain`](explain.md) | Explain how to read and act on `pixi audit` reports |
 | [`fix`](fix.md) | Update the lock file to fixed releases of vulnerable packages |
 | [`accept`](accept.md) | Review failing findings with no known fix and record the selected risks in the manifest |
 
@@ -34,14 +33,12 @@ pixi audit [OPTIONS] [COMMAND]
 :  Report vulnerabilities in this ecosystem without failing the audit (repeatable)
 <br>May be provided more than once.
 <br>**options**: `conda-forge`, `pypi`
-- <a id="arg---all" href="#arg---all">`--all`</a>
-:  Show every vulnerability and every affected package in the table. JSON and SARIF reports are always complete
+- <a id="arg---full" href="#arg---full">`--full`</a>
+:  Show every vulnerability and every affected package instead of a preview. JSON and SARIF reports are always complete
 - <a id="arg---json" href="#arg---json">`--json`</a>
-:  Print the report as JSON (same as `--format json`)
-- <a id="arg---format" href="#arg---format">`--format <FORMAT>`</a>
-:  The format of the report on stdout
-<br>**default**: `table`
-<br>**options**: `table`, `json`, `sarif`
+:  Print the report as JSON, with every vulnerability match
+- <a id="arg---sarif" href="#arg---sarif">`--sarif`</a>
+:  Print the report as SARIF 2.1.0, for GitHub code scanning and similar tools
 
 ## Config Options
 - <a id="arg---no-config" href="#arg---no-config">`--no-config`</a>
@@ -53,27 +50,6 @@ pixi audit [OPTIONS] [COMMAND]
 <br>**env**: `PIXI_CONFIG_FILE`
 - <a id="arg---auth-file" href="#arg---auth-file">`--auth-file <AUTH_FILE>`</a>
 :  Path to the file containing the authentication token
-- <a id="arg---concurrent-downloads" href="#arg---concurrent-downloads">`--concurrent-downloads <CONCURRENT_DOWNLOADS>`</a>
-:  Max concurrent network requests, default is `50`
-- <a id="arg---concurrent-solves" href="#arg---concurrent-solves">`--concurrent-solves <CONCURRENT_SOLVES>`</a>
-:  Max concurrent solves, default is the number of CPUs
-- <a id="arg---pinning-strategy" href="#arg---pinning-strategy">`--pinning-strategy <PINNING_STRATEGY>`</a>
-:  Set pinning strategy
-<br>**options**: `semver`, `minor`, `major`, `latest-up`, `exact-version`, `no-pin`
-- <a id="arg---pypi-keyring-provider" href="#arg---pypi-keyring-provider">`--pypi-keyring-provider <PYPI_KEYRING_PROVIDER>`</a>
-:  Specifies whether to use the keyring to look up credentials for PyPI
-<br>**options**: `disabled`, `subprocess`
-- <a id="arg---run-post-link-scripts" href="#arg---run-post-link-scripts">`--run-post-link-scripts`</a>
-:  Run post-link scripts (insecure)
-- <a id="arg---no-symbolic-links" href="#arg---no-symbolic-links">`--no-symbolic-links`</a>
-:  Disallow symbolic links during package installation
-<br>**env**: `PIXI_NO_SYMBOLIC_LINKS`
-- <a id="arg---no-hard-links" href="#arg---no-hard-links">`--no-hard-links`</a>
-:  Disallow hard links during package installation
-<br>**env**: `PIXI_NO_HARD_LINKS`
-- <a id="arg---no-ref-links" href="#arg---no-ref-links">`--no-ref-links`</a>
-:  Disallow ref links (copy-on-write) during package installation
-<br>**env**: `PIXI_NO_REF_LINKS`
 - <a id="arg---offline" href="#arg---offline">`--offline=<OFFLINE>`</a>
 :  Run without network access, using only cached data. Commands fail if data is missing from the cache. Pass `--offline=false` to override an `offline` setting from the configuration
 <br>**env**: `PIXI_OFFLINE`
@@ -83,8 +59,6 @@ pixi audit [OPTIONS] [COMMAND]
 - <a id="arg---tls-root-certs" href="#arg---tls-root-certs">`--tls-root-certs <TLS_ROOT_CERTS>`</a>
 :  Which TLS root certificates to use: 'webpki' (bundled Mozilla roots) or 'system' (system store)
 <br>**env**: `PIXI_TLS_ROOT_CERTS`
-- <a id="arg---use-environment-activation-cache" href="#arg---use-environment-activation-cache">`--use-environment-activation-cache`</a>
-:  Use environment activation cache (experimental)
 
 ## Global Options
 - <a id="arg---manifest-path" href="#arg---manifest-path">`--manifest-path (-m) <MANIFEST_PATH>`</a>
@@ -95,9 +69,11 @@ pixi audit [OPTIONS] [COMMAND]
 ## Description
 Audit the lock file of the workspace for known vulnerabilities.
 
-Checks conda-forge packages with Basilisk and PyPI packages with OSV, and ranks the vulnerabilities by their EPSS percentile and CISA's catalog of known exploited vulnerabilities. Packages from other channels, private indexes, Git, or paths are listed as not audited. The audit never solves or installs.
+Only the conda and PyPI packages in `pixi.lock` are audited. Other lock files in the workspace, such as `Cargo.lock` or `package-lock.json`, are not read. Conda-forge packages are checked with Basilisk and PyPI packages with OSV. Packages from other channels, private indexes, Git, or paths are listed as not audited. The audit never solves or installs.
 
-Exits with 1 when a vulnerability fails the policy, or when the audit is incomplete or cannot run. Run `pixi audit explain` to learn how to read the report.
+Vulnerabilities are ranked by their EPSS percentile: how the predicted chance of exploitation of a CVE ranks among all CVEs, so 95 means more likely to be exploited than 95% of them. It is not a severity. CVEs in CISA's catalog of known exploited vulnerabilities always come first.
+
+Exits with 1 when a vulnerability fails the policy, or when the audit is incomplete or cannot run. See https://pixi.prefix.dev/latest/security/#auditing-for-vulnerabilities for how to read and act on the report.
 
 
 --8<-- "docs/reference/cli/pixi/audit_extender:example"

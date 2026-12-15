@@ -615,19 +615,19 @@ The policy of [`pixi audit`](cli/pixi/audit/index.md).
 
 ```toml
 [workspace.audit]
-fail-on = "high"
-ignore = [
+fail-on-percentile = 95
+accept-until-fixed = [{ id = "CVE-2026-7777", package = "libssh2", reason = "not reachable" }]
+accept-even-if-fixed = [
   "CVE-2023-0464",
   { id = "CVE-2026-1234", package = "openssl", ecosystem = "conda-forge", up-to-version = "3.1.0", reason = "not reachable", expired-at = "2026-12-01" },
   { package = "vendored-thing", reason = "only used for its data files" },
 ]
-ignore-until-fixed = ["CVE-2026-7777"]
 ```
 
-- `fail-on`: fail only for matches at or above `low`, `medium`, `high`, or `critical`. Matches with unknown severity always fail.
-- `ignore`: advisory ids or aliases, or tables with an `id` and/or `package`, optionally limited by `ecosystem` (`conda-forge` or `PyPI`), `version`, or `up-to-version`.
-- `ignore-until-fixed`: like `ignore`, but each entry must name an `id`, and it stops applying once a fixed release newer than the locked version is reported in the package's own ecosystem.
-- `reason` documents a rule, and `expired-at` (`YYYY-MM-DD`) is the last day, in UTC, on which it applies.
+- `fail-on-percentile`: fail for vulnerabilities at or above this EPSS percentile, from 0 to 100 (default 90). Known exploited vulnerabilities always fail.
+- `accept-until-fixed`: accepted risks that stop applying once a fixed release newer than the locked version is reported in the package's own ecosystem. Each entry must name an `id`.
+- `accept-even-if-fixed`: advisory ids or aliases, or tables with an `id` and/or `package`, that stay accepted after a fix is released.
+- Entries of both lists can be limited by `ecosystem` (`conda-forge` or `PyPI`), `version`, or `up-to-version`. `reason` documents a rule, and `expired-at` (`YYYY-MM-DD`) is the last day, in UTC, on which it applies.
 
 See [Auditing for vulnerabilities](../security.md#auditing-for-vulnerabilities).
 

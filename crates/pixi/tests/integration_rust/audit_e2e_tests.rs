@@ -413,7 +413,7 @@ async fn audit_as(
     argv.extend(args.iter().map(|arg| arg.to_string()));
     let mut args = pixi_cli::audit::Args::try_parse_from(argv).expect("valid arguments");
     args.config_source = isolated_config_source();
-    args.config = pixi.config_cli();
+    args.config.offline = pixi.config_cli().offline;
     let cache = pixi.workspace_path().join("audit-cache");
     let others = endpoints.others.as_str().to_string();
     temp_env::async_with_vars(
@@ -546,7 +546,10 @@ async fn upgrade_previews_and_changes_only_the_affected_direct_requirement() {
     )
     .await;
     let error = audit_fails(&workspace.pixi, &unsafe_candidate, &["fix", "--upgrade"]).await;
-    assert!(error.contains("introduces vulnerabilities"), "{error}");
+    assert!(
+        error.contains("would add vulnerabilities that fail the audit policy"),
+        "{error}"
+    );
     assert_untouched(&workspace.pixi, &before);
     assert_eq!(
         audit(&workspace.pixi, &url, &["fix", "--upgrade"])
@@ -767,7 +770,7 @@ async fn fix_is_rejected_when_the_candidate_loses_audit_coverage() {
 
     let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
     assert!(
-        chain.contains("the candidate lock file audits less than the current one"),
+        chain.contains("the updated lock file would audit fewer packages than the current one"),
         "{chain}"
     );
     assert!(chain.contains("libextra"), "{chain}");
@@ -799,7 +802,7 @@ async fn fix_rejects_the_candidate_when_its_audit_fails() {
     let url = services(flaky, vec![fixed_in("BSLK-SSL", "openssl", Some("3.1.1"))]).await;
     let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
     assert!(
-        chain.contains("auditing the candidate lock file failed"),
+        chain.contains("auditing the updated lock file failed"),
         "{chain}"
     );
     assert_untouched(&workspace.pixi, &before);
@@ -815,7 +818,7 @@ async fn fix_rejects_the_candidate_when_its_audit_fails() {
     .await;
     let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
     assert!(
-        chain.contains("auditing the candidate lock file failed"),
+        chain.contains("auditing the updated lock file failed"),
         "{chain}"
     );
     assert_untouched(&workspace.pixi, &before);

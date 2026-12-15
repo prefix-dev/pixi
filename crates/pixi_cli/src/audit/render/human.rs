@@ -19,9 +19,9 @@ use super::{
     text::{Span, safe_link, sanitize, width, wrap},
 };
 
-/// Vulnerabilities shown without `--all`.
+/// Vulnerabilities shown without `--full`.
 const ROW_LIMIT: usize = 10;
-/// Affected packages shown per vulnerability without `--all`.
+/// Affected packages shown per vulnerability without `--full`.
 const PACKAGE_LIMIT: usize = 2;
 const GAP: &str = "  ";
 
@@ -34,7 +34,7 @@ pub(in crate::audit) struct Options {
     pub colors: bool,
     pub hyperlinks: bool,
     /// Show every vulnerability and every affected package.
-    pub all: bool,
+    pub full: bool,
 }
 
 impl Options {
@@ -159,7 +159,7 @@ fn package_cell(v: &Vulnerability<'_>, policy: &Policy, all: bool) -> (Vec<Span>
 
 impl Row {
     fn new(vulnerability: &Vulnerability<'_>, policy: &Policy, options: &Options) -> Self {
-        let all = options.all;
+        let all = options.full;
         let url = vulnerability.urls().into_iter().find_map(safe_link);
         let mut id = Span::plain(sanitize(vulnerability.id.as_str()));
         if let Some(url) = &url
@@ -448,7 +448,7 @@ pub(in crate::audit) fn render(report: &AuditReport, policy: &Policy, options: &
         coverage.extend(paragraph(
             &format!(
                 "Not audited: {}",
-                not_audited_list(&report.not_audited, options.all)
+                not_audited_list(&report.not_audited, options.full)
             ),
             "  ",
             Style::new().dim(),
@@ -462,7 +462,7 @@ pub(in crate::audit) fn render(report: &AuditReport, policy: &Policy, options: &
     let visible: Vec<_> = vulnerabilities
         .iter()
         .filter(|v| {
-            if options.all || policy.fails(v) {
+            if options.full || policy.fails(v) {
                 return true;
             }
             if remaining == 0 {
@@ -524,10 +524,18 @@ pub(in crate::audit) fn render(report: &AuditReport, policy: &Policy, options: &
 
         if shown < vulnerabilities.len() || rows.iter().any(|r| r.hidden_packages > 0) {
             let text = format!(
-                "Showing {shown} of {} vulnerabilities · Show all: pixi audit --all",
+                "Showing {shown} of {} vulnerabilities · Show all: pixi audit --full",
                 vulnerabilities.len()
             );
             sections[table_section].extend(paragraph(&text, "", Style::new().dim(), options));
+        }
+        if visible.iter().any(|v| v.percentile().is_some()) {
+            sections.push(paragraph(
+                "EPSS percentile: how likely the CVE is to be exploited, ranked against all CVEs. 95 means more likely than 95% of them. It is not a severity.",
+                "",
+                Style::new().dim(),
+                options,
+            ));
         }
     }
 
@@ -617,7 +625,7 @@ fn actions(active: &[&Vulnerability<'_>], policy: &Policy, options: &Options) ->
     if fixable > 0 {
         suggest(
             format!(
-                "{} {} a reported fix. To try updating the lockfile, run:",
+                "{} {} a reported fix. To try updating the lock file, run:",
                 count(fixable, "vulnerability", "vulnerabilities"),
                 if fixable == 1 { "has" } else { "have" }
             ),

@@ -46,8 +46,9 @@ use super::{
 /// upgrade manifest requirements. PyPI source resolution can use a temporary
 /// build environment, without installing into project environments. Audits the
 /// whole result. The lock file is replaced only when the result resolves at
-/// least one vulnerability, introduces none, keeps every package audited,
-/// and is audited completely. Run `pixi install` afterwards. The
+/// least one vulnerability, leaves fewer vulnerabilities than before, adds
+/// none that fails the policy, keeps every package audited, and is audited
+/// completely. Run `pixi install` afterwards. The
 /// constraints are not saved, so a later unconstrained solve can select an
 /// affected release again. Covers every environment and platform.
 ///
@@ -61,8 +62,9 @@ pub struct Args {
     pub upgrade: bool,
 
     /// Show the verified manifest and lock file changes without writing either file.
-    #[arg(long, conflicts_with = "succeed_on_update")]
+    #[arg(short = 'n', long, conflicts_with = "succeed_on_update")]
     pub dry_run: bool,
+
     /// Only fix vulnerabilities at or above this EPSS percentile (0-100), and
     /// known exploited ones. Vulnerabilities without a percentile are then
     /// skipped.
@@ -79,6 +81,9 @@ pub struct Args {
 
     #[clap(flatten)]
     pub output: OutputArgs,
+
+    #[clap(flatten)]
+    pub config: pixi_config::ConfigCli,
 }
 
 /// The bytes of the files `--fix` depends on, captured before solving so
@@ -121,10 +126,13 @@ impl InputSnapshot {
 #[derive(Debug, Error, Diagnostic)]
 pub(super) enum FixRejected {
     #[error(
-        "the audit of the current lock file is incomplete, so fixes cannot be selected and verified"
+        "{} could not be loaded, so fixes cannot be selected and verified",
+        .0.join(" and ")
     )]
-    #[diagnostic(help("run `pixi audit` to see which data is missing"))]
-    BaselineIncomplete,
+    #[diagnostic(help(
+        "check the network connection and the PIXI_AUDIT_EPSS_BASE_URL and PIXI_AUDIT_KEV_URL endpoints, then run `pixi audit fix` again"
+    ))]
+    BaselineIncomplete(Vec<&'static str>),
 
     #[error(
         "no selected vulnerability can be fixed with a temporary constraint:\n{}",
@@ -142,14 +150,20 @@ pub(super) enum FixRejected {
         UpdateLockFileError,
     ),
 
-    #[error("auditing the candidate lock file failed")]
+    #[error("auditing the updated lock file failed")]
     CandidateAudit(#[source] LockFileAuditError),
 
-    #[error("the audit of the candidate lock file is incomplete, so it cannot be verified")]
-    CandidateIncomplete,
+    #[error(
+        "{} could not be loaded while auditing the updated lock file, so it cannot be verified",
+        .0.join(" and ")
+    )]
+    #[diagnostic(help(
+        "check the network connection and the PIXI_AUDIT_EPSS_BASE_URL and PIXI_AUDIT_KEV_URL endpoints, then run `pixi audit fix` again"
+    ))]
+    CandidateIncomplete(Vec<&'static str>),
 
     #[error(
-        "the candidate lock file introduces vulnerabilities:\n{}",
+        "the updated lock file would add vulnerabilities that fail the audit policy:\n{}",
         .0.iter().map(|line| format!("  - {line}")).join("\n")
     )]
     #[diagnostic(help(
@@ -158,7 +172,20 @@ pub(super) enum FixRejected {
     NewVulnerabilities(Vec<String>),
 
     #[error(
-        "the candidate lock file resolves none of the selected vulnerabilities:\n{}",
+        "the updated lock file would add vulnerabilities without reducing their number ({before} before, {after} after):\n{}",
+        .introduced.iter().map(|line| format!("  - {line}")).join("\n")
+    )]
+    #[diagnostic(help(
+        "the solver selected another affected release, or a dependency changed; update the affected dependencies by hand"
+    ))]
+    NoNetReduction {
+        before: usize,
+        after: usize,
+        introduced: Vec<String>,
+    },
+
+    #[error(
+        "the updated lock file would resolve none of the selected vulnerabilities:\n{}",
         .0.iter().map(|line| format!("  - {line}")).join("\n")
     )]
     #[diagnostic(help(
@@ -167,7 +194,7 @@ pub(super) enum FixRejected {
     NoProgress(Vec<String>),
 
     #[error(
-        "the candidate lock file audits less than the current one:\n{}",
+        "the updated lock file would audit fewer packages than the current one:\n{}",
         .0.iter().map(|line| format!("  - {line}")).join("\n")
     )]
     CoverageLost(Vec<String>),
@@ -187,12 +214,14 @@ enum FixOutcome {
     /// The candidate passed verification. Neither file has been written.
     Verified {
         manifest: Option<String>,
-        report: AuditReport,
+        report: Box<AuditReport>,
         lock_file: LockFile,
         lock_file_contents: String,
         constraints: Vec<TemporaryConstraint>,
         resolved: usize,
         remaining: Vec<String>,
+        /// Vulnerabilities the update adds, none of which fails the policy.
+        introduced: Vec<String>,
     },
     /// Nothing was written.
     Rejected(FixRejected),
@@ -378,15 +407,58 @@ fn describe(vuln_match: &Match, scope: &Scope) -> String {
 
 /// Active matches of `candidate` with a vulnerability that `baseline` had
 /// no active match for in the same scope.
-fn introduced(baseline: &AuditReport, candidate: &AuditReport) -> Vec<String> {
+fn introduced<'a>(baseline: &AuditReport, candidate: &'a AuditReport) -> Vec<(&'a Match, Scope)> {
     let before = known(&baseline.matches);
     candidate
         .matches
         .iter()
         .flat_map(|m| scopes(m).map(move |scope| (m, scope)))
         .filter(|(m, scope)| !before.get(scope).is_some_and(|known| known.covers(m)))
-        .map(|(m, scope)| describe(m, &scope))
         .collect()
+}
+
+/// The number of distinct vulnerabilities with an active match.
+fn active_vulnerabilities(report: &AuditReport) -> usize {
+    report
+        .vulnerabilities()
+        .iter()
+        .filter(|vulnerability| !vulnerability.active.is_empty())
+        .count()
+}
+
+/// Whether the vulnerabilities `candidate` adds to `baseline` are an
+/// acceptable trade: none fails the policy, and fewer vulnerabilities
+/// remain overall. Returns the added ones to report.
+fn check_introduced(
+    policy: &pixi_audit::Policy,
+    baseline: &AuditReport,
+    candidate: &AuditReport,
+) -> Result<Vec<String>, FixRejected> {
+    let new = introduced(baseline, candidate);
+    if new.is_empty() {
+        return Ok(Vec::new());
+    }
+    let failing: Vec<String> = new
+        .iter()
+        .filter(|(m, _)| policy.fails_match(m))
+        .map(|(m, scope)| describe(m, scope))
+        .collect();
+    if !failing.is_empty() {
+        return Err(FixRejected::NewVulnerabilities(failing));
+    }
+    let introduced = new.iter().map(|(m, scope)| describe(m, scope)).collect();
+    let (before, after) = (
+        active_vulnerabilities(baseline),
+        active_vulnerabilities(candidate),
+    );
+    if after >= before {
+        return Err(FixRejected::NoNetReduction {
+            before,
+            after,
+            introduced,
+        });
+    }
+    Ok(introduced)
 }
 
 /// Splits the targets into those the candidate resolved and those it still
@@ -412,17 +484,22 @@ fn resolution(targets: &[&Match], candidate: &AuditReport) -> (usize, Vec<String
     (resolved, remaining)
 }
 
-/// Whether a threat feed failed for a report with CVEs. Fix selection and
+/// The threat feeds that failed for a report with CVEs. Fix selection and
 /// verification need the data even where the policy only warns.
-fn threat_data_missing(report: &AuditReport) -> bool {
-    [&report.threat_data.epss, &report.threat_data.kev]
-        .into_iter()
-        .any(|status| {
-            !matches!(
-                status,
-                ThreatSourceStatus::Loaded { .. } | ThreatSourceStatus::Skipped
-            )
-        })
+fn threat_data_missing(report: &AuditReport) -> Vec<&'static str> {
+    [
+        ("EPSS scores", &report.threat_data.epss),
+        ("the CISA KEV catalog", &report.threat_data.kev),
+    ]
+    .into_iter()
+    .filter(|(_, status)| {
+        !matches!(
+            status,
+            ThreatSourceStatus::Loaded { .. } | ThreatSourceStatus::Skipped
+        )
+    })
+    .map(|(name, _)| name)
+    .collect()
 }
 
 #[derive(Clone, Copy)]
@@ -495,7 +572,10 @@ impl FixRejected {
         self.requirements_block_fix()
             || matches!(
                 self,
-                Self::CoverageLost(_) | Self::NewVulnerabilities(_) | Self::NoProgress(_)
+                Self::CoverageLost(_)
+                    | Self::NewVulnerabilities(_)
+                    | Self::NoNetReduction { .. }
+                    | Self::NoProgress(_)
             )
     }
 }
@@ -508,8 +588,11 @@ async fn run(
     scope: UpgradeScope,
 ) -> miette::Result<FixOutcome> {
     let workspace = &session.workspace;
-    if threat_data_missing(baseline) {
-        return Ok(FixOutcome::Rejected(FixRejected::BaselineIncomplete));
+    let missing = threat_data_missing(baseline);
+    if !missing.is_empty() {
+        return Ok(FixOutcome::Rejected(FixRejected::BaselineIncomplete(
+            missing,
+        )));
     }
     let targets = selection.targets(baseline);
     if targets.is_empty() {
@@ -619,7 +702,7 @@ async fn run(
             return Ok(FixOutcome::Rejected(rejection));
         }
         eprintln!(
-            "Exact reported fixes could not be solved together. Trying later releases for fixes without a range; the candidate lock file must pass re-audit."
+            "Exact reported fixes could not be solved together. Trying later releases for fixes without a range; the updated lock file must pass another audit."
         );
         retried = true;
         plan = next;
@@ -645,15 +728,18 @@ async fn run(
         .audit(
             &session.clients,
             &candidate,
-            "Auditing the candidate lock file",
+            "Auditing the updated lock file",
         )
         .await
     {
         Ok(report) => report,
         Err(err) => return Ok(FixOutcome::Rejected(FixRejected::CandidateAudit(err))),
     };
-    if threat_data_missing(&candidate_report) {
-        return Ok(FixOutcome::Rejected(FixRejected::CandidateIncomplete));
+    let missing = threat_data_missing(&candidate_report);
+    if !missing.is_empty() {
+        return Ok(FixOutcome::Rejected(FixRejected::CandidateIncomplete(
+            missing,
+        )));
     }
     let regressions = Coverage::from_lock_file(&session.lock_file)
         .and_then(|before| Ok(before.regressions(&Coverage::from_lock_file(&candidate)?)))
@@ -663,18 +749,18 @@ async fn run(
             regressions.iter().map(describe_regression).collect(),
         )));
     }
-    let new = introduced(baseline, &candidate_report);
-    if !new.is_empty() {
-        return Ok(FixOutcome::Rejected(FixRejected::NewVulnerabilities(new)));
-    }
     let (resolved, remaining) = resolution(&targets, &candidate_report);
     if resolved == 0 {
         return Ok(FixOutcome::Rejected(FixRejected::NoProgress(remaining)));
     }
+    let introduced = match check_introduced(&auditor.policy.policy, baseline, &candidate_report) {
+        Ok(introduced) => introduced,
+        Err(rejection) => return Ok(FixOutcome::Rejected(rejection)),
+    };
 
     let contents = candidate
         .render_to_string()
-        .map_err(|err| miette::miette!("failed to serialize the candidate lock file: {err}"))?;
+        .map_err(|err| miette::miette!("failed to serialize the updated lock file: {err}"))?;
     let changed = session.inputs.changed_paths().map_err(|err| {
         miette::miette!("failed to re-read the inputs of `pixi audit fix`: {err}")
     })?;
@@ -683,12 +769,13 @@ async fn run(
     }
     Ok(FixOutcome::Verified {
         manifest,
-        report: candidate_report,
+        report: Box::new(candidate_report),
         lock_file: candidate,
         lock_file_contents: contents,
         constraints: plan.constraints,
         resolved,
         remaining,
+        introduced,
     })
 }
 
@@ -773,7 +860,7 @@ fn write(
 ) -> miette::Result<()> {
     let policy = &session.policy.policy;
     match output.args.format() {
-        Format::Table => {
+        Format::Human => {
             output.write_notices(report, policy);
             return Ok(());
         }
@@ -962,6 +1049,7 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
             constraints,
             resolved,
             remaining,
+            introduced,
         } => {
             let changes = VerifiedChanges::new(&session, manifest.as_deref(), &lock_file_contents)?;
             if args.dry_run {
@@ -988,6 +1076,9 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
             );
             for line in &remaining {
                 tracing::warn!("not resolved by the update: {line}");
+            }
+            for line in &introduced {
+                tracing::warn!("added by the update, below the policy threshold: {line}");
             }
             if !args.dry_run {
                 eprintln!(
@@ -1070,15 +1161,68 @@ mod tests {
         // The same CVE at another version under another advisory id is known.
         let moved = report(vec![finding("GHSA-1", &["CVE-2026-1"], "1.1")], vec![]);
         assert!(introduced(&baseline, &moved).is_empty());
+        let describe_all = |new: Vec<(&Match, Scope)>| -> Vec<String> {
+            new.iter().map(|(m, scope)| describe(m, scope)).collect()
+        };
         // Another CVE on an advisory sharing one alias is new.
         let widened = report(
             vec![finding("GHSA-1", &["CVE-2026-1", "CVE-2026-2"], "1.1")],
             vec![],
         );
         assert_eq!(
-            introduced(&baseline, &widened),
+            describe_all(introduced(&baseline, &widened)),
             ["GHSA-1 in openssl 1.1 (conda-forge, environment 'default')"]
         );
+    }
+
+    fn scored(id: &str, version: &str, percentile: f64) -> Match {
+        let mut m = finding(id, &[], version);
+        m.epss = vec![EpssScore {
+            cve: id.to_string(),
+            epss: 0.1,
+            percentile,
+            date: "2026-12-01".to_string(),
+        }];
+        m
+    }
+
+    #[test]
+    fn an_update_may_add_a_vulnerability_below_the_threshold_if_fewer_remain() {
+        let policy = pixi_audit::Policy::default();
+        let baseline = report(
+            vec![
+                scored("CVE-2026-1", "1.0", 0.95),
+                scored("CVE-2026-2", "1.0", 0.5),
+            ],
+            vec![],
+        );
+        let traded = report(vec![scored("CVE-2026-3", "1.1", 0.2)], vec![]);
+        assert_eq!(
+            check_introduced(&policy, &baseline, &traded).expect("fewer remain"),
+            ["CVE-2026-3 in openssl 1.1 (conda-forge, environment 'default')"]
+        );
+
+        let same_count = report(
+            vec![
+                scored("CVE-2026-2", "1.1", 0.5),
+                scored("CVE-2026-3", "1.1", 0.2),
+            ],
+            vec![],
+        );
+        assert!(matches!(
+            check_introduced(&policy, &baseline, &same_count),
+            Err(FixRejected::NoNetReduction {
+                before: 2,
+                after: 2,
+                ..
+            })
+        ));
+
+        let failing = report(vec![scored("CVE-2026-3", "1.1", 0.99)], vec![]);
+        assert!(matches!(
+            check_introduced(&policy, &baseline, &failing),
+            Err(FixRejected::NewVulnerabilities(_))
+        ));
     }
 
     #[test]

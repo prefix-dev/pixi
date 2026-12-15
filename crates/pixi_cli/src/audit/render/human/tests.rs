@@ -134,7 +134,7 @@ fn options(width: usize) -> Options {
         width,
         colors: false,
         hyperlinks: false,
-        all: false,
+        full: false,
     }
 }
 
@@ -196,8 +196,11 @@ fn renders_one_row_per_vulnerability_at_80_columns() {
       Fix: No known fix
       Details: https://github.com/advisories/GHSA-9wx4-h78v-vm56
 
+    EPSS percentile: how likely the CVE is to be exploited, ranked against all CVEs.
+    95 means more likely than 95% of them. It is not a severity.
+
     Next steps:
-    • 2 vulnerabilities have a reported fix. To try updating the lockfile, run:
+    • 2 vulnerabilities have a reported fix. To try updating the lock file, run:
       pixi audit fix
 
     • 1 policy failure has no known fix. To review whether to accept the risk, run:
@@ -232,8 +235,11 @@ fn wide_terminals_keep_headers_on_one_line() {
       CVE-2026-9999        https://basilisk.prefix.dev/advisories/CVE-2026-9999
       GHSA-9wx4-h78v-vm56  https://github.com/advisories/GHSA-9wx4-h78v-vm56
 
+    EPSS percentile: how likely the CVE is to be exploited, ranked against all CVEs. 95 means more likely than 95% of them.
+    It is not a severity.
+
     Next steps:
-    • 2 vulnerabilities have a reported fix. To try updating the lockfile, run:
+    • 2 vulnerabilities have a reported fix. To try updating the lock file, run:
       pixi audit fix
 
     • 1 policy failure has no known fix. To review whether to accept the risk, run:
@@ -289,9 +295,13 @@ fn narrow_terminals_wrap_and_then_stack() {
       Fix: No known fix
       Details: https://github.com/advisories/GHSA-9wx4-h78v-vm56
 
+    EPSS percentile: how likely the CVE is to be exploited,
+    ranked against all CVEs. 95 means more likely than 95% of
+    them. It is not a severity.
+
     Next steps:
     • 2 vulnerabilities have a reported fix. To try updating the
-      lockfile, run:
+      lock file, run:
       pixi audit fix
 
     • 1 policy failure has no known fix. To review whether to
@@ -348,9 +358,14 @@ fn narrow_terminals_wrap_and_then_stack() {
       Fix: No known fix
       Details: https://github.com/advisories/GHSA-9wx4-h78v-vm56
 
+    EPSS percentile: how likely the CVE is
+    to be exploited, ranked against all
+    CVEs. 95 means more likely than 95% of
+    them. It is not a severity.
+
     Next steps:
     • 2 vulnerabilities have a reported fix.
-      To try updating the lockfile, run:
+      To try updating the lock file, run:
       pixi audit fix
 
     • 1 policy failure has no known fix. To
@@ -413,14 +428,14 @@ fn limits_count_hidden_rows_and_packages_exactly() {
     // 5 + 12 vulnerabilities; the shown rows list 6 + 5 of 7 + 12 packages.
     let text = rendered(&report, &options(80)).replace('\n', " ");
     assert!(
-        text.contains("Showing 10 of 17 vulnerabilities · Show all: pixi audit --all"),
+        text.contains("Showing 10 of 17 vulnerabilities · Show all: pixi audit --full"),
         "{text}"
     );
     assert!(!text.contains("+1 more"));
     let all = rendered(
         &report,
         &Options {
-            all: true,
+            full: true,
             ..options(80)
         },
     );

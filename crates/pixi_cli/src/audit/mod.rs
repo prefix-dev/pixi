@@ -16,7 +16,6 @@ use error::AuditCommandError;
 mod accept;
 mod clients;
 mod error;
-mod explain;
 mod fix;
 mod policy;
 mod render;
@@ -28,15 +27,21 @@ use render::{
 
 /// Audit the lock file of the workspace for known vulnerabilities.
 ///
-/// Checks conda-forge packages with Basilisk and PyPI packages with OSV, and
-/// ranks the vulnerabilities by their EPSS percentile and CISA's catalog of
-/// known exploited vulnerabilities. Packages from other channels, private
-/// indexes, Git, or paths are listed as not audited. The audit never solves
-/// or installs.
+/// Only the conda and PyPI packages in `pixi.lock` are audited. Other lock
+/// files in the workspace, such as `Cargo.lock` or `package-lock.json`, are
+/// not read. Conda-forge packages are checked with Basilisk and PyPI packages
+/// with OSV. Packages from other channels, private indexes, Git, or paths are
+/// listed as not audited. The audit never solves or installs.
+///
+/// Vulnerabilities are ranked by their EPSS percentile: how the predicted
+/// chance of exploitation of a CVE ranks among all CVEs, so 95 means more
+/// likely to be exploited than 95% of them. It is not a severity. CVEs in
+/// CISA's catalog of known exploited vulnerabilities always come first.
 ///
 /// Exits with 1 when a vulnerability fails the policy, or when the audit is
-/// incomplete or cannot run. Run `pixi audit explain` to learn how to read
-/// the report.
+/// incomplete or cannot run. See
+/// https://pixi.sh/latest/security/#auditing-for-vulnerabilities for
+/// how to read and act on the report.
 #[derive(Debug, Parser)]
 pub struct Args {
     #[command(subcommand)]
@@ -49,7 +54,7 @@ pub struct Args {
     pub workspace_config: WorkspaceConfig,
 
     #[clap(flatten)]
-    pub config: pixi_config::ConfigCli,
+    pub config: NetworkConfigCli,
 
     /// Audit only this environment (repeatable).
     #[arg(long = "environment", short = 'e', value_name = "ENVIRONMENT")]
@@ -64,6 +69,55 @@ pub struct Args {
 
     #[clap(flatten)]
     pub output: OutputArgs,
+}
+
+/// The configuration options that apply to commands that only make network
+/// requests. `pixi audit fix` solves, so it takes all of them.
+#[derive(Debug, Clone, Default, clap::Args)]
+pub struct NetworkConfigCli {
+    /// Path to the file containing the authentication token.
+    #[arg(long, help_heading = pixi_consts::consts::CLAP_CONFIG_OPTIONS)]
+    pub auth_file: Option<PathBuf>,
+
+    /// Run without network access, using only cached data. Commands fail if
+    /// data is missing from the cache. Pass `--offline=false` to override an
+    /// `offline` setting from the configuration.
+    #[arg(
+        long,
+        env = "PIXI_OFFLINE",
+        num_args = 0..=1,
+        require_equals = true,
+        default_missing_value = "true",
+        value_parser = clap::builder::BoolishValueParser::new(),
+        help_heading = pixi_consts::consts::CLAP_CONFIG_OPTIONS
+    )]
+    pub offline: Option<bool>,
+
+    #[clap(flatten)]
+    pub tls: pixi_config::ConfigCliTls,
+}
+
+impl NetworkConfigCli {
+    /// `config` with these options where it does not set them itself.
+    fn fill(self, mut config: pixi_config::ConfigCli) -> pixi_config::ConfigCli {
+        config.auth_file = config.auth_file.or(self.auth_file);
+        config.offline = config.offline.or(self.offline);
+        config.tls.tls_no_verify |= self.tls.tls_no_verify;
+        config.tls.tls_root_certs = config.tls.tls_root_certs.or(self.tls.tls_root_certs);
+        config
+    }
+}
+
+impl From<NetworkConfigCli> for pixi_config::Config {
+    fn from(cli: NetworkConfigCli) -> Self {
+        pixi_config::ConfigCli {
+            auth_file: cli.auth_file,
+            offline: cli.offline,
+            tls: cli.tls,
+            ..Default::default()
+        }
+        .into()
+    }
 }
 
 /// Options that decide which vulnerabilities fail.
@@ -90,42 +144,48 @@ impl PolicyArgs {
 /// Options of the report on stdout.
 #[derive(Debug, Clone, Default, clap::Args)]
 pub struct OutputArgs {
-    /// Show every vulnerability and every affected package in the table.
-    /// JSON and SARIF reports are always complete.
-    #[arg(long)]
-    pub all: bool,
+    /// Show every vulnerability and every affected package instead of a
+    /// preview. JSON and SARIF reports are always complete.
+    #[arg(long, conflicts_with_all = ["json", "sarif"])]
+    pub full: bool,
 
-    /// Print the report as JSON (same as `--format json`).
-    #[arg(long, conflicts_with = "format")]
+    /// Print the report as JSON, with every vulnerability match.
+    #[arg(long, conflicts_with = "sarif")]
     pub json: bool,
 
-    /// The format of the report on stdout.
-    #[arg(long, value_enum, default_value_t = Format::Table)]
-    pub format: Format,
+    /// Print the report as SARIF 2.1.0, for GitHub code scanning and similar
+    /// tools.
+    #[arg(long)]
+    pub sarif: bool,
 }
 
 impl OutputArgs {
     fn is_default(&self) -> bool {
-        !self.all && !self.json && self.format == Format::Table
+        !self.full && !self.json && !self.sarif
     }
 
     fn format(&self) -> Format {
-        if self.json { Format::Json } else { self.format }
+        if self.json {
+            Format::Json
+        } else if self.sarif {
+            Format::Sarif
+        } else {
+            Format::Human
+        }
     }
 }
 
 #[derive(Debug, Subcommand)]
 enum Command {
-    Explain(explain::Args),
     Fix(fix::Args),
     Accept(accept::Args),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, ValueEnum)]
+/// The format of the report on stdout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Format {
-    /// One row per vulnerability, with a summary and next steps.
-    #[default]
-    Table,
+    /// One entry per vulnerability, with a summary and next steps.
+    Human,
     /// Pretty-printed JSON with every vulnerability match.
     Json,
     /// SARIF 2.1.0, for GitHub code scanning and similar tools.
@@ -300,7 +360,6 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
         && audit_options_given
     {
         let name = match command {
-            Command::Explain(_) => "explain",
             Command::Fix(_) => "fix",
             Command::Accept(_) => "accept",
         };
@@ -312,23 +371,19 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
 
     let locator = crate::workspace_locator()
         .with_global_config_source(args.config_source.source())
-        .with_search_start(args.workspace_config.workspace_locator_start())
-        .with_cli_config(args.config.clone());
+        .with_search_start(args.workspace_config.workspace_locator_start());
     match args.command {
-        Some(Command::Explain(_)) => {
-            write_stdout(explain::EXPLANATION)
-                .map_err(|err| miette::miette!("failed to write the explanation: {err}"))?;
-            Ok(ExitCode::SUCCESS)
-        }
-        Some(Command::Accept(args)) => {
-            accept::execute(args, locator).await?;
+        Some(Command::Accept(accept_args)) => {
+            accept::execute(accept_args, locator.with_cli_config(args.config)).await?;
             Ok(ExitCode::SUCCESS)
         }
         Some(Command::Fix(fix_args)) => {
+            let locator = locator.with_cli_config(args.config.fill(fix_args.config.clone()));
             let session = Session::open(locator, &fix_args.policy).await?;
             fix::execute(session, fix_args).await
         }
         None => {
+            let locator = locator.with_cli_config(args.config.clone());
             let session = Session::open(locator, &args.policy).await?;
             let auditor = Auditor {
                 policy: session.policy.clone(),
@@ -350,7 +405,7 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
                 state: ReportState::Current,
             };
             output.write(&report, &session.policy.policy)?;
-            if args.output.format() == Format::Table {
+            if args.output.format() == Format::Human {
                 return Ok(if session.policy.policy.evaluate(&report).passes() {
                     ExitCode::SUCCESS
                 } else {
@@ -404,7 +459,7 @@ impl Output<'_> {
                 json.push('\n');
                 json
             }
-            Format::Table => {
+            Format::Human => {
                 let terminal = console::Term::stdout();
                 human::render(
                     report,
@@ -416,7 +471,7 @@ impl Output<'_> {
                             .map_or(80, |(_, columns)| usize::from(columns)),
                         colors: console::colors_enabled(),
                         hyperlinks: supports_hyperlinks::on(supports_hyperlinks::Stream::Stdout),
-                        all: self.args.all,
+                        full: self.args.full,
                     },
                 )
             }
@@ -444,7 +499,7 @@ impl Output<'_> {
     fn write_notices(&self, report: &AuditReport, policy: &Policy) {
         // The table states this itself.
         let unscored = policy.evaluate(report).unscored;
-        if self.args.format() != Format::Table && unscored > 0 {
+        if self.args.format() != Format::Human && unscored > 0 {
             tracing::warn!(
                 "{} without an EPSS percentile only {}",
                 render::count(unscored, "vulnerability", "vulnerabilities"),

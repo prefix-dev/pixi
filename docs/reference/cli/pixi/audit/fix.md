@@ -16,7 +16,7 @@ pixi audit fix [OPTIONS]
 ## Options
 - <a id="arg---upgrade" href="#arg---upgrade">`--upgrade`</a>
 :  Allow manifest upgrades if current requirements block a fix: first affected direct dependencies, then all upgradable dependencies if needed
-- <a id="arg---dry-run" href="#arg---dry-run">`--dry-run`</a>
+- <a id="arg---dry-run" href="#arg---dry-run">`--dry-run (-n)`</a>
 :  Show the verified manifest and lock file changes without writing either file
 - <a id="arg---min-percentile" href="#arg---min-percentile">`--min-percentile <PERCENTILE>`</a>
 :  Only fix vulnerabilities at or above this EPSS percentile (0-100), and known exploited ones. Vulnerabilities without a percentile are then skipped
@@ -28,19 +28,53 @@ pixi audit fix [OPTIONS]
 :  Report vulnerabilities in this ecosystem without failing the audit (repeatable)
 <br>May be provided more than once.
 <br>**options**: `conda-forge`, `pypi`
-- <a id="arg---all" href="#arg---all">`--all`</a>
-:  Show every vulnerability and every affected package in the table. JSON and SARIF reports are always complete
+- <a id="arg---full" href="#arg---full">`--full`</a>
+:  Show every vulnerability and every affected package instead of a preview. JSON and SARIF reports are always complete
 - <a id="arg---json" href="#arg---json">`--json`</a>
-:  Print the report as JSON (same as `--format json`)
-- <a id="arg---format" href="#arg---format">`--format <FORMAT>`</a>
-:  The format of the report on stdout
-<br>**default**: `table`
-<br>**options**: `table`, `json`, `sarif`
+:  Print the report as JSON, with every vulnerability match
+- <a id="arg---sarif" href="#arg---sarif">`--sarif`</a>
+:  Print the report as SARIF 2.1.0, for GitHub code scanning and similar tools
+
+## Config Options
+- <a id="arg---auth-file" href="#arg---auth-file">`--auth-file <AUTH_FILE>`</a>
+:  Path to the file containing the authentication token
+- <a id="arg---concurrent-downloads" href="#arg---concurrent-downloads">`--concurrent-downloads <CONCURRENT_DOWNLOADS>`</a>
+:  Max concurrent network requests, default is `50`
+- <a id="arg---concurrent-solves" href="#arg---concurrent-solves">`--concurrent-solves <CONCURRENT_SOLVES>`</a>
+:  Max concurrent solves, default is the number of CPUs
+- <a id="arg---pinning-strategy" href="#arg---pinning-strategy">`--pinning-strategy <PINNING_STRATEGY>`</a>
+:  Set pinning strategy
+<br>**options**: `semver`, `minor`, `major`, `latest-up`, `exact-version`, `no-pin`
+- <a id="arg---pypi-keyring-provider" href="#arg---pypi-keyring-provider">`--pypi-keyring-provider <PYPI_KEYRING_PROVIDER>`</a>
+:  Specifies whether to use the keyring to look up credentials for PyPI
+<br>**options**: `disabled`, `subprocess`
+- <a id="arg---run-post-link-scripts" href="#arg---run-post-link-scripts">`--run-post-link-scripts`</a>
+:  Run post-link scripts (insecure)
+- <a id="arg---no-symbolic-links" href="#arg---no-symbolic-links">`--no-symbolic-links`</a>
+:  Disallow symbolic links during package installation
+<br>**env**: `PIXI_NO_SYMBOLIC_LINKS`
+- <a id="arg---no-hard-links" href="#arg---no-hard-links">`--no-hard-links`</a>
+:  Disallow hard links during package installation
+<br>**env**: `PIXI_NO_HARD_LINKS`
+- <a id="arg---no-ref-links" href="#arg---no-ref-links">`--no-ref-links`</a>
+:  Disallow ref links (copy-on-write) during package installation
+<br>**env**: `PIXI_NO_REF_LINKS`
+- <a id="arg---offline" href="#arg---offline">`--offline=<OFFLINE>`</a>
+:  Run without network access, using only cached data. Commands fail if data is missing from the cache. Pass `--offline=false` to override an `offline` setting from the configuration
+<br>**env**: `PIXI_OFFLINE`
+<br>**options**: `y`, `yes`, `t`, `true`, `on`, `1`, `n`, `no`, `f`, `false`, `off`, `0`
+- <a id="arg---tls-no-verify" href="#arg---tls-no-verify">`--tls-no-verify`</a>
+:  Do not verify the TLS certificate of the server
+- <a id="arg---tls-root-certs" href="#arg---tls-root-certs">`--tls-root-certs <TLS_ROOT_CERTS>`</a>
+:  Which TLS root certificates to use: 'webpki' (bundled Mozilla roots) or 'system' (system store)
+<br>**env**: `PIXI_TLS_ROOT_CERTS`
+- <a id="arg---use-environment-activation-cache" href="#arg---use-environment-activation-cache">`--use-environment-activation-cache`</a>
+:  Use environment activation cache (experimental)
 
 ## Description
 Update the lock file to fixed releases of vulnerable packages.
 
-Without `--min-percentile`, attempts every available fix that no ignore rule covers, also below the failure threshold and for vulnerabilities without an EPSS percentile. By default, solves once with temporary constraints without editing the manifest. With `--upgrade`, may also upgrade manifest requirements. PyPI source resolution can use a temporary build environment, without installing into project environments. Audits the whole result. The lock file is replaced only when the result resolves at least one vulnerability, introduces none, keeps every package audited, and is audited completely. Run `pixi install` afterwards. The constraints are not saved, so a later unconstrained solve can select an affected release again. Covers every environment and platform.
+Without `--min-percentile`, attempts every available fix that no ignore rule covers, also below the failure threshold and for vulnerabilities without an EPSS percentile. By default, solves once with temporary constraints without editing the manifest. With `--upgrade`, may also upgrade manifest requirements. PyPI source resolution can use a temporary build environment, without installing into project environments. Audits the whole result. The lock file is replaced only when the result resolves at least one vulnerability, leaves fewer vulnerabilities than before, adds none that fails the policy, keeps every package audited, and is audited completely. Run `pixi install` afterwards. The constraints are not saved, so a later unconstrained solve can select an affected release again. Covers every environment and platform.
 
 Exits with 1 when the audit policy fails afterwards, even if fixes were applied, or when no fix could be applied safely.
 

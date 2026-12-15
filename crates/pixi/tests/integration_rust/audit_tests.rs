@@ -225,7 +225,7 @@ async fn audit(
     argv.extend(args.iter().map(|arg| arg.to_string()));
     let mut args = pixi_cli::audit::Args::try_parse_from(argv).expect("valid arguments");
     args.config_source = isolated_config_source();
-    args.config = pixi.config_cli();
+    args.config.offline = pixi.config_cli().offline;
     let cache = pixi.workspace_path().join("audit-cache");
     let url = services.as_str().to_string();
     temp_env::async_with_vars(
@@ -290,8 +290,8 @@ async fn audit_reports_without_writing_solving_or_installing() {
         audit(&workspace.pixi, &services.url, &[]).await.unwrap(),
         std::process::ExitCode::FAILURE
     );
-    for format in ["json", "sarif"] {
-        let err = audit(&workspace.pixi, &services.url, &["--format", format])
+    for format in ["--json", "--sarif"] {
+        let err = audit(&workspace.pixi, &services.url, &[format])
             .await
             .expect_err("the vulnerable package fails the audit");
         assert_eq!(err.to_string(), "1 vulnerability fails the audit policy");
@@ -415,7 +415,7 @@ async fn fix_applies_only_verified_improvements() {
     let platform = workspace.platform;
 
     // The fixed release is affected by another advisory: the candidate
-    // introduces a vulnerability and is rejected.
+    // adds a vulnerability that fails the policy and is rejected.
     let regressed = audit_services(
         &[
             ("openssl==3.1.0", &["BSLK-1"]),
@@ -431,7 +431,10 @@ async fn fix_applies_only_verified_improvements() {
         .await
         .expect_err("the candidate has a new finding");
     let chain = error_chain(&err);
-    assert!(chain.contains("introduces vulnerabilities"), "{chain}");
+    assert!(
+        chain.contains("would add vulnerabilities that fail the audit policy"),
+        "{chain}"
+    );
     assert!(chain.contains("BSLK-2 in openssl 3.1.1"), "{chain}");
     assert_eq!(
         snapshot(&workspace.pixi),
@@ -778,39 +781,24 @@ async fn missing_lock_files_and_filters_of_fix_are_rejected() {
 }
 
 #[tokio::test]
-async fn explain_needs_no_workspace_or_network() {
-    let missing = std::env::temp_dir()
-        .join("no-workspace-here")
-        .join("pixi.toml");
-    let mut args = pixi_cli::audit::Args::try_parse_from([
-        "audit",
-        "--manifest-path",
-        missing.to_str().expect("UTF-8 path"),
-        "explain",
-    ])
-    .expect("valid arguments");
-    args.config_source = isolated_config_source();
-    assert_eq!(
-        temp_env::async_with_vars(
-            [
-                ("PIXI_AUDIT_BASILISK_URL", Some("not a url")),
-                ("PIXI_AUDIT_TOKEN", Some("invalid")),
-            ],
-            pixi_cli::audit::execute(args),
-        )
-        .await
-        .expect("the explanation is static"),
-        std::process::ExitCode::SUCCESS
-    );
-}
-
-#[tokio::test]
 async fn removed_flags_are_rejected() {
     for flag in ["--ignore-unfixed", "--lock-file"] {
         assert!(pixi_cli::audit::Args::try_parse_from(["audit", flag]).is_err());
     }
     assert!(pixi_cli::audit::Args::try_parse_from(["audit", "pixi.lock"]).is_err());
     assert!(pixi_cli::audit::Args::try_parse_from(["audit", "--format", "by-package"]).is_err());
+    assert!(pixi_cli::audit::Args::try_parse_from(["audit", "--format", "json"]).is_err());
+    assert!(pixi_cli::audit::Args::try_parse_from(["audit", "--all"]).is_err());
+    assert!(pixi_cli::audit::Args::try_parse_from(["audit", "explain"]).is_err());
+    // Only network configuration applies to an audit; `fix` solves and takes
+    // all of it.
+    assert!(
+        pixi_cli::audit::Args::try_parse_from(["audit", "--pinning-strategy", "semver"]).is_err()
+    );
+    pixi_cli::audit::Args::try_parse_from(["audit", "--offline", "--tls-no-verify"])
+        .expect("network configuration");
+    pixi_cli::audit::Args::try_parse_from(["audit", "fix", "-n", "--pinning-strategy", "semver"])
+        .expect("`fix` takes the solver configuration");
 
     for flag in [
         "--fix",
