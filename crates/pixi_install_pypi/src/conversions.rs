@@ -13,8 +13,8 @@ use url::Url;
 use uv_distribution_filename::DistExtension;
 use uv_distribution_filename::{ExtensionError, SourceDistExtension, WheelFilename};
 use uv_distribution_types::{
-    BuiltDist, Dist, IndexUrl, RegistryBuiltDist, RegistryBuiltWheel, RegistrySourceDist,
-    SourceDist, UrlString,
+    BuiltDist, CanonicalFileLocation, Dist, IndexLocations, IndexUrl, RegistryBuiltDist,
+    RegistryBuiltWheel, RegistrySourceDist, SourceDist, UrlString,
 };
 use uv_pypi_types::{ParsedUrl, ParsedUrlError, VerbatimParsedUrl};
 
@@ -22,15 +22,31 @@ use crate::InstallablePypiRecord;
 
 use super::utils::{is_direct_url, strip_direct_scheme};
 
-/// Build an [`IndexUrl`] from the lock file's optional `index_url`.
-/// Falls back to `DEFAULT_PYPI_INDEX_URL` when the lock file has no stored index.
-fn index_url_from_lock(index: Option<&Url>) -> IndexUrl {
-    let url = index
-        .cloned()
-        .unwrap_or_else(|| consts::DEFAULT_PYPI_INDEX_URL.clone());
-    IndexUrl::from(uv_pep508::VerbatimUrl::from(
-        uv_redacted::SafeUrl::from_url(url),
-    ))
+/// Recover the index of a legacy record only when a single proxy can route it.
+fn index_url_from_lock(
+    index: Option<&Url>,
+    artifact: &Url,
+    indexes: &IndexLocations,
+) -> Option<IndexUrl> {
+    // Keep the original PyPI fallback when there are no active proxies.
+    if index.is_some() || indexes.proxy_routes().next().is_none() {
+        let url = index.unwrap_or(&consts::DEFAULT_PYPI_INDEX_URL);
+        return Some(IndexUrl::from(uv_pep508::VerbatimUrl::from(
+            uv_redacted::SafeUrl::from_url(url.clone()),
+        )));
+    }
+
+    // Let uv check the canonical prefix. Unmatched or ambiguous URLs are fetched directly.
+    let location = CanonicalFileLocation::from_lockfile(UrlString::from(
+        uv_redacted::SafeUrl::from_url(artifact.clone()),
+    ));
+    let mut matches = indexes.fetch_indexes().filter(|index| {
+        indexes
+            .proxy_route_for(index.url())
+            .is_some_and(|route| route.artifact_url_for_request(&location).is_ok())
+    });
+    let first = matches.next()?;
+    matches.next().is_none().then(|| first.url().clone())
 }
 
 /// Converts our locked data to a file
@@ -40,7 +56,7 @@ pub fn locked_data_to_file(
     filename: &str,
     requires_python: Option<pep440_rs::VersionSpecifiers>,
 ) -> Result<uv_distribution_types::File, ConversionError> {
-    let location = uv_distribution_types::CanonicalFileLocation::from_lockfile(UrlString::from(
+    let location = CanonicalFileLocation::from_lockfile(UrlString::from(
         uv_redacted::SafeUrl::from_url(url.clone()),
     ));
 
@@ -87,10 +103,18 @@ pub enum ConvertToUvDistError {
 pub fn convert_to_dist(
     record: &InstallablePypiRecord,
     lock_file_dir: &Path,
+    indexes: &IndexLocations,
 ) -> Result<Dist, ConvertToUvDistError> {
-    // Figure out if it is a url from the registry or a direct url
-    let dist = match &record.location {
-        UrlOrPath::Url(url) if is_direct_url(url.scheme()) => {
+    // Direct dependencies never participate in index routing.
+    let index = match &record.location {
+        UrlOrPath::Url(url) if !is_direct_url(url.scheme()) => {
+            index_url_from_lock(record.index_url.as_ref(), url, indexes)
+        }
+        _ => None,
+    };
+
+    let dist = match (&record.location, index) {
+        (UrlOrPath::Url(url), None) => {
             let url_without_direct = strip_direct_scheme(url);
             let pkg_name = to_uv_normalize(&record.name)?;
 
@@ -127,7 +151,7 @@ pub fn convert_to_dist(
                 )?
             }
         }
-        UrlOrPath::Url(url) => {
+        (UrlOrPath::Url(url), Some(index)) => {
             // We consider it to be a registry url
             // Extract last component from registry url
             // should be something like `package-0.1.0-py3-none-any.whl`
@@ -158,7 +182,7 @@ pub fn convert_to_dist(
                     wheels: vec![RegistryBuiltWheel {
                         filename,
                         file: Box::new(file),
-                        index: index_url_from_lock(record.index_url.as_ref()),
+                        index,
                         size_is_authoritative: false,
                     }],
                     best_wheel_index: 0,
@@ -171,7 +195,7 @@ pub fn convert_to_dist(
                     name: pkg_name,
                     version: pkg_version,
                     file: Box::new(file),
-                    index: index_url_from_lock(record.index_url.as_ref()),
+                    index,
                     // I don't think this really matters for the install
                     wheels: vec![],
                     size_is_authoritative: false,
@@ -181,7 +205,7 @@ pub fn convert_to_dist(
                 }))
             }
         }
-        UrlOrPath::Path(path) => {
+        (UrlOrPath::Path(path), _) => {
             let native_path = Path::new(path.as_str());
             let abs_path = if path.is_absolute() {
                 native_path.to_path_buf()
@@ -250,7 +274,7 @@ mod tests {
 
         // Convert the locked data to a uv dist
         // check if it does not panic
-        let dist = convert_to_dist(&locked, &PathBuf::new())
+        let dist = convert_to_dist(&locked, &PathBuf::new(), &Default::default())
             .expect("could not convert wheel with special chars to dist");
 
         // Check if the dist is a built dist

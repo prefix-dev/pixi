@@ -570,9 +570,12 @@ impl<'a> PyPIEnvironmentUpdater<'a> {
 
         // Convert the locked records into uv distributions once.
         // Both the install planner and the hash verification policy derive from them.
-        let required_dists =
-            RequiredDists::from_packages(pypi_records.iter(), self.config.lock_file_dir)
-                .map_err(PyPIUpdateError::RequiredDistributions)?;
+        let required_dists = RequiredDists::from_packages(
+            pypi_records.iter(),
+            self.config.lock_file_dir,
+            &planner_config.index_locations,
+        )
+        .map_err(PyPIUpdateError::RequiredDistributions)?;
         let hash_strategy =
             LockedDistHashes::from_required_dists(&required_dists).into_verify_strategy();
 
