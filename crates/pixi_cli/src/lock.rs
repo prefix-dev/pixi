@@ -6,6 +6,7 @@ use pixi_core::{
     lock_file::{LockFileDerivedData, UpdateLockFileOptions},
 };
 use pixi_diff::{LockFileDiff, LockFileJsonDiff};
+use pixi_manifest::script::conda::CondaScriptManifest;
 
 use crate::cli_config::NoInstallConfig;
 use crate::cli_config::ScriptWorkspaceConfig;
@@ -49,7 +50,7 @@ pub struct Args {
 
 pub async fn execute(args: Args) -> miette::Result<()> {
     let conda_script = match args.workspace_config.script.as_deref() {
-        Some(path) => crate::conda_script::detect_with_fallback(path, false)?,
+        Some(path) => CondaScriptManifest::detect_with_fallback(path, false)?,
         None => None,
     };
     let mut workspace = if let Some(manifest) = conda_script {
