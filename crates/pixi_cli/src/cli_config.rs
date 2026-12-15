@@ -84,37 +84,44 @@ pub(crate) fn script_lock_file_usage(
     requested: LockFileUsage,
     is_script: bool,
     lock_file_exists: bool,
-) -> miette::Result<LockFileUsage> {
+) -> Result<LockFileUsage, MissingScriptLockFileError> {
     if !is_script || lock_file_exists {
         return Ok(requested);
     }
 
     match requested {
         LockFileUsage::Update | LockFileUsage::DryRun => Ok(LockFileUsage::DryRun),
-        LockFileUsage::Locked => Err(miette::miette!(
-            help = "Create one with `pixi lock --script <PATH>`.",
-            "no lock file exists for the script, but `--locked` was requested"
-        )),
-        LockFileUsage::Frozen => Err(miette::miette!(
-            help = "Create one with `pixi lock --script <PATH>`.",
-            "no lock file exists for the script, but `--frozen` was requested"
-        )),
+        LockFileUsage::Locked => Err(MissingScriptLockFileError { flag: "--locked" }),
+        LockFileUsage::Frozen => Err(MissingScriptLockFileError { flag: "--frozen" }),
     }
+}
+
+/// A script has no lock file, but the requested lock mode needs one.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[error("no lock file exists for the script, but `{flag}` was requested")]
+#[diagnostic(help("Create one with `pixi lock --script <PATH>`."))]
+pub(crate) struct MissingScriptLockFileError {
+    flag: &'static str,
 }
 
 /// Rejects lock modes that require an adjacent lock file.
 pub(crate) fn validate_transient_script_lock_file_usage(
     requested: LockFileUsage,
-) -> miette::Result<()> {
+) -> Result<(), TransientScriptLockFileError> {
     match requested {
         LockFileUsage::Update | LockFileUsage::DryRun => Ok(()),
-        LockFileUsage::Locked => Err(miette::miette!(
-            "transient scripts cannot be run with `--locked` because they do not have an adjacent lock file"
-        )),
-        LockFileUsage::Frozen => Err(miette::miette!(
-            "transient scripts cannot be run with `--frozen` because they do not have an adjacent lock file"
-        )),
+        LockFileUsage::Locked => Err(TransientScriptLockFileError { flag: "--locked" }),
+        LockFileUsage::Frozen => Err(TransientScriptLockFileError { flag: "--frozen" }),
     }
+}
+
+/// A transient script has no adjacent lock file for the requested lock mode.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[error(
+    "transient scripts cannot be run with `{flag}` because they do not have an adjacent lock file"
+)]
+pub(crate) struct TransientScriptLockFileError {
+    flag: &'static str,
 }
 
 /// Channel configuration
