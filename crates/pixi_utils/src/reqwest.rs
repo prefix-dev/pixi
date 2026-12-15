@@ -32,6 +32,10 @@ pub enum ReqwestClientError {
 
     #[error("failed to configure the proxies from the pixi config")]
     Proxy(#[source] reqwest::Error),
+
+    #[error("mirror URL overlaps with PyPI proxy index entry {0}")]
+    #[diagnostic(help("remove the overlapping entry from [mirrors] or pypi-config.proxy-index"))]
+    ProxyIndexConflict(usize),
 }
 
 /// The default retry policy employed by pixi.
@@ -475,6 +479,48 @@ impl LazyReqwestClient {
     }
 }
 
+/// A mirror prefix can cover an entire host, an index, or a subtree of its files.
+fn prefixes_overlap(left: &url::Url, right: &url::Url) -> bool {
+    fn contains(base: &str, path: &str) -> bool {
+        path.strip_prefix(base.trim_end_matches('/'))
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('/'))
+    }
+
+    left.scheme() == right.scheme()
+        && left.host() == right.host()
+        && left.port() == right.port()
+        && (contains(left.path(), right.path()) || contains(right.path(), left.path()))
+}
+
+/// Reject overlapping rewrites on both sides of uv's proxy route.
+fn check_proxy_index_mirrors(config: &Config) -> Result<(), ReqwestClientError> {
+    // uv supplies this prefix internally for PyPI, even when omitted in config.toml.
+    static PYPI_FILES: LazyLock<url::Url> = LazyLock::new(|| {
+        url::Url::parse("https://files.pythonhosted.org/packages/").expect("valid PyPI URL")
+    });
+
+    for (position, proxy) in config.pypi_config.proxy_index.iter().enumerate() {
+        let upstream = &proxy.proxy_for;
+        let upstream_files = proxy.upstream_artifact_base_url.as_ref().or_else(|| {
+            (upstream.as_str().trim_end_matches('/') == consts::DEFAULT_PYPI_INDEX_URL.as_str())
+                .then(|| &*PYPI_FILES)
+        });
+
+        // Only source prefixes trigger the HTTP middleware.
+        let endpoints = [upstream, &proxy.url, &proxy.artifact_base_url];
+        for endpoint in endpoints.into_iter().chain(upstream_files) {
+            if config
+                .mirror_map()
+                .keys()
+                .any(|url| prefixes_overlap(url, endpoint))
+            {
+                return Err(ReqwestClientError::ProxyIndexConflict(position + 1));
+            }
+        }
+    }
+    Ok(())
+}
+
 /// The middlewares pixi adds to the clients uv builds.
 ///
 /// Fails when the authentication store cannot be created, for instance when
@@ -494,6 +540,7 @@ pub fn uv_middlewares(
     }
 
     if !config.mirror_map().is_empty() {
+        check_proxy_index_mirrors(config)?;
         middlewares.push(Arc::new(mirror_middleware(config)));
         middlewares.push(Arc::new(oci_middleware(client.clone(), config)?));
     }
