@@ -29,7 +29,7 @@ use rattler_conda_types::{
     ChannelUrl, GenericVirtualPackage, MatchSpec, PackageName, PackageRecord, ParseChannelError,
     Subdir, referenced_virtual_packages,
 };
-use rattler_repodata_gateway::GatewayError;
+use rattler_repodata_gateway::{GatewayError, sparse::PackageFormatSelection};
 use rattler_solve::{SolveError, SolverImpl, SolverTask, resolvo::Solver};
 use reqwest_middleware::ClientWithMiddleware;
 use uv_threads::initialize_rayon_once;
@@ -404,6 +404,7 @@ pub async fn create_exec_prefix(
         gateway
             .query(channels, [platform, Subdir::NoArch], specs.clone())
             .recursive(true)
+            .package_format_selection(PackageFormatSelection::PreferCondaWithWhl)
             .channel_notices(true)
             .execute()
             .await

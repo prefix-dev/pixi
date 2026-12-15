@@ -1,6 +1,9 @@
+import hashlib
+import json
 import platform
 import shutil
 import sys
+import zipfile
 from concurrent.futures import ProcessPoolExecutor, as_completed
 from pathlib import Path
 
@@ -32,6 +35,86 @@ def test_concurrent_exec(pixi: Path, dummy_channel_1: str) -> None:
         # Ensure both tasks are actually running in parallel and wait for them to finish
         for future in as_completed(futures):
             future.result()
+
+
+def test_exec_and_search_use_wheels_from_a_channel(
+    pixi: Path, dummy_python_channel: str, tmp_path: Path
+) -> None:
+    """A channel can serve PyPI wheels in the `v3.whl` section of its
+    repodata, like the conda-pypi channel does."""
+    noarch = tmp_path / "wheels" / "noarch"
+    noarch.mkdir(parents=True)
+    wheel = noarch / "whl_probe-1.0-py3-none-any.whl"
+    dist_info = "whl_probe-1.0.dist-info"
+    with zipfile.ZipFile(wheel, "w") as archive:
+        archive.writestr("whl_probe/__init__.py", "")
+        archive.writestr(
+            f"{dist_info}/METADATA",
+            "Metadata-Version: 2.1\nName: whl_probe\nVersion: 1.0\n",
+        )
+        archive.writestr(
+            f"{dist_info}/WHEEL",
+            "Wheel-Version: 1.0\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
+        )
+        archive.writestr(f"{dist_info}/RECORD", "")
+    repodata = {
+        "info": {"subdir": "noarch"},
+        "repodata_version": 3,
+        "v3": {
+            "whl": {
+                "whl_probe-1.0-py3_none_any_0": {
+                    "name": "whl_probe",
+                    "version": "1.0",
+                    "build": "py3_none_any_0",
+                    "build_number": 0,
+                    "depends": ["python"],
+                    "fn": wheel.name,
+                    "sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
+                    "size": wheel.stat().st_size,
+                    "subdir": "noarch",
+                    "noarch": "python",
+                    "url": wheel.as_uri(),
+                }
+            }
+        },
+    }
+    (noarch / "repodata.json").write_text(json.dumps(repodata))
+    wheel_channel = noarch.parent.as_uri()
+
+    verify_cli_command(
+        [pixi, "search", "--channel", wheel_channel, "whl_probe"],
+        stdout_contains="whl_probe",
+    )
+    # A partial name goes through the package name listing.
+    verify_cli_command(
+        [pixi, "search", "--channel", wheel_channel, "probe"],
+        stdout_contains="whl_probe",
+    )
+
+    check_installed = (
+        "import os, pathlib; "
+        "assert any(pathlib.Path(os.environ['CONDA_PREFIX']).rglob('whl_probe/__init__.py'))"
+    )
+    verify_cli_command(
+        [
+            pixi,
+            "exec",
+            "--channel",
+            dummy_python_channel,
+            "--channel",
+            wheel_channel,
+            "--spec",
+            "python",
+            "--spec",
+            "whl_probe",
+            "--list",
+            "--",
+            sys.executable,
+            "-c",
+            check_installed,
+        ],
+        stdout_contains="whl_probe",
+    )
 
 
 @pytest.mark.skipif(
