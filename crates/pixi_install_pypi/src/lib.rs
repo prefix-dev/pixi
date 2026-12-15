@@ -558,7 +558,7 @@ impl<'a> PyPIEnvironmentUpdater<'a> {
     ) -> Result<(), PyPIUpdateError> {
         // Cheap planning setup (no network I/O)
         let planner_config = self
-            .setup_planner_config(pixi_records, &python_info.path)
+            .setup_planner_config(pixi_records, pypi_records, &python_info.path)
             .await?;
 
         // Lock before any operations that read or modify site-packages
@@ -604,6 +604,7 @@ impl<'a> PyPIEnvironmentUpdater<'a> {
     async fn setup_planner_config(
         &self,
         pixi_records: &[PixiRecord],
+        pypi_records: &[InstallablePypiRecord],
         python_interpreter_path: &Path,
     ) -> Result<UvInstallerPlannerConfig, PyPIUpdateError> {
         let python_record = pixi_records
@@ -619,6 +620,9 @@ impl<'a> PyPIEnvironmentUpdater<'a> {
             self.build_config.group_options,
             self.config.lock_file_dir,
             &self.context_config.uv_context.proxy_indexes,
+            pypi_records
+                .iter()
+                .filter_map(|record| record.index_url.as_ref().map(|url| url.as_str())),
         )?;
 
         let build_options =

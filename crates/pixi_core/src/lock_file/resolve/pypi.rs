@@ -549,38 +549,6 @@ pub async fn resolve_pypi(
 
     let index_strategy = to_index_strategy(pypi_options.index_strategy.as_ref());
 
-    let index_locations =
-        pypi_options_to_index_locations(pypi_options, project_root, &context.proxy_indexes)?;
-
-    // Create build options
-    let build_options = pypi_options_to_build_options(
-        &pypi_options.no_build.clone().unwrap_or_default(),
-        &pypi_options.no_binary.clone().unwrap_or_default(),
-    )?;
-
-    // Configure insecure hosts for TLS verification bypass
-    let allow_insecure_hosts = configure_insecure_hosts_for_tls_bypass(
-        context.allow_insecure_host.clone(),
-        context.tls_no_verify,
-        &index_locations,
-    );
-
-    let registry_client = {
-        let base_client_builder =
-            context.base_client_builder(allow_insecure_hosts, context.connectivity);
-
-        let mut uv_client_builder =
-            RegistryClientBuilder::new(base_client_builder, context.cache.clone())
-                .index_locations(index_locations.clone())
-                .index_strategy(index_strategy)
-                .markers(&marker_environment);
-
-        for p in &context.proxies {
-            uv_client_builder = uv_client_builder.proxy(p.clone())
-        }
-
-        Arc::new(uv_client_builder.build()?)
-    };
     let dependency_overrides = pypi_options
         .dependency_overrides
         .as_ref()
@@ -611,6 +579,54 @@ pub async fn resolve_pypi(
             })
         })
         .collect::<Result<Vec<_>, _>>()?;
+
+    // Include only registry pins from the active requirements, overrides and constraints.
+    let explicit_indexes = requirements
+        .iter()
+        .chain(&dependency_overrides)
+        .chain(&pypi_constraints)
+        .filter_map(|req| match &req.source {
+            RequirementSource::Registry {
+                index: Some(index), ..
+            } => Some(index.url.url().as_str()),
+            _ => None,
+        });
+    let index_locations = pypi_options_to_index_locations(
+        pypi_options,
+        project_root,
+        &context.proxy_indexes,
+        explicit_indexes,
+    )?;
+
+    // Create build options
+    let build_options = pypi_options_to_build_options(
+        &pypi_options.no_build.clone().unwrap_or_default(),
+        &pypi_options.no_binary.clone().unwrap_or_default(),
+    )?;
+
+    // Configure insecure hosts for TLS verification bypass
+    let allow_insecure_hosts = configure_insecure_hosts_for_tls_bypass(
+        context.allow_insecure_host.clone(),
+        context.tls_no_verify,
+        &index_locations,
+    );
+
+    let registry_client = {
+        let base_client_builder =
+            context.base_client_builder(allow_insecure_hosts, context.connectivity);
+
+        let mut uv_client_builder =
+            RegistryClientBuilder::new(base_client_builder, context.cache.clone())
+                .index_locations(index_locations.clone())
+                .index_strategy(index_strategy)
+                .markers(&marker_environment);
+
+        for p in &context.proxies {
+            uv_client_builder = uv_client_builder.proxy(p.clone())
+        }
+
+        Arc::new(uv_client_builder.build()?)
+    };
 
     // Lock-time resolution creates the lock file; there are no locked
     // digests to verify against yet.

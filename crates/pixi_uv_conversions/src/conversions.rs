@@ -205,15 +205,25 @@ pub fn to_uv_proxy_indexes(config: &PyPIConfig) -> Result<Vec<UvProxyIndex>, Pro
 }
 
 /// Apply runtime proxies only to indexes selected by the manifest or lock file.
-fn index_locations(
+fn index_locations<'a>(
     mut indexes: Vec<Index>,
     flat_indexes: Vec<Index>,
     proxies: &[UvProxyIndex],
+    explicit_indexes: impl Iterator<Item = &'a str>,
 ) -> Result<IndexLocations, ConvertFlatIndexLocationError> {
     // A find-links-only environment has no implicit PyPI index.
     let no_index = indexes.is_empty() && !flat_indexes.is_empty();
     let implicit_pypi = !no_index && !indexes.iter().any(|index| index.default);
     let mut proxy_indexes = Vec::new();
+
+    // Package-specific indexes must never enter the search path for other packages.
+    let explicit = if proxies.is_empty() {
+        HashSet::new()
+    } else {
+        explicit_indexes
+            .map(|url| url.trim_end_matches('/'))
+            .collect()
+    };
 
     for proxy in proxies {
         // uv 0.0.103 routes by name, so implicit PyPI needs a named declaration too.
@@ -229,14 +239,22 @@ fn index_locations(
         let upstream = indexes
             .iter_mut()
             .find(|index| index.raw_url().as_str().trim_end_matches('/') == target);
-        if let Some(index) = upstream {
-            index.name = Some(proxy.mirror.proxy_for.clone());
+        let index = if let Some(index) = upstream {
             index
-                .artifact_base_url
-                .clone_from(&proxy.upstream_artifact_base_url);
-        } else if !implicit_pypi || !pypi {
+        } else if explicit.contains(target) {
+            let url = VerbatimUrl::from_url(SafeUrl::from_url(proxy.upstream.clone()));
+            let mut index = Index::from_extra_index_url(IndexUrl::from(url));
+            index.explicit = true;
+            indexes.push_mut(index)
+        } else {
             continue;
-        }
+        };
+
+        // Bind the proxy to the canonical index, preserving its search priority.
+        index.name = Some(proxy.mirror.proxy_for.clone());
+        index
+            .artifact_base_url
+            .clone_from(&proxy.upstream_artifact_base_url);
 
         proxy_indexes.push(proxy.mirror.clone());
     }
@@ -250,10 +268,11 @@ fn index_locations(
 }
 
 /// Convert the subset of pypi-options to index locations
-pub fn pypi_options_to_index_locations(
+pub fn pypi_options_to_index_locations<'a>(
     options: &PypiOptions,
     base_path: &Path,
     proxies: &[UvProxyIndex],
+    explicit_indexes: impl Iterator<Item = &'a str>,
 ) -> Result<IndexLocations, ConvertFlatIndexLocationError> {
     // Check if the base path is absolute
     // Otherwise uv might panic
@@ -304,25 +323,31 @@ pub fn pypi_options_to_index_locations(
         vec![]
     };
 
-    index_locations(index.chain(extra_indexes).collect(), flat_indexes, proxies)
+    index_locations(
+        index.chain(extra_indexes).collect(),
+        flat_indexes,
+        proxies,
+        explicit_indexes,
+    )
 }
 
 /// Convert locked indexes to IndexLocations
 ///
 /// The lock file only stores the URLs of the indexes, so the per-index
 /// `exclude-newer` overrides are taken from the manifest.
-pub fn locked_indexes_to_index_locations(
+pub fn locked_indexes_to_index_locations<'a>(
     indexes: Option<&rattler_lock::PypiIndexes>,
     options: &PypiOptions,
     base_path: &Path,
     proxies: &[UvProxyIndex],
+    explicit_indexes: impl Iterator<Item = &'a str>,
 ) -> Result<IndexLocations, ConvertFlatIndexLocationError> {
     // Recover the selected upstreams for old locks only when routing is needed.
     let Some(indexes) = indexes else {
         if proxies.is_empty() {
             return Ok(IndexLocations::default());
         }
-        return pypi_options_to_index_locations(options, base_path, proxies);
+        return pypi_options_to_index_locations(options, base_path, proxies, explicit_indexes);
     };
     let extra_index_urls = options.extra_index_urls.as_deref().unwrap_or_default();
 
@@ -373,7 +398,12 @@ pub fn locked_indexes_to_index_locations(
         .map(Index::from_find_links)
         .collect();
 
-    index_locations(index.chain(extra_indexes).collect(), flat_indexes, proxies)
+    index_locations(
+        index.chain(extra_indexes).collect(),
+        flat_indexes,
+        proxies,
+        explicit_indexes,
+    )
 }
 
 #[derive(Clone)]
@@ -1434,9 +1464,15 @@ mod tests {
         };
 
         for index_locations in [
-            pypi_options_to_index_locations(&options, &base_path, &[]).unwrap(),
-            locked_indexes_to_index_locations(Some(&locked_indexes), &options, &base_path, &[])
-                .unwrap(),
+            pypi_options_to_index_locations(&options, &base_path, &[], std::iter::empty()).unwrap(),
+            locked_indexes_to_index_locations(
+                Some(&locked_indexes),
+                &options,
+                &base_path,
+                &[],
+                std::iter::empty(),
+            )
+            .unwrap(),
         ] {
             let exclude_newer_for = |needle: &str| {
                 index_locations

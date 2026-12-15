@@ -160,6 +160,7 @@ pub async fn list(
     let extra_build_variables = ExtraBuildVariables::default();
 
     let hash_strategy = uv_types::HashStrategy::default();
+    let pypi_dependencies = environment.pypi_dependencies(Some(platform));
     let mut registry_index = if let Some(python_record) = python_record {
         if environment.has_pypi_dependencies() {
             uv_context =
@@ -168,6 +169,9 @@ pub async fn list(
                 &environment.pypi_options(),
                 workspace.root(),
                 &uv_context.proxy_indexes,
+                pypi_dependencies
+                    .iter_specs()
+                    .filter_map(|(_, spec)| spec.index().map(|url| url.as_str())),
             )?;
             let record = python_record
                 .record()
@@ -205,21 +209,16 @@ pub async fn list(
             (name.as_source().to_string(), specs)
         })
         .collect();
-    requested_specs.extend(
-        environment
-            .pypi_dependencies(Some(platform))
-            .into_iter()
-            .map(|(name, reqs)| {
-                let spec = reqs
-                    .first()
-                    .map(|r| r.to_string())
-                    .unwrap_or_else(|| "*".to_string());
-                (
-                    name.as_normalized().as_dist_info_name().into_owned(),
-                    vec![spec],
-                )
-            }),
-    );
+    requested_specs.extend(pypi_dependencies.into_iter().map(|(name, reqs)| {
+        let spec = reqs
+            .first()
+            .map(|r| r.to_string())
+            .unwrap_or_else(|| "*".to_string());
+        (
+            name.as_normalized().as_dist_info_name().into_owned(),
+            vec![spec],
+        )
+    }));
 
     // The `[dev]` entries that require each package, and their specs.
     let dev_requirements: HashMap<String, DevRequirement> =
