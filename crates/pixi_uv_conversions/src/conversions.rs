@@ -25,8 +25,8 @@ use uv_configuration::BuildOptions;
 use uv_configuration::TrustedHost;
 use uv_distribution_types::{
     ConfigSettingEntry, ConfigSettings, ExcludeNewerOverride, GitDirectorySourceDist, Index,
-    IndexLocations, IndexName, IndexNameError, IndexUrl, PYPI_URL, ProxyIndex,
-    ProxyIndexConfigError,
+    IndexLocations, IndexNameError, IndexUrl, PYPI_URL, ProxyIndex, ProxyIndexConfigError,
+    ProxyIndexUpstream,
 };
 use uv_normalize::{InvalidNameError, PackageName};
 use uv_pep508::{VerbatimUrl, VerbatimUrlError};
@@ -144,13 +144,12 @@ pub struct UvProxyIndex {
 }
 
 /// Let uv deserialize its request policies, including its HTTP header and status code validation.
-fn to_uv_proxy_index(
-    proxy: &PyPIProxyIndex,
-    upstream_name: IndexName,
-) -> Result<ProxyIndex, ProxyIndexError> {
+fn to_uv_proxy_index(proxy: &PyPIProxyIndex) -> Result<ProxyIndex, ProxyIndexError> {
     let mut mirror = ProxyIndex::new(
         IndexUrl::from(VerbatimUrl::from_url(SafeUrl::from_url(proxy.url.clone()))),
-        upstream_name,
+        ProxyIndexUpstream::Url(IndexUrl::from(VerbatimUrl::from_url(SafeUrl::from_url(
+            proxy.proxy_for.clone(),
+        )))),
         SafeUrl::from_url(proxy.artifact_base_url.clone()).with_policy(Stripped),
     );
     mirror.name = proxy.name.as_deref().map(str::parse).transpose()?;
@@ -174,7 +173,7 @@ pub fn to_uv_proxy_indexes(config: &PyPIConfig) -> Result<Vec<UvProxyIndex>, Pro
     let mut upstreams = HashSet::new();
     let mut proxies = Vec::new();
 
-    for (position, proxy) in config.proxy_index.iter().enumerate() {
+    for proxy in &config.proxy_index {
         // Unnamed proxies do not participate in name-based credential lookup.
         if let Some(name) = &proxy.name
             && (name.is_empty() || !names.insert(name))
@@ -198,7 +197,7 @@ pub fn to_uv_proxy_indexes(config: &PyPIConfig) -> Result<Vec<UvProxyIndex>, Pro
                 .upstream_artifact_base_url
                 .clone()
                 .map(|url| SafeUrl::from_url(url).with_policy(Stripped)),
-            mirror: to_uv_proxy_index(proxy, format!("pixi-upstream-{position}").parse()?)?,
+            mirror: to_uv_proxy_index(proxy)?,
         });
     }
     Ok(proxies)
@@ -226,7 +225,6 @@ fn index_locations<'a>(
     };
 
     for proxy in proxies {
-        // uv 0.0.103 routes by name, so implicit PyPI needs a named declaration too.
         let target = proxy.upstream.as_str().trim_end_matches('/');
         let pypi = target == PYPI_URL.as_str();
         if implicit_pypi && pypi {
@@ -250,8 +248,7 @@ fn index_locations<'a>(
             continue;
         };
 
-        // Bind the proxy to the canonical index, preserving its search priority.
-        index.name = Some(proxy.mirror.proxy_for.clone());
+        // Preserve the canonical prefix when uv restores URLs returned by the mirror.
         index
             .artifact_base_url
             .clone_from(&proxy.upstream_artifact_base_url);
