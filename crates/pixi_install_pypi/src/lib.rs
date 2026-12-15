@@ -370,9 +370,8 @@ pub struct PyPIBuildConfig<'a> {
     pub no_build: &'a NoBuild,
     pub no_binary: &'a NoBinary,
     pub index_strategy: Option<&'a pixi_manifest::pypi::pypi_options::IndexStrategy>,
-    /// The extra indexes of the manifest, which carry the per-index
-    /// `exclude-newer` overrides that the lock file doesn't store.
-    pub extra_index_urls: &'a [pixi_manifest::pypi::pypi_options::PypiExtraIndex],
+    /// Solve-group indexes and per-index overrides missing from the lock file.
+    pub group_options: &'a pixi_manifest::pypi::pypi_options::PypiOptions,
     pub exclude_newer: &'a ResolvedPypiExcludeNewer,
     pub skip_wheel_filename_check: Option<bool>,
     /// The link mode to use when installing packages.
@@ -612,17 +611,12 @@ impl<'a> PyPIEnvironmentUpdater<'a> {
 
         let tags = get_pypi_tags(self.config.platform, python_record.package_record())?;
 
-        let index_locations = self
-            .context_config
-            .pypi_indexes
-            .map(|indexes| {
-                locked_indexes_to_index_locations(
-                    indexes,
-                    self.build_config.extra_index_urls,
-                    self.config.lock_file_dir,
-                )
-            })
-            .unwrap_or_else(|| Ok(IndexLocations::default()))?;
+        let index_locations = locked_indexes_to_index_locations(
+            self.context_config.pypi_indexes,
+            self.build_config.group_options,
+            self.config.lock_file_dir,
+            &self.context_config.uv_context.proxy_indexes,
+        )?;
 
         let build_options =
             pypi_options_to_build_options(self.build_config.no_build, self.build_config.no_binary)?;
@@ -1062,8 +1056,13 @@ impl<'a> PyPIEnvironmentUpdater<'a> {
                 .clone(),
         );
 
-        // Make index credentials available before sending network requests.
-        for url in setup.index_locations.indexes().map(|index| index.url()) {
+        // uv caches the proxy's own credentials when building the registry client.
+        for url in setup
+            .index_locations
+            .indexes()
+            .map(|index| index.url())
+            .filter(|url| setup.index_locations.proxy_route_for(url).is_none())
+        {
             match setup
                 .registry_client
                 .credentials_cache()

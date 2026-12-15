@@ -549,7 +549,8 @@ pub async fn resolve_pypi(
 
     let index_strategy = to_index_strategy(pypi_options.index_strategy.as_ref());
 
-    let index_locations = pypi_options_to_index_locations(pypi_options, project_root)?;
+    let index_locations =
+        pypi_options_to_index_locations(pypi_options, project_root, &context.proxy_indexes)?;
 
     // Create build options
     let build_options = pypi_options_to_build_options(

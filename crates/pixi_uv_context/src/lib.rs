@@ -6,7 +6,9 @@ use pixi_config::{self, CacheDirError, CacheKind, Config};
 use pixi_utils::reqwest::{
     LazyReqwestClient, ReqwestClientError, should_use_system_certs_for_uv, uv_middlewares,
 };
-use pixi_uv_conversions::{ConversionError, to_uv_trusted_host};
+use pixi_uv_conversions::{
+    ConversionError, ProxyIndexError, UvProxyIndex, to_uv_proxy_indexes, to_uv_trusted_host,
+};
 use uv_cache::Cache;
 use uv_client::{
     BaseClientBuilder, ClientBuildError, Connectivity, ExtraMiddleware, RegistryClient,
@@ -38,6 +40,10 @@ pub enum UvResolutionContextError {
 
     #[error(transparent)]
     #[diagnostic(transparent)]
+    ProxyIndex(#[from] ProxyIndexError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
     Client(#[from] ReqwestClientError),
 }
 
@@ -59,6 +65,8 @@ pub struct UvResolutionContext {
     pub shared_state: UniversalState,
     pub extra_middleware: ExtraMiddleware,
     pub proxies: Vec<reqwest::Proxy>,
+    /// Runtime mirrors to match against each environment's selected indexes.
+    pub proxy_indexes: Vec<UvProxyIndex>,
     pub tls_no_verify: bool,
     /// The shared reqwest client passed to uv via
     /// [`uv_client::BaseClientBuilder::custom_client`] when
@@ -239,6 +247,7 @@ impl UvResolutionContext {
             shared_state: UniversalState::default(),
             extra_middleware: ExtraMiddleware(uv_middlewares(config, client.clone())?),
             proxies: config.get_proxies().map_err(ReqwestClientError::Proxy)?,
+            proxy_indexes: to_uv_proxy_indexes(&config.pypi_config)?,
             tls_no_verify: config.tls_no_verify(),
             client: client.into_client(),
             use_system_certs: should_use_system_certs_for_uv(config),
