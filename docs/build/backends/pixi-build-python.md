@@ -57,10 +57,18 @@ Otherwise, you need to explicitly add it to your package definition in the `[hos
 hatchling = "*"
 ```
 
+!!! note "Cross-compiling"
+    When the target platform differs from the build platform, the `python` from the host environment may not be executable.
+    Cross-compiling therefore requires [`build-with-host-python = false`](#build-with-host-python), with the tools that run during the build in `build-dependencies`.
+
+    Building extension modules also requires a Python build backend that can target the host `python` without running it, for example through the `build-details.json` of Python 3.14 and later ([PEP 739](https://peps.python.org/pep-0739/)).
+
 !!! note "Where to constrain the Python version"
     Specify the Python version restriction in `[package.host-dependencies]`, not in `[package.build-dependencies]`. The backend always adds `python` to both the host and run requirements; a spec you provide in `[package.host-dependencies]` intersects with it in the solver, so the constraint is honored and also propagated to the run requirements of the built package.
 
     The version is also taken from `project.requires-python` in `pyproject.toml` when present. That value is ignored when [`ignore-pyproject-manifest`](#ignore-pyproject-manifest) is set to `true`; in that case set the version in `[package.host-dependencies]` instead.
+
+    With [`build-with-host-python = false`](#build-with-host-python), specify the version in `[package.build-dependencies]` instead. The backend adds it to the host requirements.
 
 ## Configuration Options
 
@@ -236,7 +244,7 @@ compilers = ["c"]
 - **Default**: `"uv"`
 - **Target Merge Behavior**: `Overwrite` - Platform-specific setting takes precedence over base
 
-Selects the tool used to install the built wheel into the prefix. The selected installer is automatically added to the host dependencies.
+Selects the tool used to install the built wheel into the prefix. The selected installer is automatically added to the host dependencies, or to the build dependencies when [`build-with-host-python = false`](#build-with-host-python).
 
 ```toml
 [package.build.config]
@@ -246,6 +254,32 @@ installer = "pip"
 !!! warning "Behavior change"
     Older versions of the backend selected `pip` when it was present in the build or host dependencies.
     Adding `pip` to the dependencies no longer has this effect; set `installer = "pip"` in the backend configuration instead.
+
+### `build-with-host-python`
+
+- **Type**: `Boolean`
+- **Default**: `true`
+- **Target Merge Behavior**: `Overwrite` - Platform-specific setting takes precedence over base
+
+Whether to run the build with the `python` from the host environment.
+Set this to `false` to use the `python` from the build environment instead; the package is still installed into the host environment.
+This is required for cross-compiling: the build fails if the target platform differs from the build platform and this option is not `false`.
+
+When set to `false`, declare the tools that run during the build, such as the Python build backend, in `build-dependencies`.
+If you need a specific `python` version, specify it there as well, instead of in `host-dependencies`:
+
+```toml
+[package.build.config]
+build-with-host-python = false
+
+[package.build-dependencies]
+python = "3.14.*"
+hatchling = "*"
+```
+
+The backend adds `python` and the [installer](#installer) to the build dependencies automatically.
+It also adds your `python` requirement to the host dependencies, and ensures that both environments use the same Python minor version and ABI.
+To build for free-threaded Python, also add `python-freethreading` to `build-dependencies`.
 
 ### `extra-args`
 
@@ -387,7 +421,7 @@ A string value maps the package to that conda name; `false` omits the dependency
 Entries are consulted before the mapping service, so they never require network access. Packages not in the map fall back to the service as usual.
 
 This option is only used when `ignore-pypi-mapping = false`; otherwise it has no effect and a warning is logged.
-The overrides apply to both mapping passes: `project.dependencies` (run dependencies) and `build-system.requires` (host dependencies).
+The overrides apply to both mapping passes: `project.dependencies` (run dependencies) and `build-system.requires` (host dependencies, or build dependencies when [`build-with-host-python = false`](#build-with-host-python)).
 
 !!! note "Different shape than `conda-pypi-map`"
     `pypi-conda-map` is not a schema-level mirror of workspace [`conda-pypi-map`](../../reference/pixi_manifest.md#conda-pypi-map-optional). It is a flat PyPI-name to conda-name override map because the build backend converts each Python requirement into at most one conda recipe dependency. The workspace `conda-pypi-map` is per channel and can map one conda package to several PyPI names, because it is used to decide which installed conda packages satisfy PyPI requirements.
@@ -427,7 +461,7 @@ This means you don't need to manually duplicate your dependencies in both `pypro
 The backend reads dependencies from two sources in your `pyproject.toml`:
 
 1. **`project.dependencies`** → Added to conda **run** dependencies
-2. **`build-system.requires`** → Added to conda **host** dependencies
+2. **`build-system.requires`** → Added to conda **host** dependencies, or **build** dependencies when [`build-with-host-python = false`](#build-with-host-python)
 
 For each PyPI package, the backend first consults the user-defined [`pypi-conda-map`](#pypi-conda-map) overrides, and then queries a mapping service to find the corresponding conda-forge package name. The mapping is cached locally for 24 hours to improve performance.
 
@@ -481,6 +515,7 @@ The Python backend follows this build process:
 1. **Installer Selection**: Uses `uv` by default, or `pip` when [`installer = "pip"`](#installer) is configured
 2. **Environment Setup**: Configures Python environment variables for the build
 3. **Package Installation**: Executes the selected installer with the following options:
+   - `--prefix`: Install into the host environment
    - `--no-deps`: Don't install dependencies (handled by conda)
    - `--no-build-isolation`: Use the conda environment for building
    - Verbosity follows the build log level: no flag by default, `-v` with `pixi -vv`, and `-vv` with `pixi -vvv` or more
@@ -488,7 +523,7 @@ The Python backend follows this build process:
 
 ## Installer Selection
 
-The installer is chosen with the [`installer`](#installer) configuration option and is automatically added to the host dependencies:
+The installer is chosen with the [`installer`](#installer) configuration option and is automatically added to the host dependencies, or to the build dependencies when [`build-with-host-python = false`](#build-with-host-python):
 
 ```toml
 [package.build.config]

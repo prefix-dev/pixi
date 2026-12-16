@@ -25,6 +25,12 @@ pub struct PythonParams {
     // Returns whether the build is editable or not.
     // Default to false
     pub editable: bool,
+    /// Whether the host platform differs from the build platform pixi requested.
+    ///
+    /// Backends cannot derive this from the machine they run on, as pixi requests
+    /// the same build and host platform when locking for another platform. A
+    /// recipe condition on `build_platform` would make it part of the variant.
+    pub cross_compiling: bool,
 }
 
 /// The trait is responsible of converting a certain [`ProjectModel`] (or
