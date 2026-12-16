@@ -9743,6 +9743,9 @@ Every direct dependency, or every package matching the regex, is listed at the t
 </span></code></pre></div>
 <p><code>version</code> is <code>null</code> if it is unknown, and <code>kind</code> is <code>null</code> for dependencies that aren't part of the locked environment.
 <code>via_extras</code> lists the extras of the parent PyPI package that pulled in the dependency.</p>
+<p>Packages required by a source package in the <a href="../../../../build/dev/"><code>[dev]</code> table</a> are listed at the top level too, labelled with the entries that require them, such as <code>(dev: my-package)</code>.
+The <code>dev_sources</code> field of each node lists these entries.
+Packages that nothing requires are also listed at the top level, so that every package in the environment appears in the tree.</p>
 <div class="admonition warning">
 <p class="admonition-title">Warning</p>
 <p>Use <code>-v</code> to show which <code>pypi</code> packages are not yet parsed correctly. The <code>extras</code> and <code>markers</code> parsing is still under development.</p>

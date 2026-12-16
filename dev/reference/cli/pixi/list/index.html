@@ -9578,7 +9578,7 @@
 <li>
 <dl>
 <dt><a id="arg---explicit" href="#arg---explicit"><code>--explicit (-x)</code></a></dt>
-<dd>Only list packages that are explicitly defined in the workspace</dd>
+<dd>Only list packages that are explicitly defined in the workspace, or that a source package in a <code>[dev]</code> table requires</dd>
 </dl>
 </li>
 </ul>
@@ -9685,6 +9685,8 @@
 </span><span id="__span-2-22"><a id="__codelineno-2-22" name="__codelineno-2-22" href="#__codelineno-2-22"></a><span class="w"> </span>tzdata<span class="w">            </span>2023d<span class="w">       </span>h0c530f3_0<span class="w">          </span><span class="m">116</span>.8<span class="w"> </span>KiB<span class="w">  </span>conda<span class="w">  </span>tzdata-2023d-h0c530f3_0.conda
 </span><span id="__span-2-23"><a id="__codelineno-2-23" name="__codelineno-2-23" href="#__codelineno-2-23"></a><span class="w"> </span>xz<span class="w">                </span><span class="m">5</span>.2.6<span class="w">       </span>h166bdaf_0<span class="w">          </span><span class="m">408</span>.6<span class="w"> </span>KiB<span class="w">  </span>conda<span class="w">  </span>xz-5.2.6-h166bdaf_0.tar.bz2
 </span></code></pre></div>
+<p>Packages required by a source package in the <a href="../../../../build/dev/"><code>[dev]</code> table</a> are marked with the entries that require them, such as <code>cmake (dev: my-package)</code>, and are included in <code>--explicit</code>.
+In JSON, the <code>dev_sources</code> field lists these entries, while <code>is_explicit</code> stays <code>true</code> only for packages listed in the manifest.</p>
 
 
 
