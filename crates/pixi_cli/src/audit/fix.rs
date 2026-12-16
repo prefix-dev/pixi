@@ -45,7 +45,10 @@ use super::{
 /// constraints without editing the manifest. With `--upgrade`, may also
 /// upgrade manifest requirements. PyPI source resolution can use a temporary
 /// build environment, without installing into project environments. Audits the
-/// whole result. The lock file is replaced only when the result resolves at
+/// whole result. Fixes that cannot be solved are left out and listed, and
+/// the others are still applied; for fixed releases newer than the
+/// `exclude-newer` cutoff, the exemption that lets them through is shown.
+/// The lock file is replaced only when the result resolves at
 /// least one vulnerability, leaves fewer vulnerabilities than before, adds
 /// none that fails the policy, keeps every package audited, and is audited
 /// completely. Run `pixi install` afterwards. The
@@ -143,6 +146,15 @@ pub(super) enum FixRejected {
     ))]
     Blocked(Vec<PlanBlocker>),
 
+    #[error(
+        "none of the selected fixes could be solved:\n{}",
+        .0.iter().map(|not_fixed| format!("  - {not_fixed}")).join("\n")
+    )]
+    #[diagnostic(help(
+        "update or replace the affected dependencies by hand, or review eligible risks with `pixi audit accept`"
+    ))]
+    Unsolvable(Vec<NotFixed>),
+
     #[error("solving with the temporary constraints failed")]
     Solve(
         #[source]
@@ -222,9 +234,171 @@ enum FixOutcome {
         remaining: Vec<String>,
         /// Vulnerabilities the update adds, none of which fails the policy.
         introduced: Vec<String>,
+        /// Selected fixes that were left out because they could not be solved.
+        not_fixed: Vec<NotFixed>,
     },
     /// Nothing was written.
     Rejected(FixRejected),
+}
+
+impl FixOutcome {
+    /// Whether upgrading manifest requirements might fix more. The cutoff
+    /// of `exclude-newer` is not lifted by an upgrade.
+    fn upgrade_may_help(&self) -> bool {
+        match self {
+            Self::Rejected(rejection) => rejection.requirements_block_fix(),
+            Self::Verified { not_fixed, .. } => not_fixed.iter().any(|n| !n.newer_than_cutoff),
+            Self::NothingToFix => false,
+        }
+    }
+
+    /// Whether the later attempt `self` replaces the earlier `other`: when
+    /// it fixes more, or when neither fixes anything, because the later
+    /// rejection explains what upgrading could not solve. Among verified
+    /// updates the earlier one, which changes less, wins a tie.
+    fn improves_on(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Verified { resolved, .. },
+                Self::Verified {
+                    resolved: before, ..
+                },
+            ) => resolved > before,
+            (Self::Verified { .. }, _) => true,
+            (_, Self::Verified { .. }) => false,
+            (Self::Rejected(_), _) => true,
+            (Self::NothingToFix, _) => false,
+        }
+    }
+}
+
+/// Explains how the fixes left out could still be applied.
+fn print_not_fixed_hints(not_fixed: &[NotFixed], upgrade: bool) {
+    let exemptions: Vec<String> = not_fixed.iter().filter_map(NotFixed::exemption).collect();
+    if !exemptions.is_empty() {
+        eprintln!(
+            "{}The fixed releases of {} are newer than the `exclude-newer` cutoff. If you have reviewed them, exempt them and run `pixi audit fix` again:\n  pixi workspace exclude-newer exempt {}",
+            console::style(console::Emoji("i ", "i ")).blue(),
+            not_fixed
+                .iter()
+                .filter(|n| n.exemption().is_some())
+                .map(|n| constraint_package(&n.constraint).to_string())
+                .join(", "),
+            sanitize(&exemptions.join(" "))
+        );
+    }
+    if !upgrade && not_fixed.iter().any(|n| !n.newer_than_cutoff) {
+        eprintln!(
+            "{}Manifest requirements may hold back the fixes that were left out. To preview a fix that can upgrade them, run:\n  pixi audit fix --upgrade --dry-run",
+            console::style(console::Emoji("i ", "i ")).blue(),
+        );
+    }
+}
+
+/// How many times a failed solve is retried without the fixes it names.
+/// Every solve covers all environments and platforms, so this bounds the
+/// cost on workspaces where many fixes conflict.
+const MAX_SOLVE_RETRIES: usize = 5;
+
+/// A selected fix that was left out of the update because the solve could
+/// not satisfy its temporary constraint.
+#[derive(Debug, Clone)]
+pub(super) struct NotFixed {
+    constraint: TemporaryConstraint,
+    /// The solve that failed, e.g. an environment and platform.
+    solve: String,
+    /// Every release that satisfies the constraint was excluded by the
+    /// `exclude-newer` cutoff, as far as the solver reported.
+    newer_than_cutoff: bool,
+}
+
+impl NotFixed {
+    /// The `pixi workspace exclude-newer exempt` argument that lets the
+    /// fixed releases through the cutoff. Only conda exemptions can be
+    /// limited to versions; a PyPI exemption would cover every release.
+    fn exemption(&self) -> Option<String> {
+        match &self.constraint {
+            TemporaryConstraint::Conda { name, version, .. } if self.newer_than_cutoff => {
+                Some(format!("'{}{version}'", name.as_normalized()))
+            }
+            _ => None,
+        }
+    }
+}
+
+impl std::fmt::Display for NotFixed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let constraint = sanitize(&self.constraint.to_string());
+        if self.newer_than_cutoff {
+            write!(
+                f,
+                "{constraint}: the fixed releases are newer than the `exclude-newer` cutoff"
+            )
+        } else {
+            write!(
+                f,
+                "{constraint}: conflicts with other requirements ({})",
+                sanitize(&self.solve)
+            )
+        }
+    }
+}
+
+fn constraint_package(constraint: &TemporaryConstraint) -> PackageName {
+    match constraint {
+        TemporaryConstraint::Conda { name, .. } => PackageName::Conda(name.clone()),
+        TemporaryConstraint::Pypi { name, .. } => PackageName::Pypi(name.clone()),
+    }
+}
+
+/// The messages of `err` and its sources, one per line.
+fn error_chain_text(err: &(dyn std::error::Error + 'static)) -> String {
+    std::iter::successors(Some(err), |err| err.source())
+        .map(ToString::to_string)
+        .join("\n")
+}
+
+/// The constraints a failed solve names as unsatisfiable, so the update can
+/// be retried without them. The solvers only explain a conflict as text, so
+/// this reads their messages. That is safe because it only decides what to
+/// retry without: the retried result is solved and audited like any other.
+fn unsatisfied_constraints(
+    explanation: &str,
+    constraints: &[TemporaryConstraint],
+    solve: &str,
+) -> Vec<NotFixed> {
+    let lines: Vec<&str> = explanation
+        .lines()
+        .map(|line| line.trim_start_matches(|c: char| c.is_whitespace() || "│├└─".contains(c)))
+        .collect();
+    constraints
+        .iter()
+        .filter_map(|constraint| {
+            let (named, newer_than_cutoff) = match constraint {
+                TemporaryConstraint::Conda { name, .. } => {
+                    let name = name.as_normalized();
+                    let named = lines
+                        .iter()
+                        .any(|line| line.starts_with(&format!("the constraint {name} ")));
+                    let newer_than_cutoff = lines.iter().any(|line| {
+                        line.starts_with(&format!("{name} "))
+                            && line.contains(
+                                "is excluded because the package is uploaded after the cutoff",
+                            )
+                    });
+                    (named, newer_than_cutoff)
+                }
+                TemporaryConstraint::Pypi {
+                    name, specifiers, ..
+                } => (explanation.contains(&format!("{name}{specifiers}")), false),
+            };
+            named.then(|| NotFixed {
+                constraint: constraint.clone(),
+                solve: solve.to_string(),
+                newer_than_cutoff,
+            })
+        })
+        .collect()
 }
 
 /// Every version requirement the manifest places on a package, so the
@@ -564,6 +738,7 @@ impl FixRejected {
                 .iter()
                 .any(|b| matches!(b, PlanBlocker::IncompatibleRequirement { .. })),
             Self::Solve(err) => err.is_unsatisfiable(),
+            Self::Unsolvable(not_fixed) => not_fixed.iter().any(|n| !n.newer_than_cutoff),
             _ => false,
         }
     }
@@ -607,14 +782,7 @@ async fn run(
             if fixable.constraints.is_empty() {
                 return Ok(FixOutcome::Rejected(FixRejected::Blocked(fixable.blockers)));
             }
-            let names = fixable
-                .constraints
-                .iter()
-                .map(|c| match c {
-                    TemporaryConstraint::Conda { name, .. } => PackageName::Conda(name.clone()),
-                    TemporaryConstraint::Pypi { name, .. } => PackageName::Pypi(name.clone()),
-                })
-                .collect();
+            let names = fixable.constraints.iter().map(constraint_package).collect();
             let mut edited = workspace.clone().modify()?;
             let pending = stage_upgrades(
                 workspace,
@@ -636,76 +804,106 @@ async fn run(
         .map_or(workspace, |(edited, _)| edited.workspace());
     let requirements = manifest_requirements(workspace);
     let mut plan = pixi_audit::remediation::plan(&targets, &requirements);
-    let mut retried = false;
+    for blocker in &plan.blockers {
+        tracing::warn!("cannot fix: {}", sanitize(&blocker.to_string()));
+    }
+    let mut tried_later_releases = false;
+    let mut retries = 0;
+    let mut not_fixed: Vec<NotFixed> = Vec::new();
     let candidate = loop {
-        let rejection = if plan.constraints.is_empty() {
-            FixRejected::Blocked(plan.blockers.clone())
-        } else {
-            for blocker in &plan.blockers {
-                tracing::warn!("cannot fix: {}", sanitize(&blocker.to_string()));
-            }
-            eprintln!(
-                "{}{} with temporary constraints: {}",
-                console::style(console::Emoji("i ", "i ")).blue(),
-                match scope {
-                    UpgradeScope::None => "Solving within current manifest requirements",
-                    UpgradeScope::Targeted => "Trying upgrades to affected direct dependencies",
-                    UpgradeScope::All => "Trying upgrades to all direct dependencies",
-                },
-                sanitize(&plan.constraints.iter().join(", "))
-            );
-
-            let (conda, pypi) = workspace_constraints(workspace, &plan.constraints)?;
-            let constrained = workspace
-                .clone()
-                .with_temporary_prefixes()
-                .map_err(|err| {
-                    miette::miette!("could not create temporary resolver prefix: {err}")
-                })?
-                .with_extra_constraints(conda)
-                .with_extra_pypi_constraints(pypi);
-            let progress = pixi_reporters::TopLevelProgress::from_global();
-            let clear_progress = pixi_reporters::TopLevelProgress::clear_when_done(Some(&progress));
-            let solved = constrained
-                .update_lock_file_from_lock_file(
-                    Some(progress.clone()),
-                    UpdateLockFileOptions {
-                        lock_file_usage: LockFileUsage::DryRun,
-                        no_install: false,
-                        upgrade_lock_file_format: false,
-                        max_concurrent_solves: constrained.config().max_concurrent_solves(),
-                    },
-                    preferences.clone(),
-                )
-                .await;
-            drop(clear_progress);
-            match solved {
-                Ok((derived, _)) => break derived.into_lock_file(),
-                Err(err) => FixRejected::Solve(err),
-            }
-        };
-        if retried || !rejection.requirements_block_fix() {
-            return Ok(FixOutcome::Rejected(rejection));
-        }
-        // Relax the failed solve, not unrelated targets that were skipped.
-        let retry_targets: Vec<_> = targets
-            .iter()
-            .copied()
-            .filter(|m| plan.constraints.is_empty() || plan.includes(&m.package.name))
-            .collect();
-        let next = pixi_audit::remediation::plan_candidates(
-            &retry_targets,
-            &requirements,
-            pixi_audit::remediation::UnboundedFix::TryLater,
-        );
-        if next.constraints == plan.constraints || next.constraints.is_empty() {
-            return Ok(FixOutcome::Rejected(rejection));
+        if plan.constraints.is_empty() {
+            return Ok(FixOutcome::Rejected(if not_fixed.is_empty() {
+                FixRejected::Blocked(plan.blockers.clone())
+            } else {
+                FixRejected::Unsolvable(not_fixed)
+            }));
         }
         eprintln!(
-            "Exact reported fixes could not be solved together. Trying later releases for fixes without a range; the updated lock file must pass another audit."
+            "{}{} with temporary constraints: {}",
+            console::style(console::Emoji("i ", "i ")).blue(),
+            match scope {
+                UpgradeScope::None => "Solving within current manifest requirements",
+                UpgradeScope::Targeted => "Trying upgrades to affected direct dependencies",
+                UpgradeScope::All => "Trying upgrades to all direct dependencies",
+            },
+            sanitize(&plan.constraints.iter().join(", "))
         );
-        retried = true;
-        plan = next;
+
+        let (conda, pypi) = workspace_constraints(workspace, &plan.constraints)?;
+        let constrained = workspace
+            .clone()
+            .with_temporary_prefixes()
+            .map_err(|err| miette::miette!("could not create temporary resolver prefix: {err}"))?
+            .with_extra_constraints(conda)
+            .with_extra_pypi_constraints(pypi);
+        let progress = pixi_reporters::TopLevelProgress::from_global();
+        let clear_progress = pixi_reporters::TopLevelProgress::clear_when_done(Some(&progress));
+        let solved = constrained
+            .update_lock_file_from_lock_file(
+                Some(progress.clone()),
+                UpdateLockFileOptions {
+                    lock_file_usage: LockFileUsage::DryRun,
+                    no_install: false,
+                    upgrade_lock_file_format: false,
+                    max_concurrent_solves: constrained.config().max_concurrent_solves(),
+                },
+                preferences.clone(),
+            )
+            .await;
+        drop(clear_progress);
+        let err = match solved {
+            Ok((derived, _)) => break derived.into_lock_file(),
+            Err(err) => err,
+        };
+        if !err.is_unsatisfiable() {
+            return Ok(FixOutcome::Rejected(FixRejected::Solve(err)));
+        }
+
+        // An exact reported fix may be unavailable while a later release
+        // fixes the vulnerability too. Try that once before giving up on a
+        // fix.
+        if !tried_later_releases {
+            tried_later_releases = true;
+            let retry_targets: Vec<_> = targets
+                .iter()
+                .copied()
+                .filter(|m| plan.includes(&m.package.name))
+                .collect();
+            let next = pixi_audit::remediation::plan_candidates(
+                &retry_targets,
+                &requirements,
+                pixi_audit::remediation::UnboundedFix::TryLater,
+            );
+            if !next.constraints.is_empty() && next.constraints != plan.constraints {
+                eprintln!(
+                    "Exact reported fixes could not be solved together. Trying later releases for fixes without a range; the updated lock file must pass another audit."
+                );
+                plan = next;
+                continue;
+            }
+        }
+
+        // Leave out the fixes the solver names and keep the others.
+        let unsatisfied =
+            unsatisfied_constraints(&error_chain_text(&err), &plan.constraints, &err.to_string());
+        if unsatisfied.is_empty() || retries == MAX_SOLVE_RETRIES {
+            for left_out in &not_fixed {
+                tracing::warn!("not fixed: {left_out}");
+            }
+            return Ok(FixOutcome::Rejected(FixRejected::Solve(err)));
+        }
+        retries += 1;
+        eprintln!(
+            "{}Leaving out fixes that cannot be solved: {}",
+            console::style(console::Emoji("i ", "i ")).blue(),
+            sanitize(&unsatisfied.iter().map(|n| &n.constraint).join(", "))
+        );
+        plan.constraints.retain(|constraint| {
+            !unsatisfied
+                .iter()
+                .any(|n| constraint_package(&n.constraint) == constraint_package(constraint))
+        });
+        not_fixed.extend(unsatisfied);
     };
     let targets: Vec<&Match> = targets
         .into_iter()
@@ -776,6 +974,7 @@ async fn run(
         resolved,
         remaining,
         introduced,
+        not_fixed,
     })
 }
 
@@ -787,6 +986,34 @@ struct FixJson {
     #[serde(flatten)]
     diff: LockFileJsonDiff,
     vulnerabilities: Vec<VulnerabilityOutcome>,
+    /// Selected fixes that were left out because they could not be solved.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    not_fixed: Vec<NotFixedJson>,
+}
+
+#[derive(Serialize)]
+struct NotFixedJson {
+    package: String,
+    ecosystem: PackageEcosystem,
+    constraint: String,
+    newer_than_cutoff: bool,
+    reason: String,
+}
+
+impl From<&NotFixed> for NotFixedJson {
+    fn from(not_fixed: &NotFixed) -> Self {
+        let package = constraint_package(&not_fixed.constraint);
+        Self {
+            ecosystem: match package {
+                PackageName::Conda(_) => PackageEcosystem::CondaForge,
+                PackageName::Pypi(_) => PackageEcosystem::Pypi,
+            },
+            package: package.as_str().to_string(),
+            constraint: not_fixed.constraint.to_string(),
+            newer_than_cutoff: not_fixed.newer_than_cutoff,
+            reason: not_fixed.to_string(),
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -816,6 +1043,7 @@ fn fix_json(
     report: &AuditReport,
     before: &LockFile,
     after: &LockFile,
+    not_fixed: &[NotFixed],
 ) -> FixJson {
     let remaining: BTreeSet<VulnerabilityId> = report
         .vulnerabilities()
@@ -846,6 +1074,7 @@ fn fix_json(
             LockFileDiff::from_lock_files(before, after),
         ),
         vulnerabilities,
+        not_fixed: not_fixed.iter().map(NotFixedJson::from).collect(),
     }
 }
 
@@ -857,6 +1086,7 @@ fn write(
     baseline: &AuditReport,
     report: &AuditReport,
     lock_file: &LockFile,
+    not_fixed: &[NotFixed],
 ) -> miette::Result<()> {
     let policy = &session.policy.policy;
     match output.args.format() {
@@ -873,6 +1103,7 @@ fn write(
         report,
         &session.lock_file,
         lock_file,
+        not_fixed,
     );
     let mut text = serde_json::to_string_pretty(&json).expect("fix outcomes serialize");
     text.push('\n');
@@ -987,13 +1218,11 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
     };
 
     let mut outcome = run(&session, &auditor, &baseline, selection, UpgradeScope::None).await?;
-    if args.upgrade
-        && matches!(&outcome, FixOutcome::Rejected(reason) if reason.requirements_block_fix())
-    {
+    if args.upgrade && outcome.upgrade_may_help() {
         eprintln!(
-            "Current requirements block the fix; trying upgrades to affected direct dependencies."
+            "Current requirements block a fix; trying upgrades to affected direct dependencies."
         );
-        outcome = run(
+        let targeted = run(
             &session,
             &auditor,
             &baseline,
@@ -1001,11 +1230,20 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
             UpgradeScope::Targeted,
         )
         .await?;
-        if matches!(&outcome, FixOutcome::Rejected(reason) if reason.try_broader_upgrade()) {
-            eprintln!(
-                "Targeted upgrade could not produce a verified fix; trying all dependencies."
-            );
-            outcome = run(&session, &auditor, &baseline, selection, UpgradeScope::All).await?;
+        let try_all = match &targeted {
+            FixOutcome::Rejected(reason) => reason.try_broader_upgrade(),
+            verified @ FixOutcome::Verified { .. } => verified.upgrade_may_help(),
+            FixOutcome::NothingToFix => false,
+        };
+        if targeted.improves_on(&outcome) {
+            outcome = targeted;
+        }
+        if try_all {
+            eprintln!("Targeted upgrade could not fix everything; trying all dependencies.");
+            let all = run(&session, &auditor, &baseline, selection, UpgradeScope::All).await?;
+            if all.improves_on(&outcome) {
+                outcome = all;
+            }
         }
     }
     match outcome {
@@ -1020,13 +1258,20 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
                 &baseline,
                 &baseline,
                 &session.lock_file,
+                &[],
             )?;
             verdict(policy, &baseline, None)
         }
         FixOutcome::Rejected(rejection) => {
-            if !args.upgrade && rejection.requirements_block_fix() {
+            let not_fixed: &[NotFixed] = match &rejection {
+                FixRejected::Unsolvable(not_fixed) => not_fixed,
+                _ => &[],
+            };
+            if !not_fixed.is_empty() {
+                print_not_fixed_hints(not_fixed, args.upgrade);
+            } else if !args.upgrade && rejection.requirements_block_fix() {
                 eprintln!(
-                    "Dependency requirements block a reported fix. To preview a fix that can upgrade manifest requirements, run:\n  pixi audit fix --upgrade --dry-run"
+                    "Current requirements may block the fix. To preview a fix that can upgrade manifest requirements, run:\n  pixi audit fix --upgrade --dry-run"
                 );
             }
             write(
@@ -1035,6 +1280,7 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
                 &baseline,
                 &baseline,
                 &session.lock_file,
+                not_fixed,
             )?;
             Err(miette::Report::new(rejection).wrap_err(format!(
                 "`pixi audit fix` left {} unchanged",
@@ -1050,6 +1296,7 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
             resolved,
             remaining,
             introduced,
+            not_fixed,
         } => {
             let changes = VerifiedChanges::new(&session, manifest.as_deref(), &lock_file_contents)?;
             if args.dry_run {
@@ -1080,6 +1327,13 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
             for line in &introduced {
                 tracing::warn!("added by the update, below the policy threshold: {line}");
             }
+            for left_out in &not_fixed {
+                eprintln!(
+                    "{}Not fixed: {left_out}",
+                    console::style(console::Emoji("✘ ", "x ")).red(),
+                );
+            }
+            print_not_fixed_hints(&not_fixed, args.upgrade);
             if !args.dry_run {
                 eprintln!(
                     "{}Run `pixi install` to install the updated lock file. The constraints are not saved, so a later unconstrained solve can select an affected release again",
@@ -1097,7 +1351,9 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
                 },
                 ..unchanged
             };
-            write(&output, &session, &baseline, &report, &lock_file)?;
+            write(
+                &output, &session, &baseline, &report, &lock_file, &not_fixed,
+            )?;
             match verdict(
                 policy,
                 &report,
@@ -1153,6 +1409,80 @@ mod tests {
             ignored,
             ..AuditReport::default()
         }
+    }
+
+    fn conda_constraint(name: &str, version: &str) -> TemporaryConstraint {
+        TemporaryConstraint::Conda {
+            name: rattler_conda_types::PackageName::new_unchecked(name),
+            version: version.parse().expect("a valid version spec"),
+            advisories: vec![],
+        }
+    }
+
+    /// Abbreviated from a solve of pixi's own workspace.
+    const CUTOFF_AND_CONFLICT: &str = "\
+Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of python
+└─ tomli >=2.5.0,<3 cannot be installed because there are no viable options:
+   └─ tomli 2.5.0 would require
+      └─ python *, which cannot be installed because there are no viable options:
+         ├─ python 3.14.6
+         └─ python 3.14.11 | 3.15.3 is excluded because the package is uploaded after the cutoff date of 2026-12-08 16:41:12
+└─ the constraint python >=3.14.11,<3.15.0a1|>=3.15.0rc3,<3.15.0|>=3.15.3 cannot be fulfilled";
+
+    const MIGRATION_CONFLICT: &str = "\
+Cannot solve the request because of: The following packages are incompatible
+└─ mold 2.40.2 | 2.40.4 would require
+   └─ zstd >=1.5.7,<1.6.0a0, which cannot be installed because there are no viable options:
+      └─ zstd 1.5.7, which conflicts with zstd >=1.6.0,<1.7.0a0 (A)
+├─ the constraint libcurl >=8.24.0 cannot be fulfilled
+└─ the constraint libxml2 >=2.15.4 cannot be fulfilled";
+
+    #[test]
+    fn the_constraints_a_solve_names_are_left_out() {
+        let constraints = [
+            conda_constraint("python", ">=3.14.11,<3.15.0a1|>=3.15.0rc3,<3.15.0|>=3.15.3"),
+            conda_constraint("openssl", ">=3.6.5"),
+        ];
+        let not_fixed = unsatisfied_constraints(CUTOFF_AND_CONFLICT, &constraints, "env 'a'");
+        assert_eq!(not_fixed.len(), 1);
+        assert!(not_fixed[0].newer_than_cutoff);
+        assert_eq!(
+            not_fixed[0].exemption().as_deref(),
+            Some("'python>=3.14.11,<3.15.0a1|>=3.15.0rc3,<3.15.0|>=3.15.3'")
+        );
+        assert_eq!(
+            not_fixed[0].to_string(),
+            "python >=3.14.11,<3.15.0a1|>=3.15.0rc3,<3.15.0|>=3.15.3: the fixed releases are newer than the `exclude-newer` cutoff"
+        );
+    }
+
+    #[test]
+    fn a_conflict_is_not_mistaken_for_the_cutoff() {
+        // `libxml2-16` shares a prefix with `libxml2` but is not named.
+        let constraints = [
+            conda_constraint("libcurl", ">=8.24.0"),
+            conda_constraint("libxml2", ">=2.15.4"),
+            conda_constraint("libxml2-16", ">=2.15.4"),
+            conda_constraint("zstd", ">=1.6.0"),
+        ];
+        let not_fixed = unsatisfied_constraints(MIGRATION_CONFLICT, &constraints, "env 'a'");
+        let names: Vec<String> = not_fixed
+            .iter()
+            .map(|n| constraint_package(&n.constraint).to_string())
+            .collect();
+        assert_eq!(names, ["libcurl", "libxml2"]);
+        assert!(not_fixed.iter().all(|n| !n.newer_than_cutoff));
+        assert!(not_fixed.iter().all(|n| n.exemption().is_none()));
+        assert_eq!(
+            not_fixed[0].to_string(),
+            "libcurl >=8.24.0: conflicts with other requirements (env 'a')"
+        );
+    }
+
+    #[test]
+    fn an_unrelated_failure_names_no_constraint() {
+        let constraints = [conda_constraint("openssl", ">=3.6.5")];
+        assert!(unsatisfied_constraints(MIGRATION_CONFLICT, &constraints, "env").is_empty());
     }
 
     #[test]

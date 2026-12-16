@@ -296,9 +296,19 @@ struct Workspace {
     _channels: Vec<pixi_test_utils::LocalChannel>,
 }
 
+/// `name=version`, or `name=version@recent` for a release uploaded now, which
+/// an `exclude-newer` cutoff excludes. Other releases have no timestamp and
+/// are never excluded.
 fn package(platform: Subdir, spec: &str, dependencies: &[(&str, &str)]) -> Package {
+    let (spec, recent) = match spec.strip_suffix("@recent") {
+        Some(spec) => (spec, true),
+        None => (spec, false),
+    };
     let (name, version) = spec.split_once('=').expect("name=version");
     let mut builder = Package::build(name, version).with_subdir(platform);
+    if recent {
+        builder = builder.with_timestamp(chrono::Utc::now());
+    }
     for (dependent, dependency) in dependencies {
         if *dependent == spec {
             builder = builder.with_dependency(*dependency);
@@ -506,10 +516,94 @@ async fn fix_writes_nothing_when_the_constrained_solve_fails() {
 
     let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
     assert!(
-        chain.contains("solving with the temporary constraints failed"),
+        chain.contains("none of the selected fixes could be solved"),
+        "{chain}"
+    );
+    assert!(
+        chain.contains("openssl >=3.2.0: conflicts with other requirements"),
         "{chain}"
     );
     assert_untouched(&workspace.pixi, &before);
+}
+
+#[tokio::test]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn fix_applies_the_fixes_that_solve_and_leaves_out_the_others() {
+    // The manifest holds openssl on 3.1, so only the zlib fix can be solved.
+    let workspace = workspace(
+        "[dependencies]\nopenssl = \"3.1.*\"\nzlib = \"*\"\n",
+        &["openssl=3.1.0", "openssl=3.2.0", "zlib=1.0", "zlib=1.1"],
+    )
+    .await;
+    lock_with(&workspace, &["zlib ==1.0"]).await;
+    let platform = workspace.platform;
+    let (manifest, _) = snapshot(&workspace.pixi);
+    let url = services(
+        lookup(&[
+            ("openssl==3.1.0", &["BSLK-SSL"]),
+            ("zlib==1.0", &["BSLK-Z"]),
+        ]),
+        vec![
+            fixed_in("BSLK-SSL", "openssl", Some("3.2.0")),
+            fixed_in("BSLK-Z", "zlib", Some("1.1")),
+        ],
+    )
+    .await;
+
+    // The audit may still fail for openssl; the zlib fix is applied anyway.
+    let _ = audit(&workspace.pixi, &url, &["fix"]).await;
+    assert_eq!(snapshot(&workspace.pixi).0, manifest);
+    assert_no_environments(&workspace.pixi);
+    let lock = workspace.pixi.lock_file().await.expect("lock file");
+    assert!(lock.contains_match_spec("default", platform, "zlib ==1.1"));
+    assert!(lock.contains_match_spec("default", platform, "openssl ==3.1.0"));
+}
+
+#[tokio::test]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn a_fix_newer_than_the_cutoff_is_left_out_until_exempted() {
+    let workspace = workspace(
+        "exclude-newer = \"7d\"\n\n[dependencies]\nopenssl = \"*\"\n",
+        &["openssl=3.1.0", "openssl=3.1.1@recent"],
+    )
+    .await;
+    lock_with(&workspace, &[]).await;
+    let before = snapshot(&workspace.pixi);
+    let url = services(
+        lookup(&[("openssl==3.1.0", &["BSLK-SSL"])]),
+        vec![fixed_in("BSLK-SSL", "openssl", Some("3.1.1"))],
+    )
+    .await;
+
+    let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
+    assert!(
+        chain.contains("none of the selected fixes could be solved"),
+        "{chain}"
+    );
+    assert!(
+        chain.contains(
+            "openssl >=3.1.1: the fixed releases are newer than the `exclude-newer` cutoff"
+        ),
+        "{chain}"
+    );
+    assert_untouched(&workspace.pixi, &before);
+
+    // The exemption the hint suggests lets the fix through.
+    let manifest = String::from_utf8(before.0)
+        .expect("UTF-8 manifest")
+        .replace(
+            "exclude-newer = \"7d\"\n",
+            "[workspace.exclude-newer]\ncutoff = \"7d\"\nexemptions = { openssl = \">=3.1.1\" }\n",
+        );
+    fs_err::write(workspace.pixi.manifest_path(), manifest).expect("write the manifest");
+    assert_eq!(
+        audit(&workspace.pixi, &url, &["fix"])
+            .await
+            .expect("the exempted fix solves"),
+        std::process::ExitCode::SUCCESS
+    );
+    let lock = workspace.pixi.lock_file().await.expect("lock file");
+    assert!(lock.contains_match_spec("default", workspace.platform, "openssl ==3.1.1"));
 }
 
 #[tokio::test]

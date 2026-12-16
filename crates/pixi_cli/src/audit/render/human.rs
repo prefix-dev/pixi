@@ -606,7 +606,7 @@ fn actions(active: &[&Vulnerability<'_>], policy: &Policy, options: &Options) ->
     if fixable > 0 {
         suggest(
             format!(
-                "{} {} a reported fix. To try updating the lock file, run:",
+                "{} {} a fixed release according to the advisories. To try updating the lock file, run:",
                 count(fixable, "vulnerability", "vulnerabilities"),
                 if fixable == 1 { "has" } else { "have" }
             ),

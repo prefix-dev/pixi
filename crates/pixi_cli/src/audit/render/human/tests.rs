@@ -200,7 +200,8 @@ fn renders_one_row_per_vulnerability_at_80_columns() {
     95 means more likely than 95% of them. It is not a severity.
 
     Next steps:
-    • 2 vulnerabilities have a reported fix. To try updating the lock file, run:
+    • 2 vulnerabilities have a fixed release according to the advisories. To try
+      updating the lock file, run:
       pixi audit fix
 
     • 1 policy failure has no known fix. To review whether to accept the risk, run:
@@ -239,7 +240,7 @@ fn wide_terminals_keep_headers_on_one_line() {
     It is not a severity.
 
     Next steps:
-    • 2 vulnerabilities have a reported fix. To try updating the lock file, run:
+    • 2 vulnerabilities have a fixed release according to the advisories. To try updating the lock file, run:
       pixi audit fix
 
     • 1 policy failure has no known fix. To review whether to accept the risk, run:
@@ -300,8 +301,8 @@ fn narrow_terminals_wrap_and_then_stack() {
     them. It is not a severity.
 
     Next steps:
-    • 2 vulnerabilities have a reported fix. To try updating the
-      lock file, run:
+    • 2 vulnerabilities have a fixed release according to the
+      advisories. To try updating the lock file, run:
       pixi audit fix
 
     • 1 policy failure has no known fix. To review whether to
@@ -364,8 +365,9 @@ fn narrow_terminals_wrap_and_then_stack() {
     them. It is not a severity.
 
     Next steps:
-    • 2 vulnerabilities have a reported fix.
-      To try updating the lock file, run:
+    • 2 vulnerabilities have a fixed release
+      according to the advisories. To try
+      updating the lock file, run:
       pixi audit fix
 
     • 1 policy failure has no known fix. To
