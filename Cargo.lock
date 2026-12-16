@@ -7680,6 +7680,7 @@ dependencies = [
  "pixi_variant",
  "rattler_conda_types",
  "rattler_networking",
+ "rattler_redaction",
  "rattler_shell",
  "reqwest",
  "retry-policies",

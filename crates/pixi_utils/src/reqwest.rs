@@ -33,9 +33,13 @@ pub enum ReqwestClientError {
     #[error("failed to configure the proxies from the pixi config")]
     Proxy(#[source] reqwest::Error),
 
-    #[error("mirror URL overlaps with PyPI proxy index entry {0}")]
+    #[error("mirror URL '{mirror}' overlaps with URL '{endpoint}' of PyPI proxy index {proxy}")]
     #[diagnostic(help("remove the overlapping entry from [mirrors] or pypi-config.proxy-index"))]
-    ProxyIndexConflict(usize),
+    ProxyIndexConflict {
+        mirror: String,
+        endpoint: String,
+        proxy: String,
+    },
 }
 
 /// The default retry policy employed by pixi.
@@ -509,12 +513,23 @@ fn check_proxy_index_mirrors(config: &Config) -> Result<(), ReqwestClientError> 
         // Only source prefixes trigger the HTTP middleware.
         let endpoints = [upstream, &proxy.url, &proxy.artifact_base_url];
         for endpoint in endpoints.into_iter().chain(upstream_files) {
-            if config
+            if let Some(mirror) = config
                 .mirror_map()
                 .keys()
-                .any(|url| prefixes_overlap(url, endpoint))
+                .find(|url| prefixes_overlap(url, endpoint))
             {
-                return Err(ReqwestClientError::ProxyIndexConflict(position + 1));
+                // Identify both entries without exposing embedded credentials.
+                let proxy = proxy
+                    .name
+                    .as_ref()
+                    .map_or_else(|| format!("#{}", position + 1), |name| format!("'{name}'"));
+
+                // Store only the redacted endpoints in the diagnostic.
+                return Err(ReqwestClientError::ProxyIndexConflict {
+                    mirror: rattler_redaction::strip_url_for_serialization(mirror).to_string(),
+                    endpoint: rattler_redaction::strip_url_for_serialization(endpoint).to_string(),
+                    proxy,
+                });
             }
         }
     }
