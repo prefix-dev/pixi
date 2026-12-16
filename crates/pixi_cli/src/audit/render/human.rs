@@ -11,7 +11,6 @@ use std::collections::{BTreeMap, BTreeSet};
 use console::Style;
 use pixi_audit::{
     AuditPackage, AuditReport, FixCoverage, IgnoreMode, PackageId, Policy, Vulnerability,
-    VulnerabilityId,
 };
 
 use super::{
@@ -478,24 +477,6 @@ pub(in crate::audit) fn render(report: &AuditReport, policy: &Policy, options: &
         .map(|vulnerability| Row::new(vulnerability, policy, options))
         .collect();
     if !rows.is_empty() {
-        let linked = rows
-            .iter()
-            .zip(&visible)
-            .filter(|(row, _)| row.url.is_some());
-        let mut ids = linked
-            .map(|(_, vulnerability)| &vulnerability.id)
-            .peekable();
-        if options.hyperlinks && ids.peek().is_some() {
-            let hint = if ids.any(VulnerabilityId::is_cve) {
-                "Open CVE links with Ctrl+click or Cmd+click in most terminals."
-            } else {
-                "Open advisory links with Ctrl+click or Cmd+click in most terminals."
-            };
-            sections
-                .last_mut()
-                .expect("coverage section")
-                .extend(paragraph(hint, "", Style::new().dim(), options));
-        }
         let table_section = sections.len();
         match column_widths(&rows, options.width) {
             Some(widths) => {

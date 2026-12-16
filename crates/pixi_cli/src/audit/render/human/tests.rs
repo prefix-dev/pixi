@@ -388,8 +388,6 @@ fn hyperlinks_and_colors_survive_wrapping() {
         ..options(60)
     };
     let text = render(&report(), &Policy::default(), &options);
-    let plain = console::strip_ansi_codes(&text);
-    assert!(plain.contains("(bioconda)\nOpen CVE links"));
     assert!(!text.contains("Details:"));
     assert!(text.contains("\x1b]8;;https://basilisk.prefix.dev/advisories/CVE-2024-3094\x1b\\"));
     assert!(text.contains("\x1b[31m99.9\x1b[0m"));
@@ -404,13 +402,6 @@ fn hyperlinks_and_colors_survive_wrapping() {
             "{line:?}"
         );
     }
-
-    // Only advisories without CVEs: the hint names advisory IDs.
-    let mut advisories = report();
-    advisories.matches.retain(|m| m.id.starts_with("GHSA"));
-    advisories.ignored.clear();
-    let text = render(&advisories, &Policy::default(), &options);
-    assert!(text.contains("Open advisory links"));
 }
 
 #[test]
