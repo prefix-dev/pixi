@@ -227,11 +227,6 @@ fn index_locations<'a>(
     for proxy in proxies {
         let target = proxy.upstream.as_str().trim_end_matches('/');
         let pypi = target == PYPI_URL.as_str();
-        if implicit_pypi && pypi {
-            indexes.push(Index::from_index_url(IndexUrl::from(
-                VerbatimUrl::from_url(PYPI_URL.clone()),
-            )));
-        }
 
         // The original index owns the prefix used to restore canonical file URLs.
         let upstream = indexes
@@ -239,6 +234,10 @@ fn index_locations<'a>(
             .find(|index| index.raw_url().as_str().trim_end_matches('/') == target);
         let index = if let Some(index) = upstream {
             index
+        } else if implicit_pypi && pypi {
+            // uv resolves this to its implicit PyPI default.
+            proxy_indexes.push(proxy.mirror.clone());
+            continue;
         } else if explicit.contains(target) {
             let url = VerbatimUrl::from_url(SafeUrl::from_url(proxy.upstream.clone()));
             let mut index = Index::from_extra_index_url(IndexUrl::from(url));
