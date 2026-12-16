@@ -1,7 +1,7 @@
 # conda-pypi integration
 
 This example uses packages from the [conda-pypi](https://github.com/conda/conda-pypi) channel together with conda-forge.
-See the [conda-pypi channel docs](https://pixi.sh/latest/concepts/conda_pypi_channel/) for details.
+See [Using the conda-pypi channel](https://pixi.sh/latest/concepts/conda_pypi/#using-the-conda-pypi-channel) for details.
 
 - `python` comes from conda-forge.
 - `boltons` and `black` are wheels from the conda-pypi channel, installed as conda packages.

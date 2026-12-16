@@ -39,7 +39,7 @@ channels = ["conda-forge", "my-channel", "your-channel"]
 ```
 If the package is found in `conda-forge` the solver will not look for it in `my-channel` and `your-channel`, because it tells the solver they are excluded.
 If the package is not found in `conda-forge` the solver will look for it in `my-channel` and if it **is** found there it will tell the solver to exclude `your-channel` for this package.
-This is why the [conda-pypi channel](../concepts/conda_pypi_channel.md) belongs after `conda-forge`: it then only provides the packages that `conda-forge` doesn't have.
+This is why the [conda-pypi channel](../concepts/conda_pypi.md#using-the-conda-pypi-channel) belongs after `conda-forge`: it then only provides the packages that `conda-forge` doesn't have.
 This diagram explains the logic:
 ``` mermaid
 flowchart TD

@@ -56,12 +56,7 @@ nav = [
       { "Lock File" = "workspace/lock_file.md" },
       { "System Requirements" = "workspace/system_requirements.md" },
       { "Package Specifications" = "concepts/package_specifications.md" },
-      {
-        "Conda & PyPI" = [
-          { "How Pixi resolves dependencies" = "concepts/conda_pypi.md" },
-          { "Using the conda-pypi channel" = "concepts/conda_pypi_channel.md" },
-        ]
-      },
+      { "Conda & PyPI" = "concepts/conda_pypi.md" },
       {
         "Global Tools" = [
           { "Manifest" = "global_tools/manifest.md" },
