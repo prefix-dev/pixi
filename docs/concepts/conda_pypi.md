@@ -1,5 +1,21 @@
 Pixi is built on top of both the conda and PyPI ecosystems.
 
+## Installing a package from PyPI
+
+In a workspace with Python, use `pixi add --pypi pandas` to install `pandas` from PyPI, or declare it in your manifest:
+
+```toml title="pixi.toml"
+[dependencies]
+python = "3.13.*"
+
+[pypi-dependencies]
+pandas = "*"
+```
+
+Here, conda provides Python, but none of the conda dependencies provide `pandas` or its dependency `numpy`. Pixi installs both from PyPI. You don't need an extra channel.
+
+## Conda and PyPI packages
+
 **Conda** is a cross-platform package ecosystem for Python and other languages.
 Channels such as **conda-forge** distribute prebuilt packages, so you don’t have to wait for them to compile on your machine.
 With Pixi Build, you can also build a conda package from source.
@@ -31,21 +47,11 @@ Here is a non-exhaustive comparison of the features of conda and PyPI ecosystems
 
 ## Where does my package come from?
 
-```toml title="pixi.toml"
-[dependencies]
-python = "3.13.*"
-numpy = "*"
-
-[pypi-dependencies]
-pandas = "*"
-```
-
-`pandas` needs `numpy`. If the conda version satisfies that requirement, Pixi uses it rather than installing a second copy from PyPI.
-If you remove `numpy` from `[dependencies]` and no other conda package needs it, Pixi gets it from PyPI instead.
+If you also add `numpy` under `[dependencies]` in the example above, Pixi gets it from conda. As long as that version satisfies `pandas`, Pixi uses it rather than installing a second copy from PyPI.
 
 ### Using the conda-pypi channel
 
-If a pure Python package isn't on conda-forge, you can still list it under `[dependencies]` by adding the [conda-pypi channel](https://conda.github.io/conda-pypi/). For example:
+If a pure Python package isn't available on conda-forge and you want to manage it under `[dependencies]`, the [conda-pypi channel](https://conda.github.io/conda-pypi/) is an alternative to `[pypi-dependencies]`. For example:
 
 ```toml title="pixi.toml"
 [workspace]
@@ -57,13 +63,6 @@ art = "*"
 ```
 
 Keep `conda-forge` first so Pixi uses its packages when available and looks to `conda-pypi` for the rest. The channel offers only pure Python wheels. For a compiled wheel or a source distribution from PyPI, use `[pypi-dependencies]` instead.
-
-You can also search the channel or run a tool without adding it to your workspace:
-
-```shell
-pixi search -c conda-pypi art
-pixi exec -c conda-forge -c conda-pypi -s python=3.13 -s conda-pypi::black -- black --version
-```
 
 ### Overriding the name mapping
 
