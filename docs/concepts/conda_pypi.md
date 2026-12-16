@@ -17,8 +17,6 @@ The simplified process is as follows:
 2. Map the conda packages to PyPI packages.
 3. Use [`uv`](https://github.com/astral-sh/uv) to resolve the remaining PyPI dependencies.
 
-To include a pure Python wheel from PyPI in the conda solve (step 1), use the [conda-pypi channel](#using-the-conda-pypi-channel). You don't need this channel to use `[pypi-dependencies]`.
-
 ## Tool Comparison
 
 Here is a non-exhaustive comparison of the features of conda and PyPI ecosystems.
