@@ -1,21 +1,5 @@
 Pixi is built on top of both the conda and PyPI ecosystems.
 
-## Installing a package from PyPI
-
-In a workspace with Python, use `pixi add --pypi pandas` to install `pandas` from PyPI, or declare it in your manifest:
-
-```toml title="pixi.toml"
-[dependencies]
-python = "3.13.*"
-
-[pypi-dependencies]
-pandas = "*"
-```
-
-Here, conda provides Python, but none of the conda dependencies provide `pandas` or its dependency `numpy`. Pixi installs both from PyPI. You don't need an extra channel.
-
-## Conda and PyPI packages
-
 **Conda** is a cross-platform package ecosystem for Python and other languages.
 Channels such as **conda-forge** distribute prebuilt packages, so you don’t have to wait for them to compile on your machine.
 With Pixi Build, you can also build a conda package from source.
@@ -45,11 +29,23 @@ Here is a non-exhaustive comparison of the features of conda and PyPI ecosystems
 | Package building | [`conda-build`](https://github.com/conda/conda-build), [`pixi`](https://github.com/prefix-dev/pixi) | [`setuptools`](https://github.com/pypa/setuptools), [`poetry`](https://github.com/python-poetry/poetry), [`flit`](https://github.com/pypa/flit), [`hatch`](https://github.com/pypa/hatch), [`rye`](https://github.com/astral-sh/rye) |
 | Package index | [`conda-forge`](https://prefix.dev/channels/conda-forge), [`bioconda`](https://prefix.dev/channels/bioconda), and more | [pypi.org](https://pypi.org) |
 
-## Where does my package come from?
+## Installing a package from PyPI
+
+In a workspace with Python, use `pixi add --pypi pandas` to install `pandas` from PyPI, or declare it in your manifest:
+
+```toml title="pixi.toml"
+[dependencies]
+python = "3.13.*"
+
+[pypi-dependencies]
+pandas = "*"
+```
+
+Here, conda provides Python, but none of the conda dependencies provide `pandas` or its dependency `numpy`. Pixi installs both from PyPI. You don't need an extra channel.
 
 If you also add `numpy` under `[dependencies]` in the example above, Pixi gets it from conda. As long as that version satisfies `pandas`, Pixi uses it rather than installing a second copy from PyPI.
 
-### Using the conda-pypi channel
+## Using the conda-pypi channel
 
 If a pure Python package isn't available on conda-forge and you want to manage it under `[dependencies]`, the [conda-pypi channel](https://conda.github.io/conda-pypi/) is an alternative to `[pypi-dependencies]`. For example:
 
@@ -64,7 +60,7 @@ art = "*"
 
 Keep `conda-forge` first so Pixi uses its packages when available and looks to `conda-pypi` for the rest. The channel offers only pure Python wheels. For a compiled wheel or a source distribution from PyPI, use `[pypi-dependencies]` instead.
 
-### Overriding the name mapping
+## Overriding the name mapping
 
 To override or change the mapping of conda packages to PyPI packages, you can use the [`conda-pypi-map`](../reference/pixi_manifest.md#conda-pypi-map-optional) field in the `pixi.toml` file.
 
@@ -87,7 +83,7 @@ If you want your mapping to replace Pixi's default mapping data for a channel, u
 conda-forge = { location = "full-mapping.json", mapping-mode = "replace" }
 ```
 
-### Mapping order
+## Mapping order
 
 For each conda package, Pixi derives PyPI names in this order:
 
@@ -99,7 +95,7 @@ For each conda package, Pixi derives PyPI names in this order:
 6. If fallback is allowed, Pixi consults the default prefix.dev mapping.
 7. If `same-name-heuristic` is enabled for the package's channel, Pixi may finally use the conda package name as the PyPI package name. This defaults to enabled for conda-forge and the conda-pypi channel and disabled for other channels.
 
-### Offline and firewall-restricted environments
+## Offline and firewall-restricted environments
 
 The default mapping is fetched from `conda-mapping.prefix.dev`.
 If that host is unreachable in your environment, you have several options:
@@ -121,7 +117,7 @@ conda-forge = { location = "https://raw.githubusercontent.com/prefix-dev/parselm
 !!! note
     Use the `raw.githubusercontent.com` URL. The regular `github.com/.../blob/...` page serves HTML, not JSON.
 
-### PyPI overrides vs constraints
+## PyPI overrides vs constraints
 
 PyPI's [`pypi-options.dependency-overrides`](../advanced/override.md)
 fills a similar role to conda [`constraints`](../reference/pixi_manifest.md#constraints) and
@@ -139,7 +135,7 @@ Package-specific `exclude-newer` exemptions are configured separately from both 
 PyPI still does not have a conda-style per-channel cutoff. When you use a separate package index,
 pin the package with `index = "..."` and exempt it in `[workspace.pypi-exclude-newer]`.
 
-### Pinned package conflicts
+## Pinned package conflicts
 
 When trying to install conda and PyPI dependencies,
 such as with the following `pixi.toml` manifest:
