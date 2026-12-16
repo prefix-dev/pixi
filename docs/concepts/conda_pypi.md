@@ -45,7 +45,7 @@ If you remove `numpy` from `[dependencies]` and no other conda package needs it,
 
 ### Using the conda-pypi channel
 
-If a pure Python package isn't on conda-forge, you can still list it under `[dependencies]` by adding the [conda-pypi channel](https://github.com/conda/conda-pypi). For example:
+If a pure Python package isn't on conda-forge, you can still list it under `[dependencies]` by adding the [conda-pypi channel](https://conda.github.io/conda-pypi/). For example:
 
 ```toml title="pixi.toml"
 [workspace]
@@ -73,7 +73,7 @@ To override or change the mapping of conda packages to PyPI packages, you can us
 
 `conda-pypi-map` layers your entries on top of the default mapping.
 For each package, Pixi first consults your entries and falls back to the default mapping only when your mapping does not mention the package.
-As a final fallback, Pixi can assume that the conda package name is also the PyPI package name. This same-name heuristic is enabled by default for conda-forge and for the [conda-pypi](https://github.com/conda/conda-pypi) channel, and can be enabled explicitly for other channels.
+As a final fallback, Pixi can assume that the conda package name is also the PyPI package name. This same-name heuristic is enabled by default for conda-forge and for the [conda-pypi](https://conda.github.io/conda-pypi/) channel, and can be enabled explicitly for other channels.
 Packages from the conda-pypi channel are PyPI wheels, so Pixi derives their PURL from the package name directly and never consults the default mapping for them.
 
 This means fixing a single incorrectly mapped package is a one-liner:
