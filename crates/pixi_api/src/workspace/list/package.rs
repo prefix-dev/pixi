@@ -1,5 +1,6 @@
+use itertools::Itertools;
 use pixi_consts::consts;
-use pixi_core::lock_file::HasNameVersion;
+use pixi_core::lock_file::{DevRequirement, HasNameVersion};
 use pixi_install_pypi::UnresolvedPypiRecord;
 use pixi_uv_conversions::to_uv_version;
 use rattler_conda_types::package::RunExportsJson;
@@ -56,8 +57,8 @@ pub enum PackageKind {
 impl Package {
     pub(crate) fn new<'a, 'b>(
         package: &'b PackageExt,
-        requested_specs: &'a HashMap<String, String>,
-        dev_sources: &'a HashMap<String, Vec<String>>,
+        requested_specs: &'a HashMap<String, Vec<String>>,
+        dev_requirements: &'a HashMap<String, DevRequirement>,
         registry_index: Option<&'a mut RegistryWheelIndex<'b>>,
     ) -> Self {
         let name = package.name().to_string();
@@ -214,12 +215,21 @@ impl Package {
             PackageExt::Conda(_) => None,
         };
 
-        let requested_spec = requested_specs.get(&name).cloned();
-        let is_explicit = requested_spec.is_some();
-        let dev_sources = match package {
-            PackageExt::Conda(_) => dev_sources.get(&name).cloned().unwrap_or_default(),
-            PackageExt::PyPI(_, _) => Vec::new(),
+        let manifest_specs = requested_specs.get(&name);
+        let is_explicit = manifest_specs.is_some();
+        let dev_requirement = match package {
+            PackageExt::Conda(_) => dev_requirements.get(&name),
+            PackageExt::PyPI(_, _) => None,
         };
+        let dev_sources = dev_requirement
+            .map(|requirement| requirement.sources.clone())
+            .unwrap_or_default();
+        let requested_spec = join_requested_specs(
+            manifest_specs
+                .into_iter()
+                .chain(dev_requirement.map(|requirement| &requirement.specs))
+                .flatten(),
+        );
 
         let is_editable = match package {
             PackageExt::Conda(_) => false,
@@ -294,6 +304,22 @@ impl Package {
             run_exports,
         }
     }
+}
+
+/// Joins the specs that the manifest and the `[dev]` entries require a package
+/// with, or `None` if nothing requires it. A `*` is left out next to another
+/// spec, because it does not narrow it.
+fn join_requested_specs<'a>(specs: impl Iterator<Item = &'a String>) -> Option<String> {
+    let specs = specs.unique().collect::<Vec<_>>();
+    if specs.is_empty() {
+        return None;
+    }
+    let narrowing = specs.iter().filter(|spec| spec.as_str() != "*").join(", ");
+    Some(if narrowing.is_empty() {
+        "*".to_string()
+    } else {
+        narrowing
+    })
 }
 
 /// Return the size and source location of the pypi package

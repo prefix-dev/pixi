@@ -6028,6 +6028,7 @@ dependencies = [
  "pep508_rs",
  "percent-encoding",
  "pixi_allocator",
+ "pixi_api",
  "pixi_build_backend_passthrough",
  "pixi_build_frontend",
  "pixi_cli",

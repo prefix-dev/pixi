@@ -46,5 +46,6 @@ Output will look like this, where `python` will be green as it is the package th
 
 Packages required by a source package in the [`[dev]` table](../../../build/dev.md) are marked with the entries that require them, such as `cmake (dev: my-package)`, and are included in `--explicit`.
 In JSON, the `dev_sources` field lists these entries, while `is_explicit` stays `true` only for packages listed in the manifest.
+The `requested_spec` field joins the specs from the manifest and from these entries, such as `>=1.3, <2` for `zlib = ">=1.3"` in `[dependencies]` and `zlib <2` in a `[dev]` package.
 
 --8<-- [end:example]

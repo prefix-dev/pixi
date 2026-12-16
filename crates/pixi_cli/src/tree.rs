@@ -415,10 +415,10 @@ async fn add_dev_sources(
     dep_map: &mut HashMap<String, Package>,
 ) {
     match resolve_environment_dev_dependencies(environment, platform, command_dispatcher).await {
-        Ok(dev_sources) => {
-            for (name, sources) in dev_sources {
+        Ok(dev_requirements) => {
+            for (name, requirement) in dev_requirements {
                 if let Some(package) = dep_map.get_mut(name.as_normalized()) {
-                    package.dev_sources = sources;
+                    package.dev_sources = requirement.sources;
                 }
             }
         }
