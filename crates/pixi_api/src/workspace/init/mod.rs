@@ -1605,6 +1605,83 @@ mod tests {
         assert_eq!(fs_err::read_to_string(&pyproject).unwrap(), content);
     }
 
+    /// `pixi init` copies the S3 options of the configuration into every kind
+    /// of manifest it writes, as TOML that the manifest parser accepts.
+    #[tokio::test]
+    async fn test_init_copies_s3_options_of_config() {
+        let s3_section = |manifest: &Path| {
+            fs_err::read_to_string(manifest)
+                .unwrap()
+                .split("\n\n")
+                .find(|section| section.contains("s3-options"))
+                .unwrap()
+                .trim()
+                .to_string()
+        };
+        let init_with_s3_config =
+            |format: ManifestFormat, existing_pyproject: bool, addressing_style: &'static str| async move {
+                let tmp_dir = tempfile::tempdir().unwrap();
+                fs_err::create_dir_all(tmp_dir.path().join(consts::PIXI_DIR)).unwrap();
+                fs_err::write(
+                    tmp_dir
+                        .path()
+                        .join(consts::PIXI_DIR)
+                        .join(consts::CONFIG_FILE),
+                    format!(
+                        r#"default-channels = ["s3://private-bucket/packages"]
+
+[s3-options.private-bucket]
+endpoint-url = "https://s3.example.com"
+region = "us-east-1"
+addressing-style = "{addressing_style}"
+"#
+                    ),
+                )
+                .unwrap();
+                if existing_pyproject {
+                    fs_err::write(
+                        tmp_dir.path().join(consts::PYPROJECT_MANIFEST),
+                        "[project]\nname = \"existing\"\nversion = \"0.1.0\"\n",
+                    )
+                    .unwrap();
+                }
+                let workspace = init(
+                    &MockInterface {
+                        confirm_response: true,
+                    },
+                    init_options(tmp_dir.path(), format),
+                )
+                .await
+                .unwrap();
+                s3_section(&workspace.workspace.provenance.path)
+            };
+
+        insta::assert_snapshot!(init_with_s3_config(ManifestFormat::Pixi, false, "path").await, @r#"
+        [workspace.s3-options.private-bucket]
+        endpoint-url = "https://s3.example.com/"
+        region = "us-east-1"
+        force-path-style = true
+        "#);
+        insta::assert_snapshot!(init_with_s3_config(ManifestFormat::Pixi, false, "virtual-host").await, @r#"
+        [workspace.s3-options.private-bucket]
+        endpoint-url = "https://s3.example.com/"
+        region = "us-east-1"
+        force-path-style = false
+        "#);
+        insta::assert_snapshot!(init_with_s3_config(ManifestFormat::Pyproject, false, "path").await, @r#"
+        [tool.pixi.workspace.s3-options.private-bucket]
+        endpoint-url = "https://s3.example.com/"
+        region = "us-east-1"
+        force-path-style = true
+        "#);
+        insta::assert_snapshot!(init_with_s3_config(ManifestFormat::Pyproject, true, "path").await, @r#"
+        [tool.pixi.workspace.s3-options.private-bucket]
+        endpoint-url = "https://s3.example.com/"
+        region = "us-east-1"
+        force-path-style = true
+        "#);
+    }
+
     #[tokio::test]
     async fn test_init_fails_on_config_with_invalid_exclude_newer() {
         let tmp_dir = tempfile::tempdir().unwrap();

@@ -1,0 +1,18 @@
+# ROS 2 Jazzy, as Humble's `rosidl_generator_py` doesn't look for NumPy through
+# CMake's FindPython3.
+[workspace]
+channels = [
+  "https://prefix.dev/conda-forge",
+  "https://prefix.dev/robostack-jazzy",
+]
+exclude-newer = "7d"
+platforms = ["linux-64", "linux-aarch64"]
+preview = ["pixi-build"]
+
+[package.build.backend]
+name = "pixi-build-ros"
+version = "*"
+
+[package.build.config]
+distro = "jazzy"
+package-name-mode = "new"

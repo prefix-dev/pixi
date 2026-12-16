@@ -1,12 +1,11 @@
-use crate::has_specs::HasSpecs;
+use crate::has_specs::{HasSpecs, SpecsError, parse_pypi_requirement};
 use clap::Parser;
 use indexmap::IndexMap;
 use indexmap::IndexSet;
 use itertools::Itertools;
-use miette::IntoDiagnostic;
 use pep508_rs::Requirement;
 use pixi_build_frontend::BackendOverride;
-use pixi_config::{Config, GlobalConfigSource};
+use pixi_config::{Config, ConfigError, GlobalConfigSource};
 use pixi_consts::consts;
 use pixi_core::DependencyType;
 use pixi_core::Workspace;
@@ -132,21 +131,34 @@ pub struct ChannelsConfig {
     channels: Vec<NamedChannelOrUrl>,
 }
 
+/// The channels of a command could not be resolved.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum ResolveChannelsError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Channels(#[from] pixi_manifest::ResolveChannelsError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Config(#[from] ConfigError),
+}
+
 impl ChannelsConfig {
+    /// Parses the channels, getting channel config and default channels from config
     pub(crate) fn resolve_from_config(
         &self,
         config: &Config,
-    ) -> miette::Result<Vec<ChannelOrMultiChannel>> {
+    ) -> Result<Vec<ChannelOrMultiChannel>, pixi_manifest::ResolveChannelsError> {
         let channels = if self.channels.is_empty() {
             config.default_channels()
         } else {
             self.channels.clone()
         };
-        Ok(pixi_manifest::resolve_channels(
+        pixi_manifest::resolve_channels(
             channels,
             &config.multichannels,
             config.global_channel_config(),
-        )?)
+        )
     }
 
     /// Parses the channels, getting channel config and default channels from project
@@ -154,7 +166,7 @@ impl ChannelsConfig {
         &self,
         project: Option<&Workspace>,
         config_source: &GlobalConfigSource,
-    ) -> miette::Result<IndexSet<Channel>> {
+    ) -> Result<IndexSet<Channel>, ResolveChannelsError> {
         let channels = match project {
             Some(project) if self.channels.is_empty() => project
                 .default_environment()
@@ -187,6 +199,15 @@ pub struct LockFileUpdateConfig {
     #[clap(flatten)]
     pub lock_file_usage: super::LockFileUsageConfig,
 }
+
+/// `--platform` was passed to edit a conda-script, whose `[dependencies]`
+/// block has no per-platform tables.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[error("`--platform` cannot edit a conda-script block")]
+#[diagnostic(help(
+    "restrict the dependency with a `when` condition in `[dependencies]`, or write `[tool.pixi.target.<platform>.dependencies]` by hand"
+))]
+pub struct CondaScriptPlatformError;
 
 /// The removed `--no-lockfile-update` flag was passed.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
@@ -514,17 +535,17 @@ impl DependencyConfig {
         }
     }
 
-    pub fn vcs_pep508_requirements(
+    pub(crate) fn vcs_pep508_requirements(
         &self,
         project: &Workspace,
-    ) -> Option<miette::Result<IndexMap<PypiPackageName, Requirement>>> {
+    ) -> Option<Result<IndexMap<PypiPackageName, Requirement>, SpecsError>> {
         match &self.git {
             Some(git) => {
                 // pep 508 requirements with direct reference
                 // should be in this format
                 // name @ url@rev#subdirectory=subdir
                 // we need to construct it
-                let pep_reqs: miette::Result<IndexMap<PypiPackageName, Requirement>> = self
+                let pep_reqs: Result<IndexMap<PypiPackageName, Requirement>, SpecsError> = self
                     .specs
                     .iter()
                     .map(|package_name| {
@@ -535,7 +556,7 @@ impl DependencyConfig {
                             self.subdirectory(),
                         );
 
-                        let dep = Requirement::parse(&vcs_req, project.root()).into_diagnostic()?;
+                        let dep = parse_pypi_requirement(&vcs_req, project)?;
                         let name = PypiPackageName::from_normalized(dep.clone().name);
 
                         Ok((name, dep))

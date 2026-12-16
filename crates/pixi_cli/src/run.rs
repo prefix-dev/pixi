@@ -22,7 +22,7 @@ use pixi_core::{
 };
 use pixi_manifest::{
     FeaturesExt, HasWorkspaceManifest, PixiPlatformName, TaskName, WithWarnings,
-    platform::candidate_subdirs,
+    platform::candidate_subdirs, script::conda::CondaScriptManifest,
 };
 use pixi_progress::global_multi_progress;
 use rattler_conda_types::Subdir;
@@ -282,7 +282,7 @@ pub async fn execute(mut args: Args) -> miette::Result<ExitCode> {
             let opted_in = args.experimental || config.experimental_conda_script();
             // A conda-script block takes this file off the PEP 723 path; a
             // file with both kinds of block is rejected by the detection.
-            if let Some(manifest) = crate::conda_script::detect_with_fallback(&path, opted_in)? {
+            if let Some(manifest) = CondaScriptManifest::detect_with_fallback(&path, opted_in)? {
                 crate::conda_script::ensure_enabled(
                     args.experimental,
                     &config,

@@ -5,7 +5,6 @@ use std::{
 
 use itertools::Itertools;
 use miette::Diagnostic;
-use pixi_consts::consts;
 use pixi_core::DependencyType;
 use pixi_manifest::{FeatureName, PixiPlatform, PixiPlatformName, SpecType, WorkspaceManifest};
 use pixi_pypi_spec::PypiPackageName;
@@ -15,7 +14,7 @@ use rattler_conda_types::PackageName;
 /// computed help text that points the user at the right dependency table,
 /// feature, or a similar-looking package name.
 #[derive(Debug)]
-pub(super) struct DependencyRemovalError {
+pub(crate) struct DependencyRemovalError {
     name: String,
     dependency_type: DependencyType,
     feature: FeatureName,
@@ -44,14 +43,14 @@ impl Display for DependencyRemovalError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "dependency `{}` was not found in {}",
+            "dependency '{}' was not found in {}",
             self.name,
             Slot::from(self.dependency_type).table_name()
         )?;
         if let Some(environment) = self.feature.environment_name() {
-            write!(f, " of environment `{environment}`")?;
+            write!(f, " of environment '{environment}'")?;
         } else if !self.feature.is_default() {
-            write!(f, " of feature `{}`", self.feature)?;
+            write!(f, " of feature '{}'", self.feature)?;
         }
         Ok(())
     }
@@ -157,7 +156,7 @@ fn collect_suggestions(
     if !similar_in_target.is_empty() {
         let quoted = similar_in_target
             .iter()
-            .map(|s| format!("`{s}`"))
+            .map(|s| format!("'{s}'"))
             .join(", ");
         suggestions.push(format!("did you mean {quoted}?"));
     }
@@ -235,16 +234,16 @@ fn format_exact_location(name: &str, slot: Slot, feature: &FeatureName) -> Strin
         parts.push(environment_name.to_string());
         parts.push(name.to_string());
         return format!(
-            "`{name}` is a {} entry of environment `{}`; try `{}`",
+            "'{name}' is a {} entry of environment '{}'; try `{}`",
             slot.table_name(),
-            consts::ENVIRONMENT_STYLE.apply_to(environment_name),
+            environment_name,
             parts.join(" "),
         );
     }
     let feature_part = if feature.is_default() {
         "the default feature".to_string()
     } else {
-        format!("feature `{}`", consts::FEATURE_STYLE.apply_to(feature))
+        format!("feature '{feature}'")
     };
     let mut parts = vec!["pixi".to_string(), "remove".to_string()];
     if let Some(flag) = slot.cli_flag() {
@@ -257,7 +256,7 @@ fn format_exact_location(name: &str, slot: Slot, feature: &FeatureName) -> Strin
     parts.push(name.to_string());
     let invocation = parts.join(" ");
     format!(
-        "`{name}` is a {} entry in {feature_part}; try `{invocation}`",
+        "'{name}' is a {} entry in {feature_part}; try `{invocation}`",
         slot.table_name()
     )
 }
@@ -344,9 +343,9 @@ pandas = "*"
                 &FeatureName::Default,
                 &[],
             ),
-            @r"
-          × dependency `polars` was not found in dependencies
-          help: `polars` is a pypi-dependencies entry in the default feature; try `pixi remove --pypi polars`
+            @"
+        × dependency 'polars' was not found in dependencies
+        help: 'polars' is a pypi-dependencies entry in the default feature; try `pixi remove --pypi polars`
         "
         );
     }
@@ -363,9 +362,9 @@ pandas = "*"
                 &FeatureName::Default,
                 &[],
             ),
-            @r"
-          × dependency `ruff` was not found in pypi-dependencies
-          help: `ruff` is a dependencies entry in the default feature; try `pixi remove ruff`
+            @"
+        × dependency 'ruff' was not found in pypi-dependencies
+        help: 'ruff' is a dependencies entry in the default feature; try `pixi remove ruff`
         "
         );
     }
@@ -382,9 +381,9 @@ pandas = "*"
                 &FeatureName::Default,
                 &[],
             ),
-            @r"
-          × dependency `openssl` was not found in dependencies
-          help: `openssl` is a host-dependencies entry in the default feature; try `pixi remove --host openssl`
+            @"
+        × dependency 'openssl' was not found in dependencies
+        help: 'openssl' is a host-dependencies entry in the default feature; try `pixi remove --host openssl`
         "
         );
     }
@@ -401,9 +400,9 @@ pandas = "*"
                 &FeatureName::Default,
                 &[],
             ),
-            @r"
-          × dependency `cmake` was not found in dependencies
-          help: `cmake` is a build-dependencies entry in the default feature; try `pixi remove --build cmake`
+            @"
+        × dependency 'cmake' was not found in dependencies
+        help: 'cmake' is a build-dependencies entry in the default feature; try `pixi remove --build cmake`
         "
         );
     }
@@ -421,9 +420,9 @@ pandas = "*"
                 &FeatureName::Default,
                 &[],
             ),
-            @r"
-          × dependency `numpy` was not found in dependencies
-          help: `numpy` is a dependencies entry in feature `dev`; try `pixi remove --feature dev numpy`
+            @"
+        × dependency 'numpy' was not found in dependencies
+        help: 'numpy' is a dependencies entry in feature 'dev'; try `pixi remove --feature dev numpy`
         "
         );
     }
@@ -441,9 +440,9 @@ pandas = "*"
                 &FeatureName::Default,
                 &[],
             ),
-            @r"
-          × dependency `polrs` was not found in pypi-dependencies
-          help: did you mean `polars`?
+            @"
+        × dependency 'polrs' was not found in pypi-dependencies
+        help: did you mean 'polars'?
         "
         );
     }
@@ -460,7 +459,7 @@ pandas = "*"
                 &FeatureName::Default,
                 &[],
             ),
-            @"  × dependency `fizzbuzz` was not found in dependencies"
+            @"  × dependency 'fizzbuzz' was not found in dependencies"
         );
     }
 
@@ -477,9 +476,9 @@ pandas = "*"
                 &FeatureName::from("dev"),
                 &[],
             ),
-            @r"
-          × dependency `numpy` was not found in pypi-dependencies of feature `dev`
-          help: `numpy` is a dependencies entry in feature `dev`; try `pixi remove --feature dev numpy`
+            @"
+        × dependency 'numpy' was not found in pypi-dependencies of feature 'dev'
+        help: 'numpy' is a dependencies entry in feature 'dev'; try `pixi remove --feature dev numpy`
         "
         );
     }
@@ -497,9 +496,9 @@ pandas = "*"
                 &FeatureName::from("dev"),
                 &[],
             ),
-            @r"
-          × dependency `pandas` was not found in dependencies of feature `dev`
-          help: `pandas` is a pypi-dependencies entry in feature `dev`; try `pixi remove --pypi --feature dev pandas`
+            @"
+        × dependency 'pandas' was not found in dependencies of feature 'dev'
+        help: 'pandas' is a pypi-dependencies entry in feature 'dev'; try `pixi remove --pypi --feature dev pandas`
         "
         );
     }
@@ -530,9 +529,9 @@ git = "*"
                 &FeatureName::Default,
                 &[],
             ),
-            @r"
-          × dependency `git` was not found in dependencies
-          help: `git` is a dependencies entry of environment `dev`; try `pixi remove --environment dev git`
+            @"
+        × dependency 'git' was not found in dependencies
+        help: 'git' is a dependencies entry of environment 'dev'; try `pixi remove --environment dev git`
         "
         );
     }

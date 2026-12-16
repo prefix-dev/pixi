@@ -22,7 +22,8 @@ build:
     missing_dso_allowlist: []
     rpath_allowlist: []
   variant:
-    use_keys: []
+    use_keys:
+      - ros_distro
     ignore_keys: []
   prefix_detection:
     force_file_type:

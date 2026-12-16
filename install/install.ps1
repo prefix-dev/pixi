@@ -22,7 +22,7 @@
 .LINK
     https://github.com/prefix-dev/pixi
 .NOTES
-    Version: v0.86.0
+    Version: v0.87.0
 #>
 param (
     [string] $PixiVersion = 'latest',

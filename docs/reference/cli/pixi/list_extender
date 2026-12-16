@@ -44,4 +44,7 @@ Output will look like this, where `python` will be green as it is the package th
  xz                5.2.6       h166bdaf_0          408.6 KiB  conda  xz-5.2.6-h166bdaf_0.tar.bz2
 ```
 
+Packages required by a source package in the [`[dev]` table](../../../build/dev.md) are marked with the entries that require them, such as `cmake (dev: my-package)`, and are included in `--explicit`.
+In JSON, the `dev_sources` field lists these entries, while `is_explicit` stays `true` only for packages listed in the manifest.
+
 --8<-- [end:example]

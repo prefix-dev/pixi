@@ -1,3 +1,5 @@
+import hashlib
+import json
 import platform
 import shutil
 import sys
@@ -32,6 +34,49 @@ def test_concurrent_exec(pixi: Path, dummy_channel_1: str) -> None:
         # Ensure both tasks are actually running in parallel and wait for them to finish
         for future in as_completed(futures):
             future.result()
+
+
+def test_exec_and_search_use_wheels_from_a_channel(
+    pixi: Path, dummy_python_channel: str, test_data: Path, tmp_path: Path
+) -> None:
+    noarch = tmp_path / "wheels" / "noarch"
+    noarch.mkdir(parents=True)
+    wheel = test_data / "pypi-indexes/multiple-indexes-a/flat/foo-1.0.0-py2.py3-none-any.whl"
+    repodata = {
+        "info": {"subdir": "noarch"},
+        "repodata_version": 3,
+        "v3": {
+            "whl": {
+                "foo-1.0.0-py2.py3_none_any_0": {
+                    "name": "foo",
+                    "version": "1.0.0",
+                    "build": "py2.py3_none_any_0",
+                    "build_number": 0,
+                    "depends": ["python"],
+                    "fn": wheel.name,
+                    "sha256": hashlib.sha256(wheel.read_bytes()).hexdigest(),
+                    "size": wheel.stat().st_size,
+                    "subdir": "noarch",
+                    "noarch": "python",
+                    "url": wheel.as_uri(),
+                }
+            }
+        },
+    }
+    (noarch / "repodata.json").write_text(json.dumps(repodata))
+    wheel_channel = noarch.parent.as_uri()
+
+    for query in ("foo", "oo"):
+        result = verify_cli_command([pixi, "search", "--json", "--channel", wheel_channel, query])
+        (record,) = json.loads(result.stdout)["noarch"]
+        assert record["url"] == wheel.as_uri()
+
+    prefix, output = run_and_get_env(
+        pixi, "-c", dummy_python_channel, "-c", wheel_channel, "-s", "foo", env_var="CONDA_PREFIX"
+    )
+    assert output.returncode == ExitCode.SUCCESS, output.stderr
+    assert prefix is not None
+    assert any(Path(prefix).rglob("site-packages/foo/__init__.py"))
 
 
 @pytest.mark.skipif(

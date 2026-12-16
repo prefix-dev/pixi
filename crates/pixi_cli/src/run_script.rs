@@ -7,16 +7,100 @@ use std::{
 };
 
 use deno_task_shell::{ExecutableCommand, FutureExecuteResult, ShellCommand, ShellCommandContext};
-use miette::{IntoDiagnostic, WrapErr};
 use pixi_config::Config;
-use pixi_manifest::script::ScriptManifest;
-use pixi_manifest::script::conda::CondaScriptManifest;
-use pixi_utils::reqwest::build_reqwest_clients;
-use reqwest::header::ACCEPT;
+use pixi_manifest::script::conda::{CondaScriptError, CondaScriptManifest};
+use pixi_manifest::script::{ScriptManifest, ScriptManifestError};
+use pixi_utils::reqwest::{ReqwestClientError, build_reqwest_clients};
+use reqwest::{StatusCode, header::ACCEPT};
 use reqwest_middleware::{ClientWithMiddleware, RequestBuilder};
 use serde::Deserialize;
 use tempfile::TempDir;
 use url::Url;
+
+use crate::conda_script::CondaScriptNotEnabledError;
+
+/// Reading a script from stdin or downloading a remote script failed.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum RunScriptError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Manifest(#[from] ScriptManifestError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    CondaScript(#[from] CondaScriptError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    CondaScriptNotEnabled(#[from] CondaScriptNotEnabledError),
+
+    #[error("conda-script blocks are not supported on stdin")]
+    #[diagnostic(help(
+        "conda-script blocks run from local files: save the script and run `pixi run --experimental --script <PATH>`"
+    ))]
+    CondaScriptOnStdin,
+
+    #[error("stdin does not contain a PEP 723 metadata block")]
+    StdinWithoutMetadata,
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Client(#[from] ReqwestClientError),
+
+    /// The request error is dropped because it may contain the URL's
+    /// credentials.
+    #[error("failed to {action} remote script from '{url}'")]
+    Request { action: &'static str, url: String },
+
+    #[error("failed to {action} remote script from '{url}'")]
+    Status {
+        action: &'static str,
+        url: String,
+        #[source]
+        status: UnsuccessfulStatus,
+    },
+
+    #[error("failed to create a temporary directory for the remote script")]
+    CreateTempDir(#[source] std::io::Error),
+
+    #[error("failed to create a temporary file for the remote script")]
+    CreateTempFile(#[source] std::io::Error),
+
+    #[error("failed to write the downloaded script to its temporary file")]
+    WriteTempFile(#[source] std::io::Error),
+
+    #[error("failed to flush the downloaded script")]
+    FlushTempFile(#[source] std::io::Error),
+
+    #[error("failed to read the downloaded script")]
+    ReadTempFile(#[source] std::io::Error),
+
+    #[error(transparent)]
+    RenameTempFile(std::io::Error),
+
+    #[error("the remote script at '{url}' does not contain a PEP 723 metadata block")]
+    #[diagnostic(help(
+        "Download the script and initialize it locally with `pixi init --script <PATH>`."
+    ))]
+    RemoteWithoutMetadata { url: String },
+
+    #[error("could not determine the Gist ID from '{url}'")]
+    GistId { url: String },
+
+    #[error("failed to read the GitHub Gist response for '{url}'")]
+    GistBody { url: String },
+
+    #[error("the GitHub API returned an invalid Gist response for '{url}'")]
+    InvalidGist { url: String },
+
+    #[error("the GitHub Gist at '{url}' does not contain any files")]
+    EmptyGist { url: String },
+}
+
+/// The server answered with a status other than success.
+#[derive(Debug, thiserror::Error)]
+#[error("server returned {0}")]
+pub(crate) struct UnsuccessfulStatus(StatusCode);
 
 #[derive(Debug)]
 pub(crate) enum RunScriptInput {
@@ -86,7 +170,7 @@ pub(crate) struct PreparedStdinScript {
 pub(crate) fn prepare_stdin_script(
     contents: Vec<u8>,
     root: &Path,
-) -> miette::Result<PreparedStdinScript> {
+) -> Result<PreparedStdinScript, RunScriptError> {
     let manifest = ScriptManifest::from_source_with_context(
         root.join("stdin.py"),
         &contents,
@@ -96,12 +180,9 @@ pub(crate) fn prepare_stdin_script(
     )?
     .ok_or_else(|| {
         if crate::conda_script::looks_like_conda_script(&contents) {
-            miette::miette!(
-                help = "conda-script blocks run from local files: save the script and run `pixi run --experimental --script <PATH>`",
-                "conda-script blocks are not supported on stdin"
-            )
+            RunScriptError::CondaScriptOnStdin
         } else {
-            miette::miette!("stdin does not contain a PEP 723 metadata block")
+            RunScriptError::StdinWithoutMetadata
         }
     })?;
     let contents =
@@ -129,7 +210,7 @@ pub(crate) async fn prepare_remote_script(
     config: &Config,
     root: &Path,
     experimental: bool,
-) -> miette::Result<PreparedRemoteScript> {
+) -> Result<PreparedRemoteScript, RunScriptError> {
     let safe_original_url = safe_url(&original_url);
     let (_, client) = build_reqwest_clients(Some(config), None)?;
     let mut response = send_success(
@@ -152,35 +233,28 @@ pub(crate) async fn prepare_remote_script(
         use std::os::unix::fs::PermissionsExt;
         builder.permissions(std::fs::Permissions::from_mode(0o700));
     }
-    let directory = builder
-        .tempdir()
-        .into_diagnostic()
-        .wrap_err("failed to create a temporary directory for the remote script")?;
+    let directory = builder.tempdir().map_err(RunScriptError::CreateTempDir)?;
     let filename = Path::new(final_url.path())
         .file_name()
         .and_then(|name| name.to_str())
         .unwrap_or("script");
     let path = directory.path().join(filename);
-    let mut file = fs_err::File::create(&path)
-        .into_diagnostic()
-        .wrap_err("failed to create a temporary file for the remote script")?;
+    let mut file = fs_err::File::create(&path).map_err(RunScriptError::CreateTempFile)?;
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|_| miette::miette!("failed to download remote script from {safe_original_url}"))?
+        .map_err(|_| RunScriptError::Request {
+            action: "download",
+            url: safe_original_url.clone(),
+        })?
     {
         file.write_all(&chunk)
-            .into_diagnostic()
-            .wrap_err("failed to write the downloaded script to its temporary file")?;
+            .map_err(RunScriptError::WriteTempFile)?;
     }
-    file.flush()
-        .into_diagnostic()
-        .wrap_err("failed to flush the downloaded script")?;
+    file.flush().map_err(RunScriptError::FlushTempFile)?;
     drop(file);
 
-    let contents = fs_err::read(&path)
-        .into_diagnostic()
-        .wrap_err("failed to read the downloaded script")?;
+    let contents = fs_err::read(&path).map_err(RunScriptError::ReadTempFile)?;
     let python_path = directory.path().join("script.py");
     let manifest = if let Some(manifest) = ScriptManifest::from_source_with_context(
         python_path.clone(),
@@ -191,16 +265,14 @@ pub(crate) async fn prepare_remote_script(
     )? {
         // Keep PEP 723 execution independent of the URL's filename.
         if path != python_path {
-            fs_err::rename(&path, &python_path).into_diagnostic()?;
+            fs_err::rename(&path, &python_path).map_err(RunScriptError::RenameTempFile)?;
         }
         RemoteScriptManifest::Pep723(manifest)
     } else {
         let manifest = CondaScriptManifest::from_source(&path, &contents)?.ok_or_else(|| {
-            miette::miette!(
-                help =
-                    "Download the script and initialize it locally with `pixi init --script <PATH>`.",
-                "the remote script at {safe_original_url} does not contain a PEP 723 metadata block"
-            )
+            RunScriptError::RemoteWithoutMetadata {
+                url: safe_original_url.clone(),
+            }
         })?;
         crate::conda_script::ensure_enabled(experimental, config, &safe_original_url)?;
         RemoteScriptManifest::CondaScript(manifest)
@@ -217,16 +289,19 @@ pub(crate) async fn prepare_remote_script(
 async fn send_success(
     request: RequestBuilder,
     safe_original_url: &str,
-    action: &str,
-) -> miette::Result<reqwest::Response> {
-    let response = request.send().await.map_err(|_| {
-        miette::miette!("failed to {action} remote script from {safe_original_url}")
+    action: &'static str,
+) -> Result<reqwest::Response, RunScriptError> {
+    let response = request.send().await.map_err(|_| RunScriptError::Request {
+        action,
+        url: safe_original_url.to_owned(),
     })?;
     let status = response.status();
     if !status.is_success() {
-        return Err(miette::miette!(
-            "failed to {action} remote script from {safe_original_url}: server returned {status}"
-        ));
+        return Err(RunScriptError::Status {
+            action,
+            url: safe_original_url.to_owned(),
+            status: UnsuccessfulStatus(status),
+        });
     }
     Ok(response)
 }
@@ -246,12 +321,9 @@ async fn resolve_gist(
     client: &ClientWithMiddleware,
     gist_url: &Url,
     safe_original_url: &str,
-) -> miette::Result<Url> {
-    let gist_id = gist_id(gist_url).ok_or_else(|| {
-        miette::miette!(
-            "could not determine the Gist ID from {}",
-            safe_url(gist_url)
-        )
+) -> Result<Url, RunScriptError> {
+    let gist_id = gist_id(gist_url).ok_or_else(|| RunScriptError::GistId {
+        url: safe_url(gist_url),
     })?;
     let api_url = Url::parse(&format!("https://api.github.com/gists/{gist_id}"))
         .expect("the GitHub Gist API URL is valid");
@@ -262,7 +334,7 @@ async fn resolve_gist_at(
     client: &ClientWithMiddleware,
     api_url: Url,
     safe_original_url: &str,
-) -> miette::Result<Url> {
+) -> Result<Url, RunScriptError> {
     let mut request = client
         .get(api_url)
         .header(ACCEPT, "application/vnd.github+json");
@@ -270,15 +342,20 @@ async fn resolve_gist_at(
         request = request.bearer_auth(token);
     }
     let response = send_success(request, safe_original_url, "resolve GitHub Gist").await?;
-    let body = response.bytes().await.map_err(|_| {
-        miette::miette!("failed to read the GitHub Gist response for {safe_original_url}")
+    let body = response
+        .bytes()
+        .await
+        .map_err(|_| RunScriptError::GistBody {
+            url: safe_original_url.to_owned(),
+        })?;
+    let gist = serde_json::from_slice::<Gist>(&body).map_err(|_| RunScriptError::InvalidGist {
+        url: safe_original_url.to_owned(),
     })?;
-    let gist = serde_json::from_slice::<Gist>(&body).map_err(|_| {
-        miette::miette!("the GitHub API returned an invalid Gist response for {safe_original_url}")
-    })?;
-    select_gist_file(&gist).cloned().ok_or_else(|| {
-        miette::miette!("the GitHub Gist at {safe_original_url} does not contain any files")
-    })
+    select_gist_file(&gist)
+        .cloned()
+        .ok_or_else(|| RunScriptError::EmptyGist {
+            url: safe_original_url.to_owned(),
+        })
 }
 
 fn gist_id(url: &Url) -> Option<&str> {
@@ -548,8 +625,13 @@ mod tests {
         .unwrap_err();
         server.join().unwrap();
 
-        let error = error.to_string();
-        assert!(error.contains("resolve GitHub Gist"));
-        assert!(error.contains("403 Forbidden"));
+        assert!(matches!(
+            error,
+            super::RunScriptError::Status {
+                action: "resolve GitHub Gist",
+                status: super::UnsuccessfulStatus(reqwest::StatusCode::FORBIDDEN),
+                ..
+            }
+        ));
     }
 }

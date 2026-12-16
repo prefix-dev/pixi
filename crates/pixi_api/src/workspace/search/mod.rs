@@ -6,7 +6,7 @@ use pixi_utils::reqwest::{ReqwestClientError, build_lazy_reqwest_clients};
 use rattler_conda_types::{
     Channel, MatchSpec, PackageName, PackageNameMatcher, RepoDataRecord, Subdir,
 };
-use rattler_repodata_gateway::{ChannelNoticeResult, GatewayError};
+use rattler_repodata_gateway::{ChannelNoticeResult, GatewayError, sparse::PackageFormatSelection};
 use thiserror::Error;
 
 /// An error that can occur while searching for packages.
@@ -75,6 +75,7 @@ pub async fn search(
             let output = gateway
                 .query(channels, platforms, specs)
                 .recursive(false)
+                .package_format_selection(PackageFormatSelection::PreferCondaWithWhl)
                 .channel_notices(true)
                 .await
                 .map_err(SearchError::Query)?;
@@ -96,6 +97,7 @@ pub async fn search(
         // package names is cheap: no record downloads.
         let all_names = gateway
             .names(channels.clone(), platforms.clone())
+            .package_format_selection(PackageFormatSelection::PreferCondaWithWhl)
             .execute()
             .await
             .map_err(SearchError::PackageNames)?;

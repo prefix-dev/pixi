@@ -185,6 +185,37 @@ def test_ros_cmake_rebuild_omits_removed_file(
 
 
 @pytest.mark.slow
+def test_ros_distros_build_distinct_artifacts(
+    pixi: Path, build_data: Path, tmp_pixi_workspace: Path
+) -> None:
+    """
+    `ros2-<name>` doesn't say which distro a package belongs to, so the distro
+    has to be part of the hash for its builds to share a channel.
+    """
+    workspace = _prepare_ros_workspace(build_data, tmp_pixi_workspace)
+    manifest_path = workspace.joinpath("src", "distro_less_package", "pixi.toml")
+
+    humble_package = _publish(pixi, manifest_path, workspace.joinpath("dist-humble"))
+
+    workspace_manifest = workspace.joinpath("pixi.toml")
+    workspace_manifest.write_text(
+        workspace_manifest.read_text().replace(
+            '"https://prefix.dev/robostack-humble"', '"https://prefix.dev/robostack-jazzy"'
+        )
+    )
+    jazzy_package = _publish(pixi, manifest_path, workspace.joinpath("dist-jazzy"))
+
+    def build_hash(package: Path) -> str:
+        """The hash in the build string `<prefix>h<hash>_<number>`."""
+        with tempfile.TemporaryDirectory() as temp_dir:
+            extract(package, Path(temp_dir))
+            build = json.loads(Path(temp_dir, "info", "index.json").read_text())["build"]
+        return build.rsplit("_", 1)[0]
+
+    assert build_hash(humble_package) != build_hash(jazzy_package)
+
+
+@pytest.mark.slow
 def test_ros_python_rebuild_omits_removed_module(
     pixi: Path, build_data: Path, tmp_pixi_workspace: Path
 ) -> None:
@@ -239,6 +270,43 @@ def test_ros_python_package_cross_compiles(
         index = json.loads(Path(temp_dir, "info", "index.json").read_text())
     assert index["subdir"] == "linux-aarch64"
     assert any(path.endswith("navigator_py/__init__.py") for path in package_files(package))
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(
+    CURRENT_PLATFORM != "linux-64", reason="cross-compiles from linux-64 to linux-aarch64"
+)
+def test_ros_message_package_cross_compiles(
+    pixi: Path, build_data: Path, tmp_pixi_workspace: Path
+) -> None:
+    """The Python bindings of messages need the target's NumPy headers."""
+    copytree_with_local_backend(
+        build_data.joinpath("ros-message-package"), tmp_pixi_workspace, dirs_exist_ok=True
+    )
+    output_dir = tmp_pixi_workspace.joinpath("dist")
+
+    verify_cli_command(
+        [
+            pixi,
+            "publish",
+            "--target-platform",
+            "linux-aarch64",
+            "--target-dir",
+            str(output_dir),
+            "--path",
+            tmp_pixi_workspace.joinpath("pixi.toml"),
+        ],
+    )
+
+    package = _ros2_artifact(output_dir)
+    with tempfile.TemporaryDirectory() as temp_dir:
+        extract(package, Path(temp_dir))
+        index = json.loads(Path(temp_dir, "info", "index.json").read_text())
+    assert index["subdir"] == "linux-aarch64"
+    assert any(
+        "/site-packages/array_msgs/array_msgs_s__rosidl_typesupport_c" in path
+        for path in package_files(package)
+    )
 
 
 @pytest.mark.slow

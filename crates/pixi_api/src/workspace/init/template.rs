@@ -40,7 +40,7 @@ endpoint-url = "{{ s3[key]["endpoint-url"] }}"
 {%- if s3[key].region %}
 region = "{{ s3[key].region }}"
 {%- endif %}
-force-path-style = {{ s3[key]["addressing-style"] == "path" }}
+force-path-style = {{ "true" if s3[key]["addressing-style"] == "path" else "false" }}
 
 {%- endfor %}
 {%- endif %}
@@ -108,7 +108,7 @@ endpoint-url = "{{ s3[key]["endpoint-url"] }}"
 {%- if s3[key].region %}
 region = "{{ s3[key].region }}"
 {%- endif %}
-force-path-style = {{ s3[key]["addressing-style"] == "path" }}
+force-path-style = {{ "true" if s3[key]["addressing-style"] == "path" else "false" }}
 
 {%- endfor %}
 {%- endif %}
@@ -167,7 +167,7 @@ endpoint-url = "{{ s3[key]["endpoint-url"] }}"
 {%- if s3[key].region %}
 region = "{{ s3[key].region }}"
 {%- endif %}
-force-path-style = {{ s3[key]["addressing-style"] == "path" }}
+force-path-style = {{ "true" if s3[key]["addressing-style"] == "path" else "false" }}
 
 {%- endfor %}
 {%- endif %}

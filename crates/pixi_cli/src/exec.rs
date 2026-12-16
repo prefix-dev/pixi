@@ -5,33 +5,39 @@ use std::{
 use clap::{Parser, ValueHint};
 use indexmap::IndexSet;
 use itertools::Itertools;
-use miette::{Context, IntoDiagnostic};
 use pixi_api::workspace::platforms::resolve_platforms;
 use pixi_command_dispatcher::offline::exclusions_for_solve;
-use pixi_config::{self, Config, ConfigCli};
+use pixi_config::{self, CacheDirError, Config, ConfigCli, ConfigError};
 use pixi_core::environment::list::{PackageToOutput, print_package_table};
-use pixi_core::host::{HostDetector, WantedNames, cli_detector_consent};
-use pixi_manifest::PixiPlatformName;
+use pixi_core::host::{
+    HostDetectError, HostDetector, HostUndetected, WantedNames, cli_detector_consent,
+};
 use pixi_manifest::platform::host::host_subdir;
+use pixi_manifest::{PixiPlatformName, PlatformEditError};
 use pixi_progress::{await_in_progress, global_multi_progress, wrap_in_progress};
-use pixi_utils::prefix::Prefix;
+use pixi_utils::prefix::{Prefix, PrefixError};
 use pixi_utils::{
-    EnvironmentHash, EnvironmentLock, reqwest::build_reqwest_clients,
+    EnvironmentHash, EnvironmentLock,
+    reqwest::{ReqwestClientError, build_reqwest_clients},
     rlimit::try_increase_rlimit_to_sensible,
 };
 use rattler::{
-    install::{IndicatifReporter, Installer},
+    install::{IndicatifReporter, Installer, InstallerError},
     package_cache::PackageCache,
 };
 use rattler_conda_types::{
     ChannelUrl, GenericVirtualPackage, MatchSpec, PackageName, PackageRecord, Subdir,
     referenced_virtual_packages,
 };
-use rattler_solve::{SolverImpl, SolverTask, resolvo::Solver};
+use rattler_repodata_gateway::{GatewayError, sparse::PackageFormatSelection};
+use rattler_solve::{SolveError, SolverImpl, SolverTask, resolvo::Solver};
 use reqwest_middleware::ClientWithMiddleware;
 use uv_threads::initialize_rayon_once;
 
-use crate::{cli_config::ChannelsConfig, match_spec_or_path::MatchSpecOrPath, process_exit};
+use crate::{
+    cli_config::ChannelsConfig, match_spec_or_path::MatchSpecOrPath, process_exit,
+    shared::stdout::StdoutError,
+};
 
 /// Run a command in a temporary environment.
 ///
@@ -81,10 +87,120 @@ pub struct Args {
     pub config: ConfigCli,
 }
 
+/// `pixi exec` failed.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub enum ExecError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Config(Box<ConfigError>),
+
+    #[error("failed to determine cache directory")]
+    CacheDir(#[source] CacheDirError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Platform(#[from] PlatformEditError),
+
+    #[error("missing required command to execute")]
+    #[diagnostic(help(
+        "i.e when specifying specs explicitly use a command at the end: `pixi exec -s python==3.12 python`"
+    ))]
+    MissingCommand,
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Client(#[from] ReqwestClientError),
+
+    #[error("{0}")]
+    Spec(String),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Channel(#[from] pixi_manifest::ResolveChannelsError),
+
+    #[error(transparent)]
+    InvalidSource(#[from] rattler_repodata_gateway::MultiSourceError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    InvalidConfiguredExcludeNewer(#[from] InvalidConfiguredExcludeNewer),
+
+    #[error("failed to acquire write lock on prefix")]
+    LockPrefix(#[source] std::io::Error),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Prefix(#[from] PrefixError),
+
+    #[error(transparent)]
+    ListRegex(#[from] regex::Error),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Stdout(#[from] StdoutError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Gateway(#[from] CacheDirError),
+
+    #[error("failed to get repodata")]
+    Repodata(#[source] GatewayError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    HostDetect(Box<HostDetectError>),
+
+    #[error("failed to determine virtual packages")]
+    VirtualPackages(#[source] HostUndetected),
+
+    #[error("failed to read the package cache")]
+    PackageCache(#[source] std::io::Error),
+
+    #[error("failed to solve environment")]
+    Solve(#[source] SolveError),
+
+    #[error("failed to solve environment even without guessed package")]
+    SolveWithoutGuess(#[source] SolveError),
+
+    #[error("failed to mark prefix install in progress")]
+    BeginInstall(#[source] std::io::Error),
+
+    #[error("failed to create environment")]
+    Install(#[source] InstallerError),
+
+    #[error("failed to record prefix install fingerprint")]
+    FinishInstall(#[source] std::io::Error),
+
+    #[error("failed to execute '{command}'")]
+    Spawn {
+        command: String,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
+impl From<ConfigError> for ExecError {
+    fn from(error: ConfigError) -> Self {
+        Self::Config(Box::new(error))
+    }
+}
+
+impl From<HostDetectError> for ExecError {
+    fn from(error: HostDetectError) -> Self {
+        Self::HostDetect(Box::new(error))
+    }
+}
+
 /// CLI entry point for `pixi exec`
 pub async fn execute(args: Args) -> miette::Result<ExitCode> {
+    Box::pin(execute_inner(args))
+        .await
+        .map_err(miette::Report::new)
+}
+
+async fn execute_inner(args: Args) -> Result<ExitCode, ExecError> {
     let config = Config::try_with_cli_config(&args.config)?;
-    let cache_dir = pixi_config::get_cache_dir().context("failed to determine cache directory")?;
+    let cache_dir = pixi_config::get_cache_dir().map_err(ExecError::CacheDir)?;
 
     // `pixi exec` runs without a workspace, so the resolver only has the
     // bare-subdir fallback to work with. Anything that isn't a valid conda
@@ -99,7 +215,7 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
     };
 
     let mut command_iter = args.command.iter();
-    let command = command_iter.next().ok_or_else(|| miette::miette!(help ="i.e when specifying specs explicitly use a command at the end: `pixi exec -s python==3.12 python`", "missing required command to execute",))?;
+    let command = command_iter.next().ok_or(ExecError::MissingCommand)?;
     let (_, client) = build_reqwest_clients(Some(&config), None)?;
 
     // Determine the specs for installation and for the environment name.
@@ -179,10 +295,10 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
         cmd.envs(activation_env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
     }
 
-    let status = cmd
-        .status()
-        .into_diagnostic()
-        .with_context(|| format!("failed to execute '{}'", command))?;
+    let status = cmd.status().map_err(|source| ExecError::Spawn {
+        command: command.clone(),
+        source,
+    })?;
 
     // Mirror the child's exit (including signal deaths like SIGSEGV) so the
     // parent shell sees the same outcome it would if the child had run directly.
@@ -192,7 +308,7 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
 /// The `exclude-newer` of the configuration can't be applied.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 #[error("invalid `exclude-newer` in the pixi configuration")]
-struct InvalidConfiguredExcludeNewer(#[source] pixi_config::InvalidExcludeNewerError);
+pub struct InvalidConfiguredExcludeNewer(#[source] pixi_config::InvalidExcludeNewerError);
 
 /// Creates a prefix for the `pixi exec` command.
 pub async fn create_exec_prefix(
@@ -203,7 +319,7 @@ pub async fn create_exec_prefix(
     config: &Config,
     client: &ClientWithMiddleware,
     has_guessed_package: bool,
-) -> miette::Result<Prefix> {
+) -> Result<Prefix, ExecError> {
     let specs = specs.to_vec();
 
     let channels = args.channels.resolve_from_config(config)?;
@@ -258,8 +374,7 @@ pub async fn create_exec_prefix(
         EnvironmentLock::acquire(prefix.root())
     })
     .await
-    .into_diagnostic()
-    .context("failed to acquire write lock on prefix")?;
+    .map_err(ExecError::LockPrefix)?;
 
     // Reuse the cached prefix when it is already installed. `--list` lists
     // the installed packages rather than solving again, as a new solve could
@@ -292,21 +407,20 @@ pub async fn create_exec_prefix(
     let sources = channels
         .into_iter()
         .map(rattler_repodata_gateway::Source::try_from)
-        .collect::<Result<Vec<_>, _>>()
-        .into_diagnostic()?;
+        .collect::<Result<Vec<_>, _>>()?;
 
     // Get the repodata for the specs
     let query_output = await_in_progress("fetching repodata for environment", |_| async {
         gateway
             .query(sources, [platform, Subdir::NoArch], specs.clone())
             .recursive(true)
+            .package_format_selection(PackageFormatSelection::PreferCondaWithWhl)
             .channel_notices(true)
             .execute()
             .await
-            .into_diagnostic()
     })
     .await
-    .context("failed to get repodata")?;
+    .map_err(ExecError::Repodata)?;
     for notice in &query_output.notices {
         pixi_reporters::queue_channel_notice(notice);
     }
@@ -337,8 +451,7 @@ pub async fn create_exec_prefix(
     .await?;
     let virtual_packages: Vec<GenericVirtualPackage> = host
         .platform()
-        .into_diagnostic()
-        .context("failed to determine virtual packages")?
+        .map_err(ExecError::VirtualPackages)?
         .solver_virtual_package_records()
         .into_owned();
 
@@ -354,8 +467,7 @@ pub async fn create_exec_prefix(
         repodata.iter().flat_map(|repo_data| repo_data.iter()),
     )
     .await
-    .into_diagnostic()
-    .context("failed to read the package cache")?;
+    .map_err(ExecError::PackageCache)?;
 
     // Solve the environment
     tracing::info!(
@@ -399,15 +511,10 @@ pub async fn create_exec_prefix(
                     ..SolverTask::from_iter(channel_repodata(&repodata))
                 })
             })
-            .into_diagnostic()
-            .context("failed to solve environment even without guessed package")?;
+            .map_err(ExecError::SolveWithoutGuess)?;
             (records, specs[..specs.len() - 1].to_vec())
         }
-        Err(err) => {
-            return Err(err)
-                .into_diagnostic()
-                .context("failed to solve environment");
-        }
+        Err(err) => return Err(ExecError::Solve(err)),
     };
 
     // Force the initialization of the rayon thread pool to avoid implicit creation
@@ -419,11 +526,7 @@ pub async fn create_exec_prefix(
 
     // Mark the prefix dirty for the duration of the install so a crash
     // is detected next time.
-    env_lock
-        .begin()
-        .await
-        .into_diagnostic()
-        .context("failed to mark prefix install in progress")?;
+    env_lock.begin().await.map_err(ExecError::BeginInstall)?;
 
     // Install the environment. When recovering from an interrupted
     // install, re-link every package rather than trusting conda-meta.
@@ -449,16 +552,14 @@ pub async fn create_exec_prefix(
     installer
         .install(prefix.root(), solved_records.records.clone())
         .await
-        .into_diagnostic()
-        .context("failed to create environment")?;
+        .map_err(ExecError::Install)?;
 
     let installed_fingerprint =
         pixi_utils::EnvironmentFingerprint::compute(solved_records.records.iter());
     env_lock
         .finish(&installed_fingerprint)
         .await
-        .into_diagnostic()
-        .context("failed to record prefix install fingerprint")?;
+        .map_err(ExecError::FinishInstall)?;
 
     if let Some(ref regex) = args.list {
         list_exec_environment(
@@ -478,7 +579,7 @@ fn list_exec_environment<'a>(
     specs: &[MatchSpec],
     records: impl IntoIterator<Item = &'a PackageRecord>,
     regex: &str,
-) -> Result<(), miette::Error> {
+) -> Result<(), ExecError> {
     let regex = (!regex.is_empty()).then_some(regex);
     let mut packages_to_output = records
         .into_iter()
@@ -493,7 +594,7 @@ fn list_exec_environment<'a>(
         })
         .collect_vec();
     if let Some(regex) = regex {
-        let regex = regex::Regex::new(regex).into_diagnostic()?;
+        let regex = regex::Regex::new(regex)?;
         packages_to_output.retain(|package| regex.is_match(package.name.as_normalized()));
     }
     let output_message = if let Some(regex) = regex {
@@ -511,7 +612,7 @@ fn list_exec_environment<'a>(
     packages_to_output.sort_by(|a, b| a.name.cmp(&b.name));
     crate::shared::stdout::println(output_message)?;
     crate::shared::stdout::ignore_broken_pipe(print_package_table(packages_to_output))
-        .into_diagnostic()?;
+        .map_err(StdoutError)?;
     Ok(())
 }
 
@@ -561,18 +662,15 @@ fn guess_package_spec(command: &str) -> MatchSpec {
 /// Run the activation scripts of the prefix.
 async fn run_activation(
     prefix: &Prefix,
-) -> miette::Result<std::collections::HashMap<String, String>> {
-    Ok(wrap_in_progress("running activation", move || prefix.run_activation()).await?)
+) -> Result<std::collections::HashMap<String, String>, PrefixError> {
+    wrap_in_progress("running activation", move || prefix.run_activation()).await
 }
 
-fn to_exec_match_specs(specs: &[MatchSpecOrPath]) -> miette::Result<Vec<MatchSpec>> {
+fn to_exec_match_specs(specs: &[MatchSpecOrPath]) -> Result<Vec<MatchSpec>, ExecError> {
     specs
         .iter()
         .cloned()
-        .map(|spec| {
-            spec.into_exec_match_spec()
-                .map_err(|err| miette::miette!(err))
-        })
+        .map(|spec| spec.into_exec_match_spec().map_err(ExecError::Spec))
         .collect()
 }
 
