@@ -10,7 +10,7 @@ This lets you use PyPI-only packages without `[pypi-dependencies]`.
 
 The channel is hosted by Anaconda.
 Its `noarch` repodata lists PyPI wheels in a `v3.whl` section next to regular conda records, following the draft [CEP for repodata wheel support](https://github.com/conda/ceps/pull/145).
-Each wheel record carries conda metadata: a name, a version, the build string `py3_none_any_0`, `noarch: python`, and dependencies translated from the wheel's `Requires-Python` and `Requires-Dist`.
+Each wheel record carries conda metadata, including dependencies translated from the wheel's `Requires-Python` and `Requires-Dist`.
 The channel hosts this metadata only; Pixi downloads the wheel itself from `files.pythonhosted.org`.
 
 During the solve, wheel records compete with `.conda` and `.tar.bz2` records under the normal conda rules, including [channel priority](../advanced/channel_logic.md).
@@ -62,8 +62,7 @@ pixi add conda-pypi::boltons
 boltons = { version = "*", channel = "conda-pypi" }
 ```
 
-Only the pinned package comes from conda-pypi.
-Its dependencies follow channel priority as usual, so `black = { version = "*", channel = "conda-pypi" }` still takes `click` and `packaging` from conda-forge.
+The pin applies only to `boltons`. Its dependencies follow channel priority as usual.
 
 ## Package names
 
@@ -107,18 +106,9 @@ boltons = { version = "*", channel = "conda-pypi" }
 glom = "*"  # depends on boltons
 ```
 
-```shell
-$ pixi list
-Name     Version  Build           Kind   Source
-attrs    26.1.0                   pypi   https://pypi.org/simple
-boltons  26.2.0   py3_none_any_0  conda  https://conda.anaconda.org/conda-pypi
-face     26.0.1                   pypi   https://pypi.org/simple
-glom     25.12.0                  pypi   https://pypi.org/simple
-...
-```
-
-Because the channel holds PyPI wheels, Pixi maps each package to the PyPI project with the same name.
-It never looks these packages up in the [conda-PyPI mapping](conda_pypi.md#mapping-order); you can still override them with [`conda-pypi-map`](../reference/pixi_manifest.md#conda-pypi-map-optional).
+Here, `pixi list` shows `boltons` as a conda package and `glom` as a PyPI package.
+By default, Pixi maps a package from conda-pypi to the PyPI project with the same name.
+See [mapping order](conda_pypi.md#mapping-order) to override or disable this mapping.
 
 Use the conda-pypi channel when the package has no dependencies that need to be built and you want it in the same solve as your conda packages.
 Use `[pypi-dependencies]` for source distributions, Git or path dependencies, editable installs, compiled wheels, and custom package indexes.
@@ -126,28 +116,8 @@ Use `[pypi-dependencies]` for source distributions, Git or path dependencies, ed
 ## The lock file
 
 Wheels from the channel are locked as `conda` packages.
-The URL points at the wheel on PyPI, and `channel` records where the metadata came from:
-
-```yaml title="pixi.lock"
-- conda: https://files.pythonhosted.org/packages/d2/ac/1f8e4f4855e382a67392ca3bba329cb93aba1e3039289c52a86bf337f7a2/boltons-26.2.0-py3-none-any.whl
-  name: boltons
-  version: 26.2.0
-  build: py3_none_any_0
-  subdir: noarch
-  noarch: python
-  sha256: 41942cbce440211bbcf2487ccdc356964ad674f95a01068b8a0dd7a1d1fed036
-  md5: 393dc9999f6cf8c41976b1e57f0355dd
-  depends:
-  - python>=3.7
-  channel: https://conda.anaconda.org/conda-pypi
-  file_name: boltons-26.2.0-py3_none_any_0.whl
-  purls:
-  - pkg:pypi/boltons
-  size: 199536
-```
-
+The URL points at the wheel on PyPI, and `channel` records where the metadata came from.
 Pixi checks the wheel against the locked `sha256` when it installs it.
-Converted wheels live in the package cache under `pkgs/wheels-v2/`, next to the extracted conda packages, so `pixi install --frozen` works offline once a wheel is cached.
 
 ## Global tools, `pixi exec` and `pixi search`
 
@@ -172,5 +142,5 @@ pixi search -c conda-pypi art
 ## Limitations
 
 - **Pure Python wheels only.** The channel has no compiled wheels. A package like `orjson` can't come from it; use conda-forge or `[pypi-dependencies]`.
-- **No vetting.** Packages are not reviewed or scanned, so the security posture matches installing from PyPI directly.
+- **Trust.** Packages are not vetted. In addition to trusting the package publisher, you trust the channel to supply the wheel URL, hash, and dependencies.
 - **Experimental format.** The repodata format follows a draft CEP that can still change, and newer channel data may need a newer Pixi.
