@@ -1371,27 +1371,38 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#uv-by-astral" class="md-nav__link">
+  <a href="#pypi-dependencies" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code>uv</code> by Astral
+        <code>pypi-dependencies</code>
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="pypi-dependencies">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#installing-a-package-from-pypi" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Installing a package from PyPI
       </span>
     </span>
   </a>
   
 </li>
-      
-        <li class="md-nav__item">
-  <a href="#solvers" class="md-nav__link">
+        
+          <li class="md-nav__item">
+  <a href="#when-conda-already-provides-a-package" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Solvers
+        When conda already provides a package
       </span>
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Solvers">
-      <ul class="md-nav__list">
+</li>
         
           <li class="md-nav__item">
   <a href="#overriding-the-name-mapping" class="md-nav__link">
@@ -1450,6 +1461,17 @@
         
       </ul>
     </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#using-the-conda-pypi-channel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Using the conda-pypi channel
+      </span>
+    </span>
+  </a>
   
 </li>
       
@@ -9420,27 +9442,38 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#uv-by-astral" class="md-nav__link">
+  <a href="#pypi-dependencies" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        <code>uv</code> by Astral
+        <code>pypi-dependencies</code>
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="pypi-dependencies">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#installing-a-package-from-pypi" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Installing a package from PyPI
       </span>
     </span>
   </a>
   
 </li>
-      
-        <li class="md-nav__item">
-  <a href="#solvers" class="md-nav__link">
+        
+          <li class="md-nav__item">
+  <a href="#when-conda-already-provides-a-package" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Solvers
+        When conda already provides a package
       </span>
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Solvers">
-      <ul class="md-nav__list">
+</li>
         
           <li class="md-nav__item">
   <a href="#overriding-the-name-mapping" class="md-nav__link">
@@ -9502,6 +9535,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#using-the-conda-pypi-channel" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Using the conda-pypi channel
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -9530,19 +9574,19 @@
   <h1>Conda & PyPI</h1>
 
 <p>Pixi is built on top of both the conda and PyPI ecosystems.</p>
-<p><strong>Conda</strong> is a cross-platform, cross-language package ecosystem that allows users to install packages and manage environments.
-It is widely used in the data science and machine learning community, but it is also used in other fields.
-Its power comes from the fact that it always installs binary packages, meaning that it doesn’t need to compile anything.
-This makes the ecosystem very fast and easy to use.</p>
-<p><strong>PyPI</strong> is the Python Package Index, which is the main package index for Python packages.
-It is a much larger ecosystem than conda, especially because the barrier to entry for uploading packages is lower.
-This means that there are a lot of packages available, but it also means that the quality of the packages is not always as high as in the conda ecosystem.</p>
+<p><strong>Conda</strong> is a cross-platform package ecosystem for Python and other languages.
+Channels such as <strong>conda-forge</strong> distribute prebuilt packages, so you don’t have to wait for them to compile on your machine.
+With Pixi Build, you can also build a conda package from source.</p>
+<p><strong>PyPI</strong> is the main index for Python packages.
+Many projects publish prebuilt packages called <em>wheels</em>.
+When a compatible wheel is available, there’s no local build step.
+Otherwise, Pixi may need to build the package from source, which can add time to installation.</p>
 <p>Pixi can install packages from <strong>both</strong> <strong>ecosystems</strong>, but it uses a <strong>conda-first approach</strong>.</p>
 <p>The simplified process is as follows:</p>
 <ol>
 <li>Resolve the conda dependencies.</li>
 <li>Map the conda packages to PyPI packages.</li>
-<li>Resolve the remaining PyPI dependencies.</li>
+<li>Use <a href="https://github.com/astral-sh/uv"><code>uv</code></a> to resolve the remaining PyPI dependencies.</li>
 </ol>
 <h2 id="tool-comparison">Tool Comparison<a class="headerlink" href="#tool-comparison" title="Permanent link">#</a></h2>
 <p>Here is a non-exhaustive comparison of the features of conda and PyPI ecosystems.</p>
@@ -9563,17 +9607,17 @@ This means that there are a lot of packages available, but it also means that th
 <tr>
 <td>Package managers</td>
 <td><a href="https://github.com/conda/conda"><code>conda</code></a>, <a href="https://github.com/mamba-org/mamba"><code>mamba</code></a>, <a href="https://github.com/mamba-org/mamba"><code>micromamba</code></a>, <a href="https://github.com/prefix-dev/pixi"><code>pixi</code></a></td>
-<td><a href="https://github.com/pypa/pip"><code>pip</code></a>, <a href="https://github.com/python-poetry/poetry"><code>poetry</code></a>, <a href="https://github.com/astral-sh/uv"><code>uv</code></a>, <a href="https://github.com/pdm-project/pdm"><code>pdm</code></a>, <a href="https://github.com/pypa/hatch"><code>hatch</code></a>, <a href="https://github.com/astral-sh/rye"><code>rye</code></a>, <a href="https://github.com/prefix-dev/pixi"><code>pixi</code></a></td>
+<td><a href="https://github.com/pypa/pip"><code>pip</code></a>, <a href="https://github.com/python-poetry/poetry"><code>poetry</code></a>, <a href="https://github.com/pdm-project/pdm"><code>pdm</code></a>, <a href="https://github.com/pypa/hatch"><code>hatch</code></a>, <a href="https://github.com/astral-sh/rye"><code>rye</code></a>, <a href="https://github.com/prefix-dev/pixi"><code>pixi</code></a></td>
 </tr>
 <tr>
 <td>Environment management</td>
 <td><a href="https://github.com/conda/conda"><code>conda</code></a>, <a href="https://github.com/mamba-org/mamba"><code>mamba</code></a>, <a href="https://github.com/mamba-org/mamba"><code>micromamba</code></a>, <a href="https://github.com/prefix-dev/pixi"><code>pixi</code></a></td>
-<td><a href="https://docs.python.org/3/library/venv.html"><code>venv</code></a>, <a href="https://virtualenv.pypa.io/en/latest/"><code>virtualenv</code></a>, <a href="https://pipenv.pypa.io/en/latest/"><code>pipenv</code></a>, <a href="https://github.com/pyenv/pyenv"><code>pyenv</code></a>, <a href="https://github.com/astral-sh/uv"><code>uv</code></a>, <a href="https://github.com/python-poetry/poetry"><code>poetry</code></a>, <a href="https://github.com/prefix-dev/pixi"><code>pixi</code></a></td>
+<td><a href="https://docs.python.org/3/library/venv.html"><code>venv</code></a>, <a href="https://virtualenv.pypa.io/en/latest/"><code>virtualenv</code></a>, <a href="https://pipenv.pypa.io/en/latest/"><code>pipenv</code></a>, <a href="https://github.com/pyenv/pyenv"><code>pyenv</code></a>, <a href="https://github.com/python-poetry/poetry"><code>poetry</code></a>, <a href="https://github.com/prefix-dev/pixi"><code>pixi</code></a></td>
 </tr>
 <tr>
 <td>Package building</td>
 <td><a href="https://github.com/conda/conda-build"><code>conda-build</code></a>, <a href="https://github.com/prefix-dev/pixi"><code>pixi</code></a></td>
-<td><a href="https://github.com/pypa/setuptools"><code>setuptools</code></a>, <a href="https://github.com/python-poetry/poetry"><code>poetry</code></a>, <a href="https://github.com/pypa/flit"><code>flit</code></a>, <a href="https://github.com/pypa/hatch"><code>hatch</code></a>, <a href="https://github.com/astral-sh/uv"><code>uv</code></a>, <a href="https://github.com/astral-sh/rye"><code>rye</code></a></td>
+<td><a href="https://github.com/pypa/setuptools"><code>setuptools</code></a>, <a href="https://github.com/python-poetry/poetry"><code>poetry</code></a>, <a href="https://github.com/pypa/flit"><code>flit</code></a>, <a href="https://github.com/pypa/hatch"><code>hatch</code></a>, <a href="https://github.com/astral-sh/rye"><code>rye</code></a></td>
 </tr>
 <tr>
 <td>Package index</td>
@@ -9582,81 +9626,39 @@ This means that there are a lot of packages available, but it also means that th
 </tr>
 </tbody>
 </table>
-<h2 id="uv-by-astral"><code>uv</code> by Astral<a class="headerlink" href="#uv-by-astral" title="Permanent link">#</a></h2>
-<p>Pixi uses the <a href="https://github.com/astral-sh/uv"><code>uv</code></a> library to handle PyPI packages.
-Pixi doesn't install <code>uv</code> (the tool) itself: because both tools are built in Rust, it is used as a library.</p>
-<p>We're extremely grateful to the <a href="https://astral.sh">Astral</a> team for their work on <code>uv</code>, which is a great library that allows us to handle PyPI packages in a much better way than before.</p>
-<p>Initially, next to <code>pixi</code> we were building a library called <code>rip</code> which had the same goals as <code>uv</code>, but we decided to switch to <code>uv</code> because it quickly became a more mature library, and it has a lot of features that we need.</p>
-<ul>
-<li><a href="https://prefix.dev/blog/pypi_support_in_pixi">Initial blog post about announcing <code>rip</code></a></li>
-<li><a href="https://prefix.dev/blog/uv_in_pixi">Blog post to announce the switch to <code>uv</code></a></li>
-</ul>
-<h2 id="solvers">Solvers<a class="headerlink" href="#solvers" title="Permanent link">#</a></h2>
-<p>Because Pixi supports both ecosystems, it currently needs two different solvers to handle the dependencies.</p>
-<ul>
-<li>The <a href="https://github.com/prefix-dev/resolvo"><code>resolvo</code></a> library is used to solve the conda dependencies. Implemented in <a href="https://github.com/conda/rattler"><code>rattler</code></a>.</li>
-<li>The <a href="https://github.com/pubgrub-rs/pubgrub"><code>PubGrub</code></a> library is used to solve the PyPI dependencies. Implemented in <a href="https://github.com/astral-sh/uv"><code>uv</code></a>.</li>
-</ul>
-<div class="admonition note">
-<p class="admonition-title">Note</p>
-<p>The holy grail of Pixi is to have a single solver that can handle both ecosystems.
-Because resolvo is written to support both ecosystems, it is possible to use it for PyPI packages as well, but this is not yet implemented.</p>
-</div>
-<p>Because PyPI packages need a base environment to install into, we need to use the conda-first approach, which means that we first solve the conda dependencies, then the PyPI dependencies.</p>
-<p>Pixi first runs the conda (<code>rattler</code>) solver, which will resolve the conda dependencies.
-Then it maps the conda packages to PyPI packages, using <a href="https://github.com/prefix-dev/parselmouth"><code>parselmouth</code></a>.
-Then it runs the PyPI (<code>uv</code>) solver, which will resolve the remaining PyPI dependencies.</p>
-<div class="admonition tip">
-<p class="admonition-title">Explore the mapping</p>
-<p>You can browse the conda-to-PyPI name mapping that <code>parselmouth</code> provides using the
-<a href="https://prefix-dev.github.io/parselmouth/">parselmouth mapping browser</a>.</p>
-</div>
-<p>The consequence is that Pixi will install the conda package (and not the PyPI package) if both are available and specified as dependencies.</p>
-<p>Here is an example of how this works in practice:
+<h2 id="pypi-dependencies"><code>pypi-dependencies</code><a class="headerlink" href="#pypi-dependencies" title="Permanent link">#</a></h2>
+<h3 id="installing-a-package-from-pypi">Installing a package from PyPI<a class="headerlink" href="#installing-a-package-from-pypi" title="Permanent link">#</a></h3>
+<p>In a workspace with Python, use <code>pixi add --pypi pandas</code> to install <code>pandas</code> from PyPI, or declare it in your manifest:</p>
 <div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">[dependencies]</span>
-</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="n">python</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&gt;=3.8"</span>
-</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="n">numpy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&gt;=1.21.0"</span>
-</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>
-</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="k">[pypi-dependencies]</span>
-</span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="n">numpy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&gt;=1.21.0"</span>
-</span></code></pre></div></p>
-<p>Which results in the following output:
-<div class="language-output highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="go">➜ pixi list -x</span>
-</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="go">Package  Version  Build               Size      Kind   Source</span>
-</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="go">numpy    2.3.0    py313h41a2e72_0     6.2 MiB   conda  https://conda.anaconda.org/conda-forge/</span>
-</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="go">python   3.13.5   hf3f3da0_102_cp313  12.3 MiB  conda  https://conda.anaconda.org/conda-forge/</span>
-</span></code></pre></div></p>
-<p>In this example, Pixi will first resolve the conda dependencies and install the <code>numpy</code> and <code>python</code> conda packages.
-Then it will map the <code>numpy</code> conda package to the <code>numpy</code> PyPI package and resolve any PyPI dependencies.
-Since there are no remaining PyPI dependencies (as <code>numpy</code> was already installed as a conda package), no PyPI packages will be installed.</p>
-<p>Another example is when you have a PyPI package dependency that is not specified as a conda package dependency:
-<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">[dependencies]</span>
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">python</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&gt;=3.8"</span>
-</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
-</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="k">[pypi-dependencies]</span>
-</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="n">numpy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&gt;=1.21.0"</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="n">python</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"3.13.*"</span>
+</span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>
+</span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="k">[pypi-dependencies]</span>
+</span><span id="__span-0-5"><a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="n">pandas</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"*"</span>
 </span></code></pre></div>
-Which results in the following output:
-<div class="language-output highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="go">&gt; pixi list --explicit</span>
-</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="go">Package  Version  Build               Size      Kind   Source</span>
-</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="go">numpy    2.3.1                        43.8 MiB  pypi   numpy-2.3.1-cp313-cp313-macosx_11_0_arm64.whl</span>
-</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="go">python   3.13.5   hf3f3da0_102_cp313  12.3 MiB  conda  https://conda.anaconda.org/conda-forge/</span>
+<p>Here, conda provides Python, but none of the conda dependencies provide <code>pandas</code> or its dependency <code>numpy</code>. Pixi installs both from PyPI. You don't need an extra channel.</p>
+<h3 id="when-conda-already-provides-a-package">When conda already provides a package<a class="headerlink" href="#when-conda-already-provides-a-package" title="Permanent link">#</a></h3>
+<p>To use NumPy from conda with pandas from PyPI, add <code>numpy</code> to <code>[dependencies]</code>:</p>
+<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="k">[dependencies]</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">python</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"3.13.*"</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="n">numpy</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"*"</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="k">[pypi-dependencies]</span>
+</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="n">pandas</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"*"</span>
 </span></code></pre></div>
-In this example, Pixi will first resolve the conda dependencies and install the <code>python</code> conda package.
-Then, since <code>numpy</code> is not specified as a conda dependency, Pixi will resolve the PyPI dependencies and install the <code>numpy</code> PyPI package.</p>
-<p>To override or change the mapping of conda packages to PyPI packages, you can use the <a href="../../reference/pixi_manifest/#conda-pypi-map-optional"><code>conda-pypi-map</code></a> field in the <code>pixi.toml</code> file.</p>
+<p>If the conda version of <code>numpy</code> satisfies <code>pandas</code>, Pixi uses it rather than installing a second copy from PyPI. The same applies if another conda dependency already brings in <code>numpy</code>.</p>
 <h3 id="overriding-the-name-mapping">Overriding the name mapping<a class="headerlink" href="#overriding-the-name-mapping" title="Permanent link">#</a></h3>
+<p>To override or change the mapping of conda packages to PyPI packages, you can use the <a href="../../reference/pixi_manifest/#conda-pypi-map-optional"><code>conda-pypi-map</code></a> field in the <code>pixi.toml</code> file.</p>
 <p><code>conda-pypi-map</code> layers your entries on top of the default mapping.
 For each package, Pixi first consults your entries and falls back to the default mapping only when your mapping does not mention the package.
-As a final fallback, Pixi can assume that the conda package name is also the PyPI package name. This same-name heuristic is enabled by default for conda-forge and for the <a href="https://github.com/conda/conda-pypi">conda-pypi</a> channel, and can be enabled explicitly for other channels.
+As a final fallback, Pixi can assume that the conda package name is also the PyPI package name. This same-name heuristic is enabled by default for conda-forge and for the <a href="https://conda.github.io/conda-pypi/">conda-pypi</a> channel, and can be enabled explicitly for other channels.
 Packages from the conda-pypi channel are PyPI wheels, so Pixi derives their PURL from the package name directly and never consults the default mapping for them.</p>
 <p>This means fixing a single incorrectly mapped package is a one-liner:</p>
-<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">[workspace.conda-pypi-map]</span>
-</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">conda-forge</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">mapping</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">pytorch</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"torch"</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">}</span>
+<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">[workspace.conda-pypi-map]</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="n">conda-forge</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">mapping</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">pytorch</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"torch"</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">}</span>
 </span></code></pre></div>
 <p>If you want your mapping to replace Pixi's default mapping data for a channel, use <code>mapping-mode = "replace"</code>:</p>
-<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">[workspace.conda-pypi-map]</span>
-</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">conda-forge</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">location</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"full-mapping.json"</span><span class="p">,</span><span class="w"> </span><span class="n">mapping-mode</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"replace"</span><span class="w"> </span><span class="p">}</span>
+<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">[workspace.conda-pypi-map]</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="n">conda-forge</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">location</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"full-mapping.json"</span><span class="p">,</span><span class="w"> </span><span class="n">mapping-mode</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"replace"</span><span class="w"> </span><span class="p">}</span>
 </span></code></pre></div>
 <h3 id="mapping-order">Mapping order<a class="headerlink" href="#mapping-order" title="Permanent link">#</a></h3>
 <p>For each conda package, Pixi derives PyPI names in this order:</p>
@@ -9680,8 +9682,8 @@ If that host is unreachable in your environment, you have several options:</p>
 </ul>
 <p>A mapping fetched from a URL <code>location</code> is cached using standard HTTP cache semantics (honoring the server's <code>Cache-Control</code>/<code>ETag</code>), so a fresh copy is served from disk and a stale one is revalidated cheaply. If a refresh fails (e.g. you are offline), the previously fetched copy is reused with a warning; this protects you offline once the cache has been populated at least once.</p>
 <p>For example, you can pin the full conda-forge name mapping that <code>parselmouth</code> publishes:</p>
-<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">[workspace.conda-pypi-map]</span>
-</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="n">conda-forge</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">location</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"https://raw.githubusercontent.com/prefix-dev/parselmouth/main/files/compressed_mapping.json"</span><span class="p">,</span><span class="w"> </span><span class="n">mapping-mode</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"replace"</span><span class="w"> </span><span class="p">}</span>
+<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">[workspace.conda-pypi-map]</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="n">conda-forge</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="n">location</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"https://raw.githubusercontent.com/prefix-dev/parselmouth/main/files/compressed_mapping.json"</span><span class="p">,</span><span class="w"> </span><span class="n">mapping-mode</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"replace"</span><span class="w"> </span><span class="p">}</span>
 </span></code></pre></div>
 <div class="admonition note">
 <p class="admonition-title">Note</p>
@@ -9704,18 +9706,18 @@ pin the package with <code>index = "..."</code> and exempt it in <code>[workspac
 <h3 id="pinned-package-conflicts">Pinned package conflicts<a class="headerlink" href="#pinned-package-conflicts" title="Permanent link">#</a></h3>
 <p>When trying to install conda and PyPI dependencies,
 such as with the following <code>pixi.toml</code> manifest:</p>
-<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">[dependencies]</span>
-</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="n">typing_extensions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"*"</span>
-</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>
-</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="k">[pypi-dependencies]</span>
-</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="n">typing_extensions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"==4.14"</span>
+<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">[dependencies]</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="n">typing_extensions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"*"</span>
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="k">[pypi-dependencies]</span>
+</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="n">typing_extensions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"==4.14"</span>
 </span></code></pre></div>
 <p>you might encounter the following error message:</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>Error:   × failed to solve the pypi requirements of environment 'default' for platform 'osx-arm64'
-</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>  ├─▶ failed to resolve pypi dependencies
-</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>  ╰─▶ Because you require typing-extensions==4.14 and typing-extensions==4.15.0, we can conclude that your requirements are unsatisfiable.
-</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>  help: The following PyPI packages have been pinned by the conda solve, and this version may be causing a conflict:
-</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>        typing-extensions==4.15.0
+<div class="language-text highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>Error:   × failed to solve the pypi requirements of environment 'default' for platform 'osx-arm64'
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>  ├─▶ failed to resolve pypi dependencies
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a>  ╰─▶ Because you require typing-extensions==4.14 and typing-extensions==4.15.0, we can conclude that your requirements are unsatisfiable.
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a>  help: The following PyPI packages have been pinned by the conda solve, and this version may be causing a conflict:
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>        typing-extensions==4.15.0
 </span></code></pre></div>
 <p>This is due to the (current) two-stage solve.
 First, the conda dependencies are resolved.
@@ -9726,32 +9728,42 @@ with the constraints of the already resolved conda dependencies (<code>typing_ex
 These two dependencies are incompatible and the solve fails.</p>
 <p>While this might be a trivial case,
 it is less obvious when the packages are not explicit dependencies:</p>
-<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="k">[dependencies]</span>
-</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="n">some-conda-package</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"*"</span><span class="w">  </span><span class="c1">#  depends on any typing-extensions</span>
-</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>
-</span><span id="__span-9-4"><a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="k">[pypi-dependencies]</span>
-</span><span id="__span-9-5"><a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="n">some-pypi-package</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"==0.1.0"</span><span class="w">  </span><span class="c1"># depends on typing-extensions&lt;4.14</span>
+<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">[dependencies]</span>
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="n">some-conda-package</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"*"</span><span class="w">  </span><span class="c1">#  depends on any typing-extensions</span>
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>
+</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="k">[pypi-dependencies]</span>
+</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="n">some-pypi-package</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"==0.1.0"</span><span class="w">  </span><span class="c1"># depends on typing-extensions&lt;4.14</span>
 </span></code></pre></div>
 <p>which produces the following solve error:</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>Error:   × failed to solve the pypi requirements of environment 'default' for platform 'osx-arm64'
-</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>  ├─▶ failed to resolve pypi dependencies
-</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a>  ╰─▶ Because some-pypi-dependency==0.1.0 depends on typing-extensions&lt;4.15 and typing-extensions==4.15.0, we can conclude that some-pypi-dependency==0.1.0
-</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>      cannot be used.
-</span><span id="__span-10-5"><a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a>      And because only some-pypi-dependency==0.1.0 is available and you require some-pypi-dependency, we can conclude that your requirements are unsatisfiable.
-</span><span id="__span-10-6"><a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a>  help: The following PyPI packages have been pinned by the conda solve, and this version may be causing a conflict:
-</span><span id="__span-10-7"><a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a>        typing-extensions==4.15.0
+<div class="language-text highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a>Error:   × failed to solve the pypi requirements of environment 'default' for platform 'osx-arm64'
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a>  ├─▶ failed to resolve pypi dependencies
+</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a>  ╰─▶ Because some-pypi-dependency==0.1.0 depends on typing-extensions&lt;4.15 and typing-extensions==4.15.0, we can conclude that some-pypi-dependency==0.1.0
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a>      cannot be used.
+</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>      And because only some-pypi-dependency==0.1.0 is available and you require some-pypi-dependency, we can conclude that your requirements are unsatisfiable.
+</span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a>  help: The following PyPI packages have been pinned by the conda solve, and this version may be causing a conflict:
+</span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a>        typing-extensions==4.15.0
 </span></code></pre></div>
 <p>A solution in this case would be to add to the conda constraints <code>typing-extensions &lt; 4.15</code>,
 that is, the same constraint imposed by the PyPI package(s):</p>
-<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="k">[dependencies]</span>
-</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="n">some-conda-package</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"*"</span><span class="w">  </span><span class="c1">#  depends on any typing-extensions</span>
-</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a>
-</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="k">[constraints]</span>
-</span><span id="__span-11-5"><a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="n">typing_extensions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&lt;4.15"</span><span class="w">  </span><span class="c1"># bring some-pypi-package pypi constraint to conda</span>
-</span><span id="__span-11-6"><a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>
-</span><span id="__span-11-7"><a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="k">[pypi-dependencies]</span>
-</span><span id="__span-11-8"><a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="n">some-pypi-package</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"==0.1.0"</span><span class="w">  </span><span class="c1"># depends on typing-extensions&lt;4.15</span>
+<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="k">[dependencies]</span>
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="n">some-conda-package</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"*"</span><span class="w">  </span><span class="c1">#  depends on any typing-extensions</span>
+</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a>
+</span><span id="__span-9-4"><a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="k">[constraints]</span>
+</span><span id="__span-9-5"><a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="n">typing_extensions</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&lt;4.15"</span><span class="w">  </span><span class="c1"># bring some-pypi-package pypi constraint to conda</span>
+</span><span id="__span-9-6"><a id="__codelineno-9-6" name="__codelineno-9-6" href="#__codelineno-9-6"></a>
+</span><span id="__span-9-7"><a id="__codelineno-9-7" name="__codelineno-9-7" href="#__codelineno-9-7"></a><span class="k">[pypi-dependencies]</span>
+</span><span id="__span-9-8"><a id="__codelineno-9-8" name="__codelineno-9-8" href="#__codelineno-9-8"></a><span class="n">some-pypi-package</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"==0.1.0"</span><span class="w">  </span><span class="c1"># depends on typing-extensions&lt;4.15</span>
 </span></code></pre></div>
+<h2 id="using-the-conda-pypi-channel">Using the conda-pypi channel<a class="headerlink" href="#using-the-conda-pypi-channel" title="Permanent link">#</a></h2>
+<p>If a pure Python package isn't available on conda-forge and you want to manage it under <code>[dependencies]</code>, the <a href="https://conda.github.io/conda-pypi/">conda-pypi channel</a> is an alternative to <code>[pypi-dependencies]</code>. For example:</p>
+<div class="language-toml highlight"><span class="filename">pixi.toml</span><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="k">[workspace]</span>
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="n">channels</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"conda-forge"</span><span class="p">,</span><span class="w"> </span><span class="s2">"conda-pypi"</span><span class="p">]</span>
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="n">requires-pixi</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"&gt;=0.84.1"</span>
+</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a>
+</span><span id="__span-10-5"><a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="k">[dependencies]</span>
+</span><span id="__span-10-6"><a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="n">art</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"*"</span>
+</span></code></pre></div>
+<p>Keep <code>conda-forge</code> first so Pixi uses its packages when available and looks to <code>conda-pypi</code> for the rest. The channel offers only pure Python wheels. For a compiled wheel or a source distribution from PyPI, use <code>[pypi-dependencies]</code> instead.</p>
 
 
 

@@ -6645,14 +6645,14 @@ For background on virtual packages in the conda ecosystem, see the
 
 Pixi is built on top of both the conda and PyPI ecosystems.
 
-**Conda** is a cross-platform, cross-language package ecosystem that allows users to install packages and manage environments.
-It is widely used in the data science and machine learning community, but it is also used in other fields.
-Its power comes from the fact that it always installs binary packages, meaning that it doesn’t need to compile anything.
-This makes the ecosystem very fast and easy to use.
+**Conda** is a cross-platform package ecosystem for Python and other languages.
+Channels such as **conda-forge** distribute prebuilt packages, so you don’t have to wait for them to compile on your machine.
+With Pixi Build, you can also build a conda package from source.
 
-**PyPI** is the Python Package Index, which is the main package index for Python packages.
-It is a much larger ecosystem than conda, especially because the barrier to entry for uploading packages is lower.
-This means that there are a lot of packages available, but it also means that the quality of the packages is not always as high as in the conda ecosystem.
+**PyPI** is the main index for Python packages.
+Many projects publish prebuilt packages called *wheels*.
+When a compatible wheel is available, there’s no local build step.
+Otherwise, Pixi may need to build the package from source, which can add time to installation.
 
 Pixi can install packages from **both** **ecosystems**, but it uses a **conda-first approach**.
 
@@ -6660,8 +6660,7 @@ The simplified process is as follows:
 
 1. Resolve the conda dependencies.
 2. Map the conda packages to PyPI packages.
-3. Resolve the remaining PyPI dependencies.
-
+3. Use [`uv`](https://github.com/astral-sh/uv) to resolve the remaining PyPI dependencies.
 
 ## Tool Comparison
 
@@ -6670,91 +6669,49 @@ Here is a non-exhaustive comparison of the features of conda and PyPI ecosystems
 | Feature | Conda | PyPI |
 | ------- | ----- | ---- |
 | Package format | Binary | Source & Binary (wheel) |
-| Package managers | [`conda`](https://github.com/conda/conda), [`mamba`](https://github.com/mamba-org/mamba), [`micromamba`](https://github.com/mamba-org/mamba), [`pixi`](https://github.com/prefix-dev/pixi)  | [`pip`](https://github.com/pypa/pip), [`poetry`](https://github.com/python-poetry/poetry), [`uv`](https://github.com/astral-sh/uv), [`pdm`](https://github.com/pdm-project/pdm), [`hatch`](https://github.com/pypa/hatch), [`rye`](https://github.com/astral-sh/rye), [`pixi`](https://github.com/prefix-dev/pixi) |
-| Environment management | [`conda`](https://github.com/conda/conda), [`mamba`](https://github.com/mamba-org/mamba), [`micromamba`](https://github.com/mamba-org/mamba), [`pixi`](https://github.com/prefix-dev/pixi) | [`venv`](https://docs.python.org/3/library/venv.html), [`virtualenv`](https://virtualenv.pypa.io/en/latest/), [`pipenv`](https://pipenv.pypa.io/en/latest/), [`pyenv`](https://github.com/pyenv/pyenv), [`uv`](https://github.com/astral-sh/uv), [`poetry`](https://github.com/python-poetry/poetry), [`pixi`](https://github.com/prefix-dev/pixi) |
-| Package building | [`conda-build`](https://github.com/conda/conda-build), [`pixi`](https://github.com/prefix-dev/pixi) | [`setuptools`](https://github.com/pypa/setuptools), [`poetry`](https://github.com/python-poetry/poetry), [`flit`](https://github.com/pypa/flit), [`hatch`](https://github.com/pypa/hatch), [`uv`](https://github.com/astral-sh/uv), [`rye`](https://github.com/astral-sh/rye) |
+| Package managers | [`conda`](https://github.com/conda/conda), [`mamba`](https://github.com/mamba-org/mamba), [`micromamba`](https://github.com/mamba-org/mamba), [`pixi`](https://github.com/prefix-dev/pixi)  | [`pip`](https://github.com/pypa/pip), [`poetry`](https://github.com/python-poetry/poetry), [`pdm`](https://github.com/pdm-project/pdm), [`hatch`](https://github.com/pypa/hatch), [`rye`](https://github.com/astral-sh/rye), [`pixi`](https://github.com/prefix-dev/pixi) |
+| Environment management | [`conda`](https://github.com/conda/conda), [`mamba`](https://github.com/mamba-org/mamba), [`micromamba`](https://github.com/mamba-org/mamba), [`pixi`](https://github.com/prefix-dev/pixi) | [`venv`](https://docs.python.org/3/library/venv.html), [`virtualenv`](https://virtualenv.pypa.io/en/latest/), [`pipenv`](https://pipenv.pypa.io/en/latest/), [`pyenv`](https://github.com/pyenv/pyenv), [`poetry`](https://github.com/python-poetry/poetry), [`pixi`](https://github.com/prefix-dev/pixi) |
+| Package building | [`conda-build`](https://github.com/conda/conda-build), [`pixi`](https://github.com/prefix-dev/pixi) | [`setuptools`](https://github.com/pypa/setuptools), [`poetry`](https://github.com/python-poetry/poetry), [`flit`](https://github.com/pypa/flit), [`hatch`](https://github.com/pypa/hatch), [`rye`](https://github.com/astral-sh/rye) |
 | Package index | [`conda-forge`](https://prefix.dev/channels/conda-forge), [`bioconda`](https://prefix.dev/channels/bioconda), and more | [pypi.org](https://pypi.org) |
 
-## `uv` by Astral
-Pixi uses the [`uv`](https://github.com/astral-sh/uv) library to handle PyPI packages.
-Pixi doesn't install `uv` (the tool) itself: because both tools are built in Rust, it is used as a library.
+## `pypi-dependencies`
 
-We're extremely grateful to the [Astral](https://astral.sh) team for their work on `uv`, which is a great library that allows us to handle PyPI packages in a much better way than before.
+### Installing a package from PyPI
 
-Initially, next to `pixi` we were building a library called `rip` which had the same goals as `uv`, but we decided to switch to `uv` because it quickly became a more mature library, and it has a lot of features that we need.
+In a workspace with Python, use `pixi add --pypi pandas` to install `pandas` from PyPI, or declare it in your manifest:
 
-- [Initial blog post about announcing `rip`](https://prefix.dev/blog/pypi_support_in_pixi)
-- [Blog post to announce the switch to `uv`](https://prefix.dev/blog/uv_in_pixi)
-
-## Solvers
-Because Pixi supports both ecosystems, it currently needs two different solvers to handle the dependencies.
-
-- The [`resolvo`](https://github.com/prefix-dev/resolvo) library is used to solve the conda dependencies. Implemented in [`rattler`](https://github.com/conda/rattler).
-- The [`PubGrub`](https://github.com/pubgrub-rs/pubgrub) library is used to solve the PyPI dependencies. Implemented in [`uv`](https://github.com/astral-sh/uv).
-
-!!! Note
-    The holy grail of Pixi is to have a single solver that can handle both ecosystems.
-    Because resolvo is written to support both ecosystems, it is possible to use it for PyPI packages as well, but this is not yet implemented.
-
-Because PyPI packages need a base environment to install into, we need to use the conda-first approach, which means that we first solve the conda dependencies, then the PyPI dependencies.
-
-Pixi first runs the conda (`rattler`) solver, which will resolve the conda dependencies.
-Then it maps the conda packages to PyPI packages, using [`parselmouth`](https://github.com/prefix-dev/parselmouth).
-Then it runs the PyPI (`uv`) solver, which will resolve the remaining PyPI dependencies.
-
-!!! tip "Explore the mapping"
-    You can browse the conda-to-PyPI name mapping that `parselmouth` provides using the
-    [parselmouth mapping browser](https://prefix-dev.github.io/parselmouth/).
-
-The consequence is that Pixi will install the conda package (and not the PyPI package) if both are available and specified as dependencies.
-
-Here is an example of how this works in practice:
 ```toml title="pixi.toml"
 [dependencies]
-python = ">=3.8"
-numpy = ">=1.21.0"
+python = "3.13.*"
 
 [pypi-dependencies]
-numpy = ">=1.21.0"
+pandas = "*"
 ```
 
-Which results in the following output:
-```output
-➜ pixi list -x
-Package  Version  Build               Size      Kind   Source
-numpy    2.3.0    py313h41a2e72_0     6.2 MiB   conda  https://conda.anaconda.org/conda-forge/
-python   3.13.5   hf3f3da0_102_cp313  12.3 MiB  conda  https://conda.anaconda.org/conda-forge/
-```
+Here, conda provides Python, but none of the conda dependencies provide `pandas` or its dependency `numpy`. Pixi installs both from PyPI. You don't need an extra channel.
 
-In this example, Pixi will first resolve the conda dependencies and install the `numpy` and `python` conda packages.
-Then it will map the `numpy` conda package to the `numpy` PyPI package and resolve any PyPI dependencies.
-Since there are no remaining PyPI dependencies (as `numpy` was already installed as a conda package), no PyPI packages will be installed.
+### When conda already provides a package
 
-Another example is when you have a PyPI package dependency that is not specified as a conda package dependency:
+To use NumPy from conda with pandas from PyPI, add `numpy` to `[dependencies]`:
+
 ```toml title="pixi.toml"
 [dependencies]
-python = ">=3.8"
+python = "3.13.*"
+numpy = "*"
 
 [pypi-dependencies]
-numpy = ">=1.21.0"
+pandas = "*"
 ```
-Which results in the following output:
-```output
-> pixi list --explicit
-Package  Version  Build               Size      Kind   Source
-numpy    2.3.1                        43.8 MiB  pypi   numpy-2.3.1-cp313-cp313-macosx_11_0_arm64.whl
-python   3.13.5   hf3f3da0_102_cp313  12.3 MiB  conda  https://conda.anaconda.org/conda-forge/
-```
-In this example, Pixi will first resolve the conda dependencies and install the `python` conda package.
-Then, since `numpy` is not specified as a conda dependency, Pixi will resolve the PyPI dependencies and install the `numpy` PyPI package.
 
-To override or change the mapping of conda packages to PyPI packages, you can use the [`conda-pypi-map`](../reference/pixi_manifest.md#conda-pypi-map-optional) field in the `pixi.toml` file.
+If the conda version of `numpy` satisfies `pandas`, Pixi uses it rather than installing a second copy from PyPI. The same applies if another conda dependency already brings in `numpy`.
 
 ### Overriding the name mapping
 
+To override or change the mapping of conda packages to PyPI packages, you can use the [`conda-pypi-map`](../reference/pixi_manifest.md#conda-pypi-map-optional) field in the `pixi.toml` file.
+
 `conda-pypi-map` layers your entries on top of the default mapping.
 For each package, Pixi first consults your entries and falls back to the default mapping only when your mapping does not mention the package.
-As a final fallback, Pixi can assume that the conda package name is also the PyPI package name. This same-name heuristic is enabled by default for conda-forge and for the [conda-pypi](https://github.com/conda/conda-pypi) channel, and can be enabled explicitly for other channels.
+As a final fallback, Pixi can assume that the conda package name is also the PyPI package name. This same-name heuristic is enabled by default for conda-forge and for the [conda-pypi](https://conda.github.io/conda-pypi/) channel, and can be enabled explicitly for other channels.
 Packages from the conda-pypi channel are PyPI wheels, so Pixi derives their PURL from the package name directly and never consults the default mapping for them.
 
 This means fixing a single incorrectly mapped package is a one-liner:
@@ -6890,6 +6847,21 @@ typing_extensions = "<4.15"  # bring some-pypi-package pypi constraint to conda
 [pypi-dependencies]
 some-pypi-package = "==0.1.0"  # depends on typing-extensions<4.15
 ```
+
+## Using the conda-pypi channel
+
+If a pure Python package isn't available on conda-forge and you want to manage it under `[dependencies]`, the [conda-pypi channel](https://conda.github.io/conda-pypi/) is an alternative to `[pypi-dependencies]`. For example:
+
+```toml title="pixi.toml"
+[workspace]
+channels = ["conda-forge", "conda-pypi"]
+requires-pixi = ">=0.84.1"
+
+[dependencies]
+art = "*"
+```
+
+Keep `conda-forge` first so Pixi uses its packages when available and looks to `conda-pypi` for the rest. The channel offers only pure Python wheels. For a compiled wheel or a source distribution from PyPI, use `[pypi-dependencies]` instead.
 
 
 # Package Specifications
@@ -12568,6 +12540,7 @@ channels = ["conda-forge", "my-channel", "your-channel"]
 ```
 If the package is found in `conda-forge` the solver will not look for it in `my-channel` and `your-channel`, because it tells the solver they are excluded.
 If the package is not found in `conda-forge` the solver will look for it in `my-channel` and if it **is** found there it will tell the solver to exclude `your-channel` for this package.
+This is why the [conda-pypi channel](../concepts/conda_pypi.md#using-the-conda-pypi-channel) belongs after `conda-forge`: it then only provides the packages that `conda-forge` doesn't have.
 This diagram explains the logic:
 ``` mermaid
 flowchart TD
@@ -14422,6 +14395,8 @@ If you want to use channels hosted on `anaconda.org` you only need to use the na
 ```toml
 --8<-- "docs/source_files/pixi_tomls/lots_of_channels.toml:project_channels_long"
 ```
+
+The `conda-pypi` channel serves pure Python wheels from PyPI as conda packages, see [Using the conda-pypi channel](../concepts/conda_pypi.md#using-the-conda-pypi-channel).
 
 Channels situated on the file system are also supported with **absolute** file paths:
 

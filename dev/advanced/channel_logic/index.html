@@ -9459,6 +9459,7 @@ For instance:
 </span></code></pre></div>
 If the package is found in <code>conda-forge</code> the solver will not look for it in <code>my-channel</code> and <code>your-channel</code>, because it tells the solver they are excluded.
 If the package is not found in <code>conda-forge</code> the solver will look for it in <code>my-channel</code> and if it <strong>is</strong> found there it will tell the solver to exclude <code>your-channel</code> for this package.
+This is why the <a href="../../concepts/conda_pypi/#using-the-conda-pypi-channel">conda-pypi channel</a> belongs after <code>conda-forge</code>: it then only provides the packages that <code>conda-forge</code> doesn't have.
 This diagram explains the logic:
 <pre class="mermaid"><code>flowchart TD
     A[Start] --&gt; B[Given a Dependency]
