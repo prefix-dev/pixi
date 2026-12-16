@@ -56,7 +56,7 @@ requires-pixi = ">=0.84.1"
 art = "*"
 ```
 
-Keep `conda-forge` first so Pixi uses its packages when available and looks to `conda-pypi` for the rest. The channel offers only pure Python wheels. For a compiled wheel or a source distribution from PyPI, use `[pypi-dependencies]` instead. When you use the channel, you trust it to select the wheel and describe its dependencies.
+Keep `conda-forge` first so Pixi uses its packages when available and looks to `conda-pypi` for the rest. The channel offers only pure Python wheels. For a compiled wheel or a source distribution from PyPI, use `[pypi-dependencies]` instead.
 
 You can also search the channel or run a tool without adding it to your workspace:
 
@@ -64,8 +64,6 @@ You can also search the channel or run a tool without adding it to your workspac
 pixi search -c conda-pypi art
 pixi exec -c conda-forge -c conda-pypi -s python=3.13 -s conda-pypi::black -- black --version
 ```
-
-Pixi 0.87.0 and older don't include channel wheels in `pixi search` or `pixi exec`.
 
 ### Overriding the name mapping
 
