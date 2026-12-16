@@ -134,8 +134,9 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         })
         .unwrap_or_default();
 
-    let mut dep_map = DependencyMapBuilder::new(&environment, platform, &locked_deps).build();
-    let direct_deps = direct_dependencies(&environment, platform, &dep_map);
+    let builder = DependencyMapBuilder::new(&environment, platform, &locked_deps);
+    let mut dep_map = builder.build();
+    let direct_deps = builder.direct_dependencies(&environment, platform, &dep_map);
     add_dev_sources(&environment, platform, &command_dispatcher, &mut dep_map).await;
 
     if !environment.is_default() {
@@ -341,7 +342,36 @@ impl<'a> DependencyMapBuilder<'a> {
         out
     }
 
-    pub fn build(self) -> HashMap<PackageId, Package> {
+    /// Extracts the direct conda and PyPI dependencies of the environment.
+    pub fn direct_dependencies(
+        &self,
+        environment: &Environment<'_>,
+        platform: &PixiPlatform,
+        dep_map: &HashMap<PackageId, Package>,
+    ) -> HashSet<PackageId> {
+        let mut project_dependency_ids = environment
+            .combined_dependencies(Some(platform))
+            .names()
+            .map(|p| PackageId {
+                name: p.as_source().to_string(),
+                source: PackageSource::Conda,
+            })
+            .collect::<HashSet<_>>();
+
+        project_dependency_ids.extend(
+            environment
+                .pypi_dependencies(Some(platform))
+                .into_iter()
+                .map(|(name, _)| PackageId {
+                    name: name.as_normalized().as_dist_info_name().into_owned(),
+                    source: PackageSource::Pypi,
+                }),
+        );
+        project_dependency_ids.retain(|id| dep_map.contains_key(id));
+        project_dependency_ids
+    }
+
+    pub fn build(&self) -> HashMap<PackageId, Package> {
         let mut out = HashMap::new();
         for &package in self.locked_deps {
             let Some((name, source, edges)) = self.package_view(package) else {
@@ -490,34 +520,6 @@ async fn add_dev_sources(
     }
 }
 
-/// Extract the direct Conda and PyPI dependencies from the environment
-pub fn direct_dependencies(
-    environment: &Environment<'_>,
-    platform: &PixiPlatform,
-    dep_map: &HashMap<PackageId, Package>,
-) -> HashSet<PackageId> {
-    let mut project_dependency_ids = environment
-        .combined_dependencies(Some(platform))
-        .names()
-        .map(|p| PackageId {
-            name: p.as_source().to_string(),
-            source: PackageSource::Conda,
-        })
-        .collect::<HashSet<_>>();
-
-    project_dependency_ids.extend(
-        environment
-            .pypi_dependencies(Some(platform))
-            .into_iter()
-            .map(|(name, _)| PackageId {
-                name: name.as_normalized().as_dist_info_name().into_owned(),
-                source: PackageSource::Pypi,
-            }),
-    );
-    project_dependency_ids.retain(|id| dep_map.contains_key(id));
-    project_dependency_ids
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -550,13 +552,13 @@ mod tests {
             })
             .unwrap_or_default();
 
-        let dep_map: HashMap<PackageId, Package> =
-            DependencyMapBuilder::new(&environment, pixi_platform, &pkgs)
-                .build()
-                .into_iter()
-                .filter(|(_, p)| p.source == PackageSource::Pypi)
-                .collect();
-        let mut direct_deps = direct_dependencies(&environment, pixi_platform, &dep_map);
+        let builder = DependencyMapBuilder::new(&environment, pixi_platform, &pkgs);
+        let dep_map: HashMap<PackageId, Package> = builder
+            .build()
+            .into_iter()
+            .filter(|(_, p)| p.source == PackageSource::Pypi)
+            .collect();
+        let mut direct_deps = builder.direct_dependencies(&environment, pixi_platform, &dep_map);
         direct_deps.retain(|n| dep_map.contains_key(n));
 
         build_dependency_tree(&dep_map, &direct_deps, None).unwrap()
@@ -605,8 +607,9 @@ mod tests {
             .packages(resolve_lock_platform_for(&lock_file, pixi_platform).unwrap())
             .unwrap()
             .collect();
-        let dep_map = DependencyMapBuilder::new(&environment, pixi_platform, &pkgs).build();
-        let direct_deps = direct_dependencies(&environment, pixi_platform, &dep_map);
+        let builder = DependencyMapBuilder::new(&environment, pixi_platform, &pkgs);
+        let dep_map = builder.build();
+        let direct_deps = builder.direct_dependencies(&environment, pixi_platform, &dep_map);
         let tree = build_inverted_dependency_tree(
             &build_reverse_dependency_map(&dep_map),
             &direct_deps,
