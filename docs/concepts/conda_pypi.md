@@ -15,7 +15,7 @@ The simplified process is as follows:
 
 1. Resolve the conda dependencies.
 2. Map the conda packages to PyPI packages.
-3. Resolve the remaining PyPI dependencies.
+3. Use [`uv`](https://github.com/astral-sh/uv) to resolve the remaining PyPI dependencies.
 
 To include a pure Python wheel from PyPI in the conda solve (step 1), use the [conda-pypi channel](#using-the-conda-pypi-channel). You don't need this channel to use `[pypi-dependencies]`.
 
@@ -31,67 +31,19 @@ Here is a non-exhaustive comparison of the features of conda and PyPI ecosystems
 | Package building | [`conda-build`](https://github.com/conda/conda-build), [`pixi`](https://github.com/prefix-dev/pixi) | [`setuptools`](https://github.com/pypa/setuptools), [`poetry`](https://github.com/python-poetry/poetry), [`flit`](https://github.com/pypa/flit), [`hatch`](https://github.com/pypa/hatch), [`rye`](https://github.com/astral-sh/rye) |
 | Package index | [`conda-forge`](https://prefix.dev/channels/conda-forge), [`bioconda`](https://prefix.dev/channels/bioconda), and more | [pypi.org](https://pypi.org) |
 
-## Solvers
-Because Pixi supports both ecosystems, it currently needs two different solvers to handle the dependencies.
+## Where does my package come from?
 
-- The [`resolvo`](https://github.com/prefix-dev/resolvo) library is used to solve the conda dependencies. Implemented in [`rattler`](https://github.com/conda/rattler).
-- Pixi uses [`uv`](https://github.com/astral-sh/uv) under the hood to resolve PyPI dependencies.
-
-!!! Note
-    The holy grail of Pixi is to have a single solver that can handle both ecosystems.
-    Because resolvo is written to support both ecosystems, it is possible to use it for PyPI packages as well, but this is not yet implemented.
-
-Because PyPI packages need a base environment to install into, we need to use the conda-first approach, which means that we first solve the conda dependencies, then the PyPI dependencies.
-
-Pixi first runs the conda (`rattler`) solver, which will resolve the conda dependencies.
-Then it maps the conda packages to PyPI packages, using [`parselmouth`](https://github.com/prefix-dev/parselmouth).
-Then it resolves the remaining PyPI dependencies.
-
-!!! tip "Explore the mapping"
-    You can browse the conda-to-PyPI name mapping that `parselmouth` provides using the
-    [parselmouth mapping browser](https://prefix-dev.github.io/parselmouth/).
-
-The consequence is that Pixi will install the conda package (and not the PyPI package) if both are available and specified as dependencies.
-
-Here is an example of how this works in practice:
 ```toml title="pixi.toml"
 [dependencies]
-python = ">=3.8"
-numpy = ">=1.21.0"
+python = "3.13.*"
+numpy = "*"
 
 [pypi-dependencies]
-numpy = ">=1.21.0"
+pandas = "*"
 ```
 
-Which results in the following output:
-```output
-➜ pixi list -x
-Package  Version  Build               Size      Kind   Source
-numpy    2.3.0    py313h41a2e72_0     6.2 MiB   conda  https://conda.anaconda.org/conda-forge/
-python   3.13.5   hf3f3da0_102_cp313  12.3 MiB  conda  https://conda.anaconda.org/conda-forge/
-```
-
-In this example, Pixi will first resolve the conda dependencies and install the `numpy` and `python` conda packages.
-Then it will map the `numpy` conda package to the `numpy` PyPI package and resolve any PyPI dependencies.
-Since there are no remaining PyPI dependencies (as `numpy` was already installed as a conda package), no PyPI packages will be installed.
-
-Another example is when you have a PyPI package dependency that is not specified as a conda package dependency:
-```toml title="pixi.toml"
-[dependencies]
-python = ">=3.8"
-
-[pypi-dependencies]
-numpy = ">=1.21.0"
-```
-Which results in the following output:
-```output
-> pixi list --explicit
-Package  Version  Build               Size      Kind   Source
-numpy    2.3.1                        43.8 MiB  pypi   numpy-2.3.1-cp313-cp313-macosx_11_0_arm64.whl
-python   3.13.5   hf3f3da0_102_cp313  12.3 MiB  conda  https://conda.anaconda.org/conda-forge/
-```
-In this example, Pixi will first resolve the conda dependencies and install the `python` conda package.
-Then, since `numpy` is not specified as a conda dependency, Pixi will resolve the PyPI dependencies and install the `numpy` PyPI package.
+`pandas` needs `numpy`. If the conda version satisfies that requirement, Pixi uses it rather than installing a second copy from PyPI.
+If you remove `numpy` from `[dependencies]` and no other conda package needs it, Pixi gets it from PyPI instead.
 
 ### Using the conda-pypi channel
 
