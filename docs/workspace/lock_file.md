@@ -2,7 +2,7 @@
 
 A *lock file* records the exact state of an environment, in particular all installed packages, their versions, and other relevant metadata.
 
-An environment can be recreated exactly from the lock file, improving reproducibility and ensuring consistency across different setups - in fact, for a lot of cases, sharing a lock file can be done instead of sharing a Docker container!
+An environment can be recreated exactly from the lock file, improving reproducibility and ensuring consistency across different setups. For a lot of cases, sharing a lock file can replace the need to share a Docker container!
 
 
 ## Differences between the manifest and the lock file
@@ -11,7 +11,7 @@ The manifest and the lock file serve different purposes in managing your project
 
 |  | Manifest | Lock file |
 | --- | --- | --- |
-| *Purpose* | Declares the project's dependencies and configuration | Records the resolved environment for reproducible installs |
+| *Purpose* | Declares the project's explicit dependencies and configuration | Records the full resolved environments for reproducible installations |
 | *Author* | Written by the user | Automatically generated from the manifest through dependency resolution |
 | *Dependencies* | Defines direct dependencies | Lists resolved direct and transitive dependencies |
 | *Versions* | Specifies version requirements | Records exact package versions |
@@ -39,7 +39,7 @@ Pixi automatically updates the lock file when needed to reflect changes to the m
 The following commands can be used to explicitly create or update the lock file:
 
 [`pixi lock`](../reference/cli/pixi/lock.md)
-: Make the lock file consistent with the manifest. No changes will be made if the lock file [satisfies the manifest](#lock-file-satisfiability).
+: Make the lock file consistent with the manifest. No changes will be made if the lock file already [satisfies the manifest](#lock-file-satisfiability).
   Otherwise, dependency resolution will be performed and the lock file will be updated accordingly. This will only update the
   lock file if it is out of sync with the manifest, typically because the manifest has changed.
 
@@ -81,7 +81,7 @@ The installed prefix is separate state: a fresh lock file does not mean that its
 ## Committing your lock file
 
 Reproducibility is very important in a range of projects (e.g., deploying software services, working on research projects, data analysis).
-Reproducibility of environments helps with reproducibility of results - it ensures your developers and deployment machines are all using the same packages.
+Reproducibility of environments helps with reproducibility of results - it ensures your developer and deployment machines are all using the same packages.
 
 Hesitant to commit the lock file? Consider this:
 
