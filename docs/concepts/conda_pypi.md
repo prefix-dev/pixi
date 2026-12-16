@@ -1,13 +1,13 @@
 Pixi is built on top of both the conda and PyPI ecosystems.
 
-**Conda** is a cross-platform, cross-language package ecosystem that allows users to install packages and manage environments.
-It is widely used in the data science and machine learning community, but it is also used in other fields.
-Its power comes from the fact that it always installs binary packages, meaning that it doesn’t need to compile anything.
-This makes the ecosystem very fast and easy to use.
+**Conda** is a cross-platform package ecosystem for Python and other languages.
+Channels such as **conda-forge** distribute prebuilt packages, so you don’t have to wait for them to compile on your machine.
+With Pixi Build, you can also build a conda package from source.
 
-**PyPI** is the Python Package Index, which is the main package index for Python packages.
-It is a much larger ecosystem than conda, especially because the barrier to entry for uploading packages is lower.
-This means that there are a lot of packages available, but it also means that the quality of the packages is not always as high as in the conda ecosystem.
+**PyPI** is the main index for Python packages.
+Many projects publish prebuilt packages called *wheels*.
+When a compatible wheel is available, there’s no local build step.
+Otherwise, Pixi may need to build the package from source, which can add time to installation.
 
 Pixi can install packages from **both** **ecosystems**, but it uses a **conda-first approach**.
 
