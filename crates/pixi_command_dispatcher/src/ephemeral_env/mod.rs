@@ -28,7 +28,7 @@ use pixi_spec::{BinarySpec, PixiSpec, ResolvedExcludeNewer};
 use pixi_spec_containers::DependencyMap;
 use pixi_utils::EnvironmentLock;
 use rattler::install::InstallerError;
-use rattler_conda_types::{ChannelUrl, PackageName, RepoDataRecord, prefix::Prefix};
+use rattler_conda_types::{ChannelOrMultiChannel, PackageName, RepoDataRecord, prefix::Prefix};
 use rattler_repodata_gateway::{GatewayError, RepoData};
 use rattler_solve::{ChannelPriority, SolveStrategy};
 use serde::{Deserialize, Serialize};
@@ -65,7 +65,7 @@ pub struct EphemeralEnvSpec {
     pub constraints: DependencyMap<PackageName, BinarySpec>,
 
     /// Channels to search.
-    pub channels: Vec<ChannelUrl>,
+    pub channels: Vec<ChannelOrMultiChannel>,
 
     /// Exclude-newer cutoff.
     pub exclude_newer: Option<ResolvedExcludeNewer>,
@@ -89,7 +89,16 @@ impl Hash for EphemeralEnvSpec {
         } = self;
         dependencies.hash(state);
         constraints.hash(state);
-        channels.hash(state);
+        // Preserve the Vec<ChannelUrl> prefix keys for unrestricted singles.
+        channels.len().hash(state);
+        for tier in channels {
+            match tier {
+                ChannelOrMultiChannel::Channel(channel) if channel.platforms.is_none() => {
+                    channel.base_url.hash(state);
+                }
+                _ => tier.hash(state),
+            }
+        }
         // The prefix is shared across invocations, so hash the cutoffs as
         // configured: a relative cutoff such as `14d` resolves to a different
         // time on every invocation and would never hit the cache. A prefix
@@ -210,6 +219,9 @@ pub enum EphemeralEnvError {
     #[error("failed to query the conda gateway")]
     Gateway(#[source] Arc<GatewayError>),
 
+    #[error(transparent)]
+    InvalidSource(#[from] rattler_repodata_gateway::MultiSourceError),
+
     #[error("failed to solve the environment")]
     Solve(#[source] Arc<SolveCondaEnvironmentError>),
 
@@ -300,7 +312,9 @@ impl Key for EphemeralEnvKey {
             binary_repodata,
             installed: Vec::new(),
             platform: build_env.host_platform,
-            channels: spec.channels.clone(),
+            channels: pixi_manifest::channel_urls(&spec.channels)
+                .cloned()
+                .collect(),
             virtual_packages: build_env.host_virtual_packages.clone(),
             strategy: spec.strategy,
             channel_priority: spec.channel_priority,
@@ -476,7 +490,7 @@ async fn fetch_binary_repodata(
     binary_specs: &DependencyMap<PackageName, BinarySpec>,
     build_env: &crate::BuildEnvironment,
 ) -> Result<Vec<RepoData>, EphemeralEnvError> {
-    use rattler_conda_types::{Channel, Subdir};
+    use rattler_conda_types::Subdir;
 
     let channel_config = ctx.compute(&ChannelConfigKey).await;
     let gateway = ctx.global_data().gateway().clone();
@@ -500,7 +514,11 @@ async fn fetch_binary_repodata(
 
     let mut query = gateway
         .query(
-            spec.channels.iter().cloned().map(Channel::from_url),
+            spec.channels
+                .iter()
+                .cloned()
+                .map(rattler_repodata_gateway::Source::try_from)
+                .collect::<Result<Vec<_>, _>>()?,
             [build_env.host_platform, Subdir::NoArch],
             match_specs.into_iter().chain(constraint_specs),
         )
@@ -591,6 +609,36 @@ mod tests {
         let other = spec(Some(relative("2026-10-01T00:00:00Z", "7d")));
         assert_ne!(early.cache_key(), other.cache_key());
         assert_ne!(early.cache_key(), spec(None).cache_key());
+    }
+
+    #[test]
+    fn cache_key_distinguishes_channel_platforms() {
+        let mut backend = spec(None);
+        let mut channel = rattler_conda_types::Channel::from_url(
+            url::Url::parse("https://example.org/a/").unwrap(),
+        );
+        backend.channels = vec![channel.clone().into()];
+        let unrestricted = backend.cache_key();
+        channel.platforms = Some(vec![rattler_conda_types::Subdir::NoArch]);
+        backend.channels = vec![channel.into()];
+        assert_ne!(unrestricted, backend.cache_key());
+    }
+
+    #[test]
+    fn cache_key_distinguishes_channel_grouping() {
+        let mut backend = spec(None);
+        let members = ["https://example.org/a/", "https://example.org/b/"]
+            .map(|url| rattler_conda_types::Channel::from_url(url::Url::parse(url).unwrap()));
+        backend.channels = members.iter().cloned().map(Into::into).collect();
+        let separate = backend.cache_key();
+        backend.channels = vec![
+            rattler_conda_types::MultiChannel {
+                name: "tools".into(),
+                channels: members.into(),
+            }
+            .into(),
+        ];
+        assert_ne!(separate, backend.cache_key());
     }
 
     #[test]

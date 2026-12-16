@@ -7,8 +7,8 @@ use pixi_api::workspace::platforms::resolve_platforms;
 use pixi_config::ConfigCli;
 use pixi_core::environment::sanity_check_workspace;
 use pixi_manifest::{
-    EnvironmentName, FeatureName, HasFeaturesIter, NewEnvironment, PixiPlatformName,
-    PrioritizedChannel,
+    EnvironmentName, FeatureName, HasFeaturesIter, HasWorkspaceManifest, NewEnvironment,
+    PixiPlatformName, PrioritizedChannel,
 };
 use pixi_utils::conda_environment_file::CondaEnvFile;
 use pixi_uv_conversions::convert_uv_requirements_to_pep508;
@@ -219,10 +219,12 @@ async fn import(args: Args, format: &ImportFileFormat) -> miette::Result<()> {
             // TODO: handle `variables` section
             // let env_vars = file.variables();
 
-            // TODO: Improve this:
-            //  - Use .condarc as channel config
-            let (conda_deps, pypi_deps, channels) =
-                env_file.to_manifest(workspace.workspace().config())?;
+            let destination = workspace.workspace();
+            let (conda_deps, pypi_deps, channels) = env_file.to_manifest(
+                destination.config().default_channels(),
+                &destination.workspace_manifest().workspace.multichannels,
+                &destination.channel_config(),
+            )?;
             workspace.manifest().add_channels(
                 channels.iter().map(|c| PrioritizedChannel::from(c.clone())),
                 &feature_name,

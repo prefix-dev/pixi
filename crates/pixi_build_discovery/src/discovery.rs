@@ -18,7 +18,7 @@ use pixi_manifest::{
 };
 use pixi_spec::{SourceLocationSpec, SpecConversionError};
 use pixi_spec_containers::DependencyMap;
-use rattler_conda_types::{ChannelConfig, ChannelUrl, MultiChannels, NamedChannelOrUrl};
+use rattler_conda_types::{ChannelConfig, ChannelOrMultiChannel};
 use thiserror::Error;
 
 use crate::{
@@ -113,7 +113,11 @@ pub enum DiscoveryError {
 
     #[error("encountered an invalid package manifest, {0}")]
     #[diagnostic(help("This is often caused by an internal error. Please report this issue."))]
-    SpecConversionError(pixi_spec::SpecConversionError),
+    SpecConversionError(#[from] SpecConversionError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Channels(#[from] pixi_manifest::ResolveChannelsError),
 
     #[error("the source directory '{path}', does not contain a supported manifest")]
     #[diagnostic(help("{help}"))]
@@ -236,7 +240,7 @@ impl DiscoveredBackend {
         package_manifest: &WithProvenance<PackageManifest>,
         workspace: &WithProvenance<WorkspaceManifest>,
         channel_config: &ChannelConfig,
-    ) -> Result<Self, SpecConversionError> {
+    ) -> Result<Self, DiscoveryError> {
         let workspace_root = workspace
             .provenance
             .path
@@ -269,7 +273,7 @@ impl DiscoveredBackend {
         workspace_manifest: &WorkspaceManifest,
         source_dir: &Path,
         channel_config: &ChannelConfig,
-    ) -> Result<Self, SpecConversionError> {
+    ) -> Result<Self, DiscoveryError> {
         Self::from_manifests(
             package_manifest,
             workspace_manifest,
@@ -291,7 +295,7 @@ impl DiscoveredBackend {
         manifest_path: PathBuf,
         source_anchor: PathBuf,
         channel_config: &ChannelConfig,
-    ) -> Result<Self, SpecConversionError> {
+    ) -> Result<Self, DiscoveryError> {
         // Construct the project model from the manifest
         let project_model = to_project_model_v1(package_manifest, channel_config)?;
 
@@ -303,15 +307,11 @@ impl DiscoveredBackend {
         );
         let additional_requirements = build_system.additional_dependencies.into_iter().collect();
 
-        // Figure out the channels to use
-        let named_channels = match build_system.channels.as_ref() {
-            Some(channels) => itertools::Either::Left(channels.iter()),
-            None => itertools::Either::Right(PrioritizedChannel::sort_channels_by_priority(
-                workspace_manifest.workspace.channels.iter(),
-            )),
-        };
-        let channels = channel_urls(
-            named_channels.cloned(),
+        let channels = pixi_manifest::resolve_channels(
+            package_manifest
+                .build
+                .backend_channels(&workspace_manifest.workspace.channels)
+                .cloned(),
             &workspace_manifest.workspace.multichannels,
             channel_config,
         )?;
@@ -386,7 +386,6 @@ impl DiscoveredBackend {
         };
 
         Self::from_package_and_workspace(&package_manifest, &manifests.workspace, channel_config)
-            .map_err(DiscoveryError::SpecConversionError)
             .map(Some)
     }
 
@@ -459,7 +458,7 @@ impl DiscoveredBackend {
 fn retrieve_channels(
     source_dir: &Path,
     channel_config: &ChannelConfig,
-) -> Result<Vec<rattler_conda_types::ChannelUrl>, DiscoveryError> {
+) -> Result<Vec<ChannelOrMultiChannel>, DiscoveryError> {
     let (named_channels, multichannels) =
         match WorkspaceDiscoverer::new(DiscoveryStart::SearchRoot(source_dir.to_path_buf()))
             .discover()
@@ -480,33 +479,11 @@ fn retrieve_channels(
             }
         };
 
-    channel_urls(named_channels, &multichannels, channel_config)
-        .map_err(DiscoveryError::SpecConversionError)
-}
-
-/// Resolves `channels` against `multichannels` into the urls of the channels,
-/// in order of preference. A multichannel contributes the urls of its
-/// channels.
-fn channel_urls(
-    channels: impl IntoIterator<Item = NamedChannelOrUrl>,
-    multichannels: &MultiChannels,
-    channel_config: &ChannelConfig,
-) -> Result<Vec<ChannelUrl>, SpecConversionError> {
-    let mut urls = Vec::new();
-    for channel in channels {
-        let resolved =
-            pixi_manifest::resolve_channel(channel.clone(), multichannels, channel_config)
-                .map_err(|err| {
-                    SpecConversionError::InvalidMultiChannel(channel.to_string(), Box::new(err))
-                })?;
-        urls.extend(
-            resolved
-                .channels()
-                .iter()
-                .map(|channel| channel.base_url.clone()),
-        );
-    }
-    Ok(urls)
+    Ok(pixi_manifest::resolve_channels(
+        named_channels,
+        &multichannels,
+        channel_config,
+    )?)
 }
 
 /// Look for a pixi workspace manifest at or above `start` and return its

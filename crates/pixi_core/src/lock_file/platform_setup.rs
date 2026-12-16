@@ -63,8 +63,7 @@ pub(crate) fn build_platform_setup(
 ) -> Result<PlatformSetup, PlatformSetupError> {
     let subdir = platform.subdir();
     let channel_config = environment.workspace().channel_config();
-    let (channels, multichannels) =
-        pixi_command_dispatcher::split_channels(&environment.resolved_channels(&channel_config)?);
+    let channels = environment.resolved_channels(&channel_config)?;
     let variant_config = environment.workspace().variants(platform)?;
     let virtual_packages = environment.virtual_packages(platform);
     let build_environment = BuildEnvironment {
@@ -79,7 +78,6 @@ pub(crate) fn build_platform_setup(
         platform.name().to_string(),
         EnvironmentSpec {
             channels,
-            multichannels,
             build_environment,
             variants: variant_config,
             exclude_newer: None,

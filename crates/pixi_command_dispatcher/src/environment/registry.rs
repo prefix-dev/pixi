@@ -132,7 +132,6 @@ mod tests {
     fn empty_spec() -> EnvironmentSpec {
         EnvironmentSpec {
             channels: Vec::new(),
-            multichannels: Vec::new(),
             build_environment: BuildEnvironment {
                 host_platform: Subdir::Linux64,
                 host_virtual_packages: Vec::new(),
@@ -177,9 +176,12 @@ mod tests {
         let reg = WorkspaceEnvRegistry::new();
 
         let mut spec_a = empty_spec();
-        spec_a.channels = vec![rattler_conda_types::ChannelUrl::from(
-            url::Url::parse("https://example.com/conda-forge/").expect("valid url"),
-        )];
+        spec_a.channels = vec![
+            rattler_conda_types::Channel::from_url(
+                url::Url::parse("https://example.com/conda-forge/").expect("valid url"),
+            )
+            .into(),
+        ];
         let ws_a = reg.allocate(
             "default".to_string(),
             Subdir::Linux64.to_string(),

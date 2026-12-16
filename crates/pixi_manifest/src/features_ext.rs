@@ -95,12 +95,11 @@ pub trait FeaturesExt<'source>: HasWorkspaceManifest<'source> + HasFeaturesIter<
         &self,
         channel_config: &ChannelConfig,
     ) -> Result<Vec<ChannelUrl>, ResolveChannelsError> {
-        Ok(self
-            .resolved_channels(channel_config)?
-            .iter()
-            .flat_map(ChannelOrMultiChannel::channels)
-            .map(|channel| channel.base_url.clone())
-            .collect())
+        Ok(
+            crate::channel_urls(&self.resolved_channels(channel_config)?)
+                .cloned()
+                .collect(),
+        )
     }
 
     /// Returns the channel priority, error on multiple, different values, return None if

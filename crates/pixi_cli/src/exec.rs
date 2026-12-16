@@ -206,11 +206,9 @@ pub async fn create_exec_prefix(
 ) -> miette::Result<Prefix> {
     let specs = specs.to_vec();
 
-    // A channel of a multichannel is hashed together with the name of the
-    // multichannel, because the grouping changes how the environment solves.
-    let channels = args
-        .channels
-        .resolve_grouped_from_config(config)?
+    let channels = args.channels.resolve_from_config(config)?;
+    // Grouping changes solver priority even when the URLs are identical.
+    let cache_channels = channels
         .iter()
         .flat_map(|channel| {
             let multichannel = channel.multi_channel_name();
@@ -239,7 +237,7 @@ pub async fn create_exec_prefix(
         .map(pixi_config::exclude_newer_to_toml);
 
     let environment_hash =
-        EnvironmentHash::new(specs.clone(), channels, platform, config.offline())
+        EnvironmentHash::new(specs.clone(), cache_channels, platform, config.offline())
             .with_exclude_newer(exclude_newer_toml);
 
     let dir_prefix = exec_dir_prefix(
@@ -290,19 +288,12 @@ pub async fn create_exec_prefix(
     // Construct a gateway to get repodata.
     let gateway = config.gateway()?.with_client(client.clone()).finish();
 
-    let channels = args.channels.resolve_grouped_from_config(config)?;
-    let channel_urls: Vec<ChannelUrl> = channels
-        .iter()
-        .flat_map(|channel| channel.channels())
-        .map(|channel| channel.base_url.clone())
-        .collect();
+    let channel_urls: Vec<ChannelUrl> = pixi_manifest::channel_urls(&channels).cloned().collect();
     let sources = channels
         .into_iter()
-        .map(|channel| {
-            rattler_repodata_gateway::Source::try_from(channel)
-                .expect("a resolved multichannel is non-empty and has no duplicates")
-        })
-        .collect::<Vec<_>>();
+        .map(rattler_repodata_gateway::Source::try_from)
+        .collect::<Result<Vec<_>, _>>()
+        .into_diagnostic()?;
 
     // Get the repodata for the specs
     let query_output = await_in_progress("fetching repodata for environment", |_| async {

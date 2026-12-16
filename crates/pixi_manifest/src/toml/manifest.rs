@@ -2136,7 +2136,7 @@ platforms = [{ platform = "linux-64", cuda = "12" }]
             .inline_packages
             .get(&name)
             .expect("inline package stored")
-            .content_hash
+            .content_hash_for_channels(&ws.workspace.channels, &ws.workspace.multichannels)
     }
 
     // A workspace declaring a single inline package `pkg`. The helpers below
@@ -2150,6 +2150,26 @@ platforms = [{ platform = "linux-64", cuda = "12" }]
         [dependencies]
         pkg = { git = "https://github.com/user/repo.git", package = { build = { backend = { name = "pixi-build-rust", version = "*" } } } }
         "#;
+
+    #[test]
+    fn test_inline_content_hash_tracks_only_used_multichannels() {
+        let grouped = INLINE_HASH_MANIFEST.replace("channels = []", "channels = ['tools']");
+        let hash = |group, members| {
+            inline_content_hash(
+                &format!("{grouped}\n[workspace.multichannels]\n{group} = {members}"),
+                "pkg",
+            )
+        };
+        assert_eq!(
+            hash("unused", "['a']"),
+            inline_content_hash(&grouped, "pkg")
+        );
+        assert_ne!(hash("tools", "['a']"), hash("tools", "['b']"));
+        assert_ne!(
+            hash("tools", "['a', 'b']"),
+            inline_content_hash(&grouped.replace("['tools']", "['a', 'b']"), "pkg")
+        );
+    }
 
     #[test]
     fn test_inline_content_hash_is_deterministic() {

@@ -185,15 +185,14 @@ pub async fn init<I: Interface>(
     // leave a half-created workspace behind.
     let exclude_newer = configured_exclude_newer(&config).map_err(Box::new)?;
     let render_ctx = build_render_context(&dir, &options, &config);
-    // Channels that don't resolve against the multichannels of the
-    // configuration would not resolve in the new workspace either.
-    pixi_manifest::resolve_channels(
-        render_ctx.channels.iter().cloned(),
-        &render_ctx.multichannels,
-        config.global_channel_config(),
-    )?;
-
     let strategy = calculate_strategy(&options, &dir, interface).await?;
+    if !matches!(strategy, InitStrategy::FromEnvFile { .. }) {
+        pixi_manifest::resolve_channels(
+            render_ctx.channels.iter().cloned(),
+            &render_ctx.multichannels,
+            config.global_channel_config(),
+        )?;
+    }
 
     let (workspace, created) = match strategy {
         InitStrategy::FromEnvFile {
@@ -416,9 +415,11 @@ async fn init_from_env_file<I: Interface>(
         .to_string();
 
     let env_vars = env_file.variables();
-    // TODO: Improve this:
-    //  - Use .condarc as channel config
-    let (conda_deps, pypi_deps, channels) = env_file.to_manifest(config)?;
+    let (conda_deps, pypi_deps, channels) = env_file.to_manifest(
+        config.default_channels(),
+        &render_ctx.multichannels,
+        config.global_channel_config(),
+    )?;
     pixi_manifest::resolve_channels(
         channels.iter().cloned(),
         &render_ctx.multichannels,
@@ -831,10 +832,6 @@ fn relevant_multichannels(
         .unique()
         .filter_map(|name| {
             let members = multichannels.get(name)?;
-            let members = members
-                .iter()
-                .map(|member| quote_toml_string(member.as_str()))
-                .join(", ");
             let is_bare_key = name
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
@@ -843,7 +840,7 @@ fn relevant_multichannels(
             } else {
                 quote_toml_string(name)
             };
-            Some(format!("{key} = [{members}]"))
+            Some(format!("{key} = {}", render_channels(members)))
         })
         .collect()
 }
@@ -853,15 +850,11 @@ fn relevant_s3_options(
     channels: &[NamedChannelOrUrl],
     multichannels: &MultiChannels,
 ) -> HashMap<String, pixi_config::S3Options> {
-    // only take s3 options in manifest if they are used in the default
-    // channels, directly or through a multichannel
     let s3_buckets = channels
         .iter()
         .flat_map(|channel| match channel {
-            NamedChannelOrUrl::Name(name) if let Some(members) = multichannels.get(name) => {
-                members.to_vec()
-            }
-            _ => vec![channel.clone()],
+            NamedChannelOrUrl::Name(name) => multichannels.get(name).unwrap_or_default(),
+            _ => std::slice::from_ref(channel),
         })
         .filter_map(|channel| match channel {
             NamedChannelOrUrl::Name(_) => None,

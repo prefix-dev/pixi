@@ -62,7 +62,6 @@ mod installed_source_hints;
 mod instantiate_backend_key;
 mod instantiate_tool_env;
 pub mod keys;
-mod multichannel;
 pub mod offline;
 pub mod reporter;
 mod resolved_backend_command;
@@ -125,7 +124,6 @@ pub use instantiate_backend_key::{
 };
 pub use instantiate_tool_env::{InstantiateToolEnvironmentError, InstantiateToolEnvironmentSpec};
 pub use keys::SourceMetadata;
-pub use multichannel::{MultiChannelUrls, split_channels};
 pub use pixi_build_types::procedures::conda_build_v1::{
     CondaCompressionLevel, CondaPackageFormat, NamedCompressionLevel,
 };
