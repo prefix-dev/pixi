@@ -625,6 +625,18 @@ impl<'a> PyPIEnvironmentUpdater<'a> {
                 .filter_map(|record| record.index_url.as_ref().map(|url| url.as_str())),
         )?;
 
+        // Warn once per plan; direct URLs and local dependencies do not need an index.
+        if index_locations.proxy_routes().next().is_some()
+            && pypi_records.iter().any(|record| {
+                record.index_url.is_none()
+                    && matches!(&record.location, UrlOrPath::Url(url) if !utils::is_direct_url(url.scheme()))
+            })
+        {
+            tracing::warn!(
+                "locked registry packages without index information will be downloaded directly without a PyPI proxy; run `pixi lock` to update the lock file"
+            );
+        }
+
         let build_options =
             pypi_options_to_build_options(self.build_config.no_build, self.build_config.no_binary)?;
 

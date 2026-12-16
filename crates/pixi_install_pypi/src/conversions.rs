@@ -22,12 +22,8 @@ use crate::InstallablePypiRecord;
 
 use super::utils::{is_direct_url, strip_direct_scheme};
 
-/// Recover the index of a legacy record only when a single proxy can route it.
-fn index_url_from_lock(
-    index: Option<&Url>,
-    artifact: &Url,
-    indexes: &IndexLocations,
-) -> Option<IndexUrl> {
+/// Only proxy records with an explicitly stored index.
+fn index_url_from_lock(index: Option<&Url>, indexes: &IndexLocations) -> Option<IndexUrl> {
     // Keep the original PyPI fallback when there are no active proxies.
     if index.is_some() || indexes.proxy_routes().next().is_none() {
         let url = index.unwrap_or(&consts::DEFAULT_PYPI_INDEX_URL);
@@ -36,17 +32,8 @@ fn index_url_from_lock(
         )));
     }
 
-    // Let uv check the canonical prefix. Unmatched or ambiguous URLs are fetched directly.
-    let location = CanonicalFileLocation::from_lockfile(UrlString::from(
-        uv_redacted::SafeUrl::from_url(artifact.clone()),
-    ));
-    let mut matches = indexes.fetch_indexes().filter(|index| {
-        indexes
-            .proxy_route_for(index.url())
-            .is_some_and(|route| route.artifact_url_for_request(&location).is_ok())
-    });
-    let first = matches.next()?;
-    matches.next().is_none().then(|| first.url().clone())
+    // Legacy records lack the upstream identity required for safe proxy routing.
+    None
 }
 
 /// Converts our locked data to a file
@@ -108,7 +95,7 @@ pub fn convert_to_dist(
     // Direct dependencies never participate in index routing.
     let index = match &record.location {
         UrlOrPath::Url(url) if !is_direct_url(url.scheme()) => {
-            index_url_from_lock(record.index_url.as_ref(), url, indexes)
+            index_url_from_lock(record.index_url.as_ref(), indexes)
         }
         _ => None,
     };

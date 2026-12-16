@@ -30,7 +30,7 @@ impl RequiredDists {
     /// # Arguments
     /// * `packages` - The PyPI package data to convert
     /// * `lock_file_dir` - Directory containing the lock file for resolving relative paths
-    /// * `indexes` - Active routes for records without a stored index
+    /// * `indexes` - Active proxy routes; records without a stored index bypass them
     ///
     /// # Returns
     /// A RequiredDists instance or an error if conversion fails

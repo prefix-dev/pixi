@@ -491,6 +491,9 @@ You can configure multiple proxies in the same `config.toml`.
 - Project-level proxies override global proxies for the same upstream. Other proxies are preserved.
 Configure credentials for the mirror separately from the upstream.
 
+When proxies are active but a locked registry package has no stored index, Pixi downloads it directly from its locked URL and emits a warning instead of using a proxy.
+Run `pixi lock` to update the lock file with index information before installing through a proxy.
+
 Each proxy accepts the following optional request settings.
 
 | Setting | Behavior |
