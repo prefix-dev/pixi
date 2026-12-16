@@ -3,18 +3,20 @@ use std::str::FromStr;
 use indexmap::IndexMap;
 
 use clap::Parser;
-use miette::Report;
 use rattler_conda_types::{MatchSpec, NamedChannelOrUrl, Subdir};
 
 use crate::cli_interface::cli_global_context;
 use crate::global::{
-    EnvironmentAction, eventual_environment_channels, global_specs::GlobalSpecs,
-    report_failed_environment, report_failed_environments,
+    EnvironmentAction, GlobalCommandError, eventual_environment_channels,
+    global_specs::GlobalSpecs, report_failed_environment, report_failed_environments,
 };
 use pixi_api::global::{EnvironmentName, GlobalSpec, InstallOptions, Mapping, Project};
 use pixi_config::{self, Config, ConfigCli};
 
-/// Installs the defined packages in a globally accessible location and exposes their command line applications.
+/// Install packages globally and expose their executables.
+///
+/// By default, each package is installed into its own global environment named after the package.
+/// Use `--environment` to install several packages into one environment.
 ///
 /// Example:
 ///
@@ -77,7 +79,7 @@ pub struct Args {
     pub backend_override: Option<pixi_build_frontend::BackendOverride>,
 }
 
-pub async fn execute(args: Args) -> miette::Result<()> {
+pub(crate) async fn execute(args: Args) -> Result<(), GlobalCommandError> {
     let config = Config::try_with_cli_config(&args.config)?;
 
     // Load the global config and ensure
@@ -122,11 +124,11 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     };
 
     if !args.expose.is_empty() && env_to_specs.len() != 1 {
-        miette::bail!("Can't add exposed mappings with `--exposed` for more than one environment");
+        return Err(GlobalCommandError::ExposeForSeveralEnvironments);
     }
 
     if !args.with.is_empty() && env_to_specs.len() != 1 {
-        miette::bail!("Can't add packages with `--with` for more than one environment");
+        return Err(GlobalCommandError::WithForSeveralEnvironments);
     }
 
     let options = InstallOptions {
@@ -139,7 +141,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     };
 
     let mut context = cli_global_context(project_original);
-    let mut errors: Vec<(EnvironmentName, Report)> = Vec::new();
+    let mut errors: Vec<(EnvironmentName, GlobalCommandError)> = Vec::new();
     // Convert the packages into named global specs
 
     for (env_name, specs) in &env_to_specs {

@@ -15,13 +15,13 @@
 {%- set cmake_args = [
     env("CMAKE_ARGS"),
     "-GNinja",
-    "-S \"" ~ source_dir ~ "\"",
+    "-S " ~ (source_dir | quote_literal),
     "-DCMAKE_BUILD_TYPE=Release",
     "-DCMAKE_INSTALL_PREFIX=\"" ~ library_prefix ~ "\"",
     "-DCMAKE_EXPORT_COMPILE_COMMANDS=ON",
     "-DBUILD_SHARED_LIBS=ON",
     python_arg,
-] + extra_args
+] + (extra_args | map("quote_arg") | list)
 -%}
 
 {#- Output version information -#}

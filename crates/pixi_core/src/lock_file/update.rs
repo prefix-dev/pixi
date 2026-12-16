@@ -2204,7 +2204,8 @@ impl<'p> UpdateContextBuilder<'p> {
         let project = self.project;
         let package_cache = match self.package_cache {
             Some(package_cache) => package_cache,
-            None => PackageCache::new(
+            None => PackageCache::from_package_cache_config(
+                &project.config().package_cache,
                 project
                     .config()
                     .cache_dir_for(pixi_config::CacheKind::CondaPackages)?,
@@ -2996,7 +2997,7 @@ impl<'p> UpdateContext<'p> {
                     subdir: pixi_platform.subdir(),
                     virtual_packages: records
                         .iter()
-                        .map(pixi_manifest::platform::format_virtual_package)
+                        .map(pixi_manifest::platform::format_locked_virtual_package)
                         .collect(),
                 })
             })

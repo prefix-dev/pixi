@@ -95,14 +95,18 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             let feature_name = FeatureName::environment(environment_arg);
             match manifest.feature(&feature_name) {
                 Some(feature) => Vec::from([feature.clone()]),
-                None if manifest.environment(environment_arg).is_some() => miette::bail!(
-                    "the environment {} does not define any content inline",
-                    environment_arg.fancy_display()
-                ),
-                None => miette::bail!(
-                    "could not find an environment named {}",
-                    environment_arg.fancy_display()
-                ),
+                None if manifest.environment(environment_arg).is_some() => {
+                    miette::bail!(
+                        "the environment {} does not define any content inline",
+                        environment_arg.fancy_display()
+                    );
+                }
+                None => {
+                    miette::bail!(
+                        "could not find an environment named {}",
+                        environment_arg.fancy_display()
+                    );
+                }
             }
         } else if let Some(feature_arg) = &args.specs.feature {
             // Ensure that the given feature exists
@@ -110,7 +114,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                 miette::bail!(
                     "could not find a feature named {}",
                     feature_arg.fancy_display()
-                )
+                );
             };
             Vec::from([feature.clone()])
         } else {
@@ -238,7 +242,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                 let diff = update.lock_file_diff;
                 if !args.json {
                     if printed_any {
-                        println!();
+                        crate::shared::stdout::println("")?;
                     }
                     diff.print()
                         .into_diagnostic()
@@ -285,7 +289,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             let json_diff =
                 LockFileJsonDiff::new(Some(workspace.workspace().named_environments()), diff);
             let json = serde_json::to_string_pretty(&json_diff).expect("failed to convert to json");
-            println!("{json}");
+            crate::shared::stdout::println(json)?;
             // Revert changes after computing the diff in dry-run mode.
             let _ = workspace.revert().await.into_diagnostic()?;
         } else {
@@ -299,7 +303,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             let diff = LockFileDiff::from_lock_files(&original_lock_file, &updated_lock_file);
             let json_diff = LockFileJsonDiff::new(Some(saved_workspace.named_environments()), diff);
             let json = serde_json::to_string_pretty(&json_diff).expect("failed to convert to json");
-            println!("{json}");
+            crate::shared::stdout::println(json)?;
         }
         return Ok(());
     }

@@ -6,6 +6,11 @@ use url::Url;
 /// An internal type that supports converting a source dependency into a valid
 /// URL and back.
 ///
+/// The location is stored as `application/x-www-form-urlencoded` pairs in the
+/// path, such as `source:///git=https%3A%2F%2F...&rev=1234`. It lives in the
+/// path rather than the query because a match spec drops the query string of
+/// its `url` when it is rendered.
+///
 /// This type is only used internally, it is not serialized. Therefore,
 /// stability of how the URL is encoded is not important.
 pub(crate) struct EncodedSourceSpecUrl(Url);
@@ -28,7 +33,9 @@ impl From<EncodedSourceSpecUrl> for SourcePackageSpec {
     fn from(value: EncodedSourceSpecUrl) -> Self {
         let url = value.0;
         assert_eq!(url.scheme(), "source", "URL must be a file URL");
-        let mut pairs: HashMap<_, _> = url.query_pairs().collect();
+        let mut encoded = Url::from_str("source://").expect("must be a valid URL");
+        encoded.set_query(url.path().strip_prefix('/'));
+        let mut pairs: HashMap<_, _> = encoded.query_pairs().collect();
         if let Some(path) = pairs.remove("path") {
             pixi_build_types::PathSpec {
                 path: path.into_owned(),
@@ -120,6 +127,9 @@ impl From<SourcePackageSpec> for EncodedSourceSpecUrl {
             }
         };
         drop(query_pairs);
+        let pairs = url.query().unwrap_or_default().to_owned();
+        url.set_query(None);
+        url.set_path(&format!("/{pairs}"));
         Self(url)
     }
 }

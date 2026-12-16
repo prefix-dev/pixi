@@ -79,6 +79,7 @@ You can customize the R backend behavior using the `[package.build.config]` sect
 - **Target Merge Behavior**: `Overwrite` - Platform-specific args completely replace base args
 
 Extra arguments to pass to `R CMD INSTALL`.
+Each entry is quoted and passed to `R CMD INSTALL` as a single argument, so write each flag as its own entry; environment variables such as `$PREFIX` (or `%PREFIX%` on Windows) are still expanded.
 
 ```toml
 [package.build.config]

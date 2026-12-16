@@ -121,16 +121,19 @@ pub trait GenerateRecipe {
         Vec::new()
     }
 
-    /// Returns "default" variants for the given host platform. This allows
-    /// backends to set some default variant configuration that can be
-    /// completely overwritten by the user.
+    /// Returns "default" variants for the given host platform, backend
+    /// configuration and channels. This allows backends to set some default
+    /// variant configuration that can be completely overwritten by the user.
     ///
     /// This can be useful to change the default behavior of rattler-build with
     /// regard to compilers. But it also allows setting up default build
-    /// matrices.
+    /// matrices, or adding values derived from the configuration or channels
+    /// to the hash of the packages that use them.
     fn default_variants(
         &self,
+        _config: &Self::Config,
         _host_platform: Subdir,
+        _channels: &[ChannelUrl],
     ) -> miette::Result<BTreeMap<NormalizedKey, Vec<Variable>>> {
         Ok(BTreeMap::new())
     }

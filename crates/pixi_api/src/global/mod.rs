@@ -11,6 +11,11 @@ pub use list::{
 pub(crate) mod uninstall;
 pub use uninstall::UninstallError;
 
+pub(crate) mod update;
+pub use update::{
+    EnvironmentUpdates, InstallUpdateError, PackageUpdate, UpdateError, UpdateResult,
+};
+
 pub(crate) mod utils;
 pub use utils::{eventual_environment_channels, revert_environment_after_error};
 

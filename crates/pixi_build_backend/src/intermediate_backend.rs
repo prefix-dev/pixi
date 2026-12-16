@@ -262,9 +262,11 @@ where
             .map(|(_, target_config)| self.config.merge_with_target_config(target_config))
             .unwrap_or_else(|| Ok(self.config.clone()))?;
 
-        let mut variants = self
-            .generate_recipe
-            .default_variants(params.host_platform)?;
+        let mut variants = self.generate_recipe.default_variants(
+            &config,
+            params.host_platform,
+            &params.channels,
+        )?;
 
         // Construct a `VariantConfig` based on the input parameters. This is a
         // combination of defaults provided by the generator (lowest priority),

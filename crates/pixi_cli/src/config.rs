@@ -1,6 +1,6 @@
 use crate::cli_config::WorkspaceConfig;
 use clap::Parser;
-use miette::{IntoDiagnostic, WrapErr};
+use miette::{Diagnostic, IntoDiagnostic, WrapErr};
 use pixi_config;
 use pixi_config::{Config, ConfigError, GlobalConfigSource};
 use pixi_consts::consts;
@@ -11,11 +11,11 @@ use pixi_toml_edit::{insert_array_element, push_array_element, remove_entry, ups
 use rattler_conda_types::{ChannelUrl, NamedChannelOrUrl};
 use serde_json::Value as JsonValue;
 use std::{
-    io::Write,
     iter::once,
     path::{Path, PathBuf},
     str::FromStr,
 };
+use thiserror::Error;
 use toml_edit::{DocumentMut, Item, Key};
 
 #[derive(Parser, Debug)]
@@ -96,6 +96,10 @@ struct ListArgs {
     /// Output in JSON format
     #[arg(long)]
     json: bool,
+
+    /// Describe configuration options with their type, default, and a short explanation
+    #[arg(long)]
+    describe: bool,
 
     #[clap(flatten)]
     config_source: pixi_config::ConfigSourceCli,
@@ -232,7 +236,9 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         Subcommand::List(args) => {
             let config = load_config(&args.common, &args.config_source.source()).await?;
 
-            let out = if let Some(key) = args.key {
+            let out = if args.describe {
+                render_describe(&config, args.key.as_deref(), args.json)?
+            } else if let Some(key) = args.key {
                 let partial = partial_config(&config, &key)?;
                 if args.json {
                     serde_json::to_string_pretty(&partial).into_diagnostic()?
@@ -248,8 +254,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             if out.is_empty() {
                 eprintln!("Configuration not set");
             }
-            pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{out}"))
-                .into_diagnostic()?;
+            crate::shared::stdout::println(out)?;
         }
         Subcommand::Prepend(args) => {
             alter_config(
@@ -346,7 +351,7 @@ fn global_source_contains_path(source: &GlobalConfigSource, path: &Path) -> bool
     match source {
         GlobalConfigSource::Search => pixi_config::config_search_locations()
             .iter()
-            .any(|location| same_config_path(&location.path, path)),
+            .any(|location| same_config_path(location.path.as_path(), path)),
         GlobalConfigSource::File(source_path) => same_config_path(source_path, path),
         GlobalConfigSource::None => false,
     }
@@ -397,7 +402,10 @@ async fn determine_config_write_destination(
     }
 
     if common_args.system {
-        return Ok((pixi_config::config_path_system(), None));
+        return Ok((
+            pixi_config::config_path_system().as_path().to_path_buf(),
+            None,
+        ));
     }
 
     if common_args.shared {
@@ -938,6 +946,272 @@ fn resolve_parent_keys(doc: &TomlDocument, parents: &[&str]) -> Vec<String> {
     resolved
 }
 
+/// An error that occurs while rendering `pixi config list --describe`.
+#[derive(Debug, Error, Diagnostic)]
+enum DescribeError {
+    #[error("failed to parse the key '{key}'")]
+    InvalidKey {
+        key: String,
+        #[source]
+        source: toml_edit::TomlError,
+    },
+
+    #[error("unknown configuration key '{0}'")]
+    #[diagnostic(help("run `pixi config list --describe` to list every available key"))]
+    UnknownKey(String),
+
+    #[error(transparent)]
+    SerializeToml(#[from] toml_edit::ser::Error),
+
+    #[error(transparent)]
+    ParseToml(#[from] toml_edit::TomlError),
+
+    #[error(transparent)]
+    DeserializeToml(#[from] toml_edit::de::Error),
+
+    #[error(transparent)]
+    SerializeJson(#[from] serde_json::Error),
+}
+
+fn render_describe(
+    config: &Config,
+    key_filter: Option<&str>,
+    json: bool,
+) -> Result<String, DescribeError> {
+    let descriptions = config.describe_keys();
+    let doc = toml_edit::ser::to_string_pretty(config)?.parse::<toml_edit::DocumentMut>()?;
+    // A key with placeholder segments is listed once per configured name,
+    // e.g. once per bucket for `s3-options.<bucket>.region`. A placeholder
+    // with nothing configured is kept as-is, and the row has no value to show.
+    let as_listed = |opt: &'static pixi_config::ConfigOptionDescription| {
+        // The segments of each listed key, and whether each is a placeholder.
+        let mut paths: Vec<Vec<(String, bool)>> = vec![Vec::new()];
+        for segment in opt.key.split('.') {
+            let placeholder = segment.starts_with('<');
+            paths = paths
+                .into_iter()
+                .flat_map(|path| {
+                    let names: Vec<String> = if placeholder && path.iter().all(|(_, p)| !p) {
+                        let parents: Vec<String> = path.iter().map(|(s, _)| s.clone()).collect();
+                        lookup_path(doc.as_table(), &parents)
+                            .and_then(toml_edit::Item::as_table_like)
+                            .map(|table| table.iter().map(|(name, _)| name.to_string()).collect())
+                            .unwrap_or_default()
+                    } else {
+                        Vec::new()
+                    };
+                    if names.is_empty() {
+                        return vec![[path, vec![(segment.to_string(), placeholder)]].concat()];
+                    }
+                    names
+                        .into_iter()
+                        .map(|name| [path.clone(), vec![(name, false)]].concat())
+                        .collect()
+                })
+                .collect();
+        }
+        paths
+            .into_iter()
+            .map(|path| {
+                let display = path
+                    .iter()
+                    .map(|(segment, placeholder)| match placeholder {
+                        true => segment.clone(),
+                        false => Key::new(segment.as_str()).display_repr().into_owned(),
+                    })
+                    .collect::<Vec<_>>()
+                    .join(".");
+                let lookup = path
+                    .iter()
+                    .all(|(_, placeholder)| !placeholder)
+                    .then(|| path.into_iter().map(|(segment, _)| segment).collect());
+                (opt, display, lookup)
+            })
+            .collect::<Vec<_>>()
+    };
+
+    // Each selected option is paired with the name to display and the path to
+    // look its value up at. A filter like `s3-options.my-bucket.region` matches
+    // the `s3-options.<bucket>.region` option, like `pixi config list <key>`.
+    let selected: Vec<(
+        &pixi_config::ConfigOptionDescription,
+        String,
+        Option<Vec<String>>,
+    )> = if let Some(k) = key_filter {
+        if let Some(opt) = descriptions.iter().find(|opt| opt.key == k) {
+            // Keys copied from the listing, placeholders included, match as-is.
+            as_listed(opt)
+        } else {
+            let keys = Key::parse(k).map_err(|source| DescribeError::InvalidKey {
+                key: k.to_string(),
+                source,
+            })?;
+            let segments: Vec<&str> = keys.iter().map(Key::get).collect();
+            let key_path = segments.split_last().map(|(target, parents)| KeyPath {
+                parent_keys: parents.iter().map(|s| s.to_string()).collect(),
+                target_key: target.to_string(),
+            });
+            let matches: Vec<_> = descriptions
+                .iter()
+                .filter(|opt| {
+                    key_path
+                        .as_ref()
+                        .is_some_and(|key_path| is_known_key(&[opt.key], key_path))
+                })
+                .map(|opt| {
+                    // Look consent origins up by their normalized spelling,
+                    // like `partial_config` does.
+                    let path = key_path.as_ref().map(|key_path| {
+                        let target = key_path
+                            .consent_origin()
+                            .map(|origin| origin.as_str().to_string())
+                            .unwrap_or_else(|| key_path.target().to_string());
+                        key_path
+                            .parent_keys
+                            .iter()
+                            .cloned()
+                            .chain(once(target))
+                            .collect()
+                    });
+                    (opt, k.to_string(), path)
+                })
+                .collect();
+            if matches.is_empty() {
+                return Err(DescribeError::UnknownKey(k.to_string()));
+            }
+            matches
+        }
+    } else {
+        descriptions.iter().flat_map(as_listed).collect()
+    };
+
+    let lookup = |path: &Option<Vec<String>>| {
+        path.as_ref()
+            .and_then(|path| lookup_path(doc.as_table(), path))
+    };
+
+    if json {
+        // Go through TOML like `partial_config` does, so unset fields are
+        // dropped instead of showing up as nulls.
+        let json_doc: serde_json::Value = toml_edit::de::from_str(&doc.to_string())?;
+        let arr: Vec<serde_json::Value> = selected
+            .iter()
+            .map(|(opt, name, path)| {
+                let value = path
+                    .as_ref()
+                    .and_then(|path| {
+                        path.iter().try_fold(&json_doc, |value, segment| {
+                            key_spellings(segment)
+                                .iter()
+                                .find_map(|spelling| value.get(spelling))
+                        })
+                    })
+                    .cloned()
+                    .unwrap_or(serde_json::Value::Null);
+                serde_json::json!({
+                    "key": name,
+                    "description": opt.description,
+                    "type": opt.value_type,
+                    "default": opt.default,
+                    "value": value,
+                })
+            })
+            .collect();
+        return Ok(serde_json::to_string_pretty(&arr)?);
+    }
+
+    let mut out = String::new();
+    for (i, (opt, name, path)) in selected.iter().enumerate() {
+        if i > 0 {
+            out.push('\n');
+        }
+        out.push_str("# ");
+        out.push_str(opt.description);
+        out.push('\n');
+        out.push_str("# Type: ");
+        out.push_str(opt.value_type);
+        out.push('\n');
+        out.push_str("# Default: ");
+        out.push_str(opt.default);
+        out.push('\n');
+
+        match lookup(path).map(format_toml_value) {
+            Some(value) => {
+                out.push_str(name);
+                out.push_str(" = ");
+                out.push_str(&value);
+                out.push('\n');
+            }
+            None => {
+                out.push_str("# ");
+                out.push_str(name);
+                out.push_str(" = ");
+                out.push_str(opt.default);
+                out.push('\n');
+            }
+        }
+    }
+    // `config list` prints the output with a newline of its own.
+    out.pop();
+    Ok(out)
+}
+
+fn lookup_path<'a>(table: &'a toml_edit::Table, path: &[String]) -> Option<&'a toml_edit::Item> {
+    let get = |table: &'a dyn toml_edit::TableLike, segment: &str| {
+        key_spellings(segment)
+            .iter()
+            .find_map(|spelling| table.get(spelling))
+    };
+    let (first, rest) = path.split_first()?;
+    let mut item = get(table, first)?;
+    for part in rest {
+        item = get(item.as_table_like()?, part)?;
+    }
+    Some(item)
+}
+
+fn format_toml_value(item: &toml_edit::Item) -> String {
+    match item {
+        toml_edit::Item::Value(v) => v.to_string().trim().to_string(),
+        toml_edit::Item::Table(t) => table_to_inline(t).to_string().trim().to_string(),
+        toml_edit::Item::ArrayOfTables(arr) => {
+            let mut out = toml_edit::Array::new();
+            for t in arr {
+                out.push(table_to_inline(t));
+            }
+            out.to_string().trim().to_string()
+        }
+        toml_edit::Item::None => String::new(),
+    }
+}
+
+fn table_to_inline(table: &toml_edit::Table) -> toml_edit::InlineTable {
+    let mut inline = toml_edit::InlineTable::new();
+    for (k, v) in table.iter() {
+        if let Some(val) = item_to_value(v) {
+            inline.insert(k, val);
+        }
+    }
+    // Drop the decor copied from the source tables.
+    inline.fmt();
+    inline
+}
+
+fn item_to_value(item: &toml_edit::Item) -> Option<toml_edit::Value> {
+    match item {
+        toml_edit::Item::Value(v) => Some(v.clone()),
+        toml_edit::Item::Table(t) => Some(toml_edit::Value::InlineTable(table_to_inline(t))),
+        toml_edit::Item::ArrayOfTables(arr) => {
+            let mut out = toml_edit::Array::new();
+            for t in arr {
+                out.push(table_to_inline(t));
+            }
+            Some(toml_edit::Value::Array(out))
+        }
+        toml_edit::Item::None => None,
+    }
+}
+
 /// Extract the selected value, wrapped in its parent tables.
 fn partial_config(config: &Config, key: &str) -> miette::Result<JsonValue> {
     let key_path = KeyPath::parse(key)?;
@@ -1226,6 +1500,49 @@ mod tests {
         );
         assert!(!context.read_config().contains("secret"));
         assert!(!context.read_config().contains("/t/token/"));
+    }
+
+    #[tokio::test]
+    async fn package_cache_edits_preserve_sibling_settings() {
+        let mut context = TestContext::setup(Some("[package-cache]\nvalidation = \"full\"\n"));
+        context.common_args.shared = true;
+        alter_config(
+            &context.common_args,
+            "package-cache.layers",
+            Some("[]".into()),
+            AlterMode::Set,
+        )
+        .await
+        .unwrap();
+        insta::assert_snapshot!(context.read_config(), @r#"
+        [package-cache]
+        validation = "full"
+        layers = []
+        "#);
+        let original = context.read_config();
+        assert!(
+            alter_config(
+                &context.common_args,
+                "package-cache",
+                Some(r#"{"layers":[{"path":"relative"}]}"#.into()),
+                AlterMode::Set
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(context.read_config(), original);
+        alter_config(
+            &context.common_args,
+            "package-cache.layers",
+            None,
+            AlterMode::Unset,
+        )
+        .await
+        .unwrap();
+        insta::assert_snapshot!(context.read_config(), @r#"
+        [package-cache]
+        validation = "full"
+        "#);
     }
 
     #[tokio::test]
@@ -1810,6 +2127,7 @@ mod tests {
         execute_subcommand(Subcommand::List(ListArgs {
             key: None,
             json: false,
+            describe: false,
             common: test_context.common_args,
             config_source: pixi_config::ConfigSourceCli::default(),
         }))

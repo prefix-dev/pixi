@@ -39,9 +39,9 @@ pub async fn execute(_args: Args) -> miette::Result<()> {
 
     // Printed to stdout so the install scripts can capture it and only show it
     // when the command succeeded.
-    println!(
+    crate::shared::stdout::println(format_args!(
         "Sending an anonymous installation ping to prefix.dev (version, OS, arch). {OPT_OUT_HINT}"
-    );
+    ))?;
     mark_notice_shown();
 
     let client = build_reqwest_clients(None, None)?.1;

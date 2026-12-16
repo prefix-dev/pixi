@@ -5,6 +5,132 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+### [0.87.0] - 2026-12-14
+#### ✨ Highlights
+
+This release adds a `--describe` flag to `pixi config list` for programmatic inspection of one's
+Pixi configuration, and a new [`package-cache` configuration table](https://pixi.prefix.dev/dev/reference/pixi_configuration/#package-cache),
+enabling support for layered caches which can be useful on multi-user systems,
+as described in [the Pixi on distributed clusters docs](https://pixi.prefix.dev/dev/advanced/distributed_clusters/#reuse-a-shared-read-only-package-cache).
+
+It also fixes many bugs, including an unintentional breaking change to the v7 lock file format which
+made lock files written by a newer version of Pixi unusable by older versions,
+and a license file globbing crash in pixi-build.
+
+
+#### Features
+
+- config: Add `--describe` flag to `pixi config list` by @ZachFlint in [#7160](https://github.com/prefix-dev/pixi/pull/7160)
+- global: Add update and update check to pixi_api by @haecker-felix in [#7662](https://github.com/prefix-dev/pixi/pull/7662)
+- Use configured conda package cache layers by @Hofer-Julian in [#7694](https://github.com/prefix-dev/pixi/pull/7694)
+
+
+#### Fixes
+
+- tls: Let reqwest use the platform verifier in system mode instead of passing system roots by @jpfeuffer in [#7511](https://github.com/prefix-dev/pixi/pull/7511)
+- pixi-build-ros: CMake policy minimum 3.5 in the Windows catkin script by @Tobias-Fischer in [#7660](https://github.com/prefix-dev/pixi/pull/7660)
+- build: Fix globbed license-files by @lucascolley in [#7661](https://github.com/prefix-dev/pixi/pull/7661)
+- pixi-build-ros: Encode sibling source URLs with the shared encoder by @ruben-arts in [#7664](https://github.com/prefix-dev/pixi/pull/7664)
+- cli: Handle stdout write failures in the remaining commands by @lucascolley in [#7653](https://github.com/prefix-dev/pixi/pull/7653)
+- Don't warn when detector lookup cannot read repodata by @wolfv in [#7666](https://github.com/prefix-dev/pixi/pull/7666)
+- Support RISC-V in `pixi self-update` by @wolfv in [#7668](https://github.com/prefix-dev/pixi/pull/7668)
+- Reject relative cache directory overrides by @Hofer-Julian in [#7692](https://github.com/prefix-dev/pixi/pull/7692)
+- pixi-build-ros: Cross compilation with msgs because of numpy by @Timple in [#7705](https://github.com/prefix-dev/pixi/pull/7705)
+- Avoid repeated CUDA probes during virtual package detection by @Hofer-Julian in [#7695](https://github.com/prefix-dev/pixi/pull/7695)
+- Preserve the explicit __unix build in v7 lock files by @Hofer-Julian in [#7696](https://github.com/prefix-dev/pixi/pull/7696)
+- pixi-build-ros: Include the ROS distro in the package hash by @ruben-arts in [#7707](https://github.com/prefix-dev/pixi/pull/7707)
+- Configure the trusted publishing client by @Hofer-Julian in [#7674](https://github.com/prefix-dev/pixi/pull/7674)
+
+
+#### Documentation
+
+- Describe admin-setup for distributed clusters and mention caveat regarding global installs by @johanneskoester in [#7615](https://github.com/prefix-dev/pixi/pull/7615)
+
+
+#### Maintenance
+
+- cli: Type the remaining workspace errors by @lucascolley in [#7667](https://github.com/prefix-dev/pixi/pull/7667)
+- api: Type the global update error source by @lucascolley in [#7672](https://github.com/prefix-dev/pixi/pull/7672)
+- cli: Type the global and exclude-newer errors by @lucascolley in [#7669](https://github.com/prefix-dev/pixi/pull/7669)
+- task: Run resolved task steps through a new `pixi_task_runner` crate by @ruben-arts in [#7673](https://github.com/prefix-dev/pixi/pull/7673)
+- release: Bump `pixi-build-ros` by @ruben-arts in [#7678](https://github.com/prefix-dev/pixi/pull/7678)
+- task: Resolve tasks from the manifest in a new `pixi_task_resolve` crate by @ruben-arts in [#7690](https://github.com/prefix-dev/pixi/pull/7690)
+- Update rattler and rattler-build crates by @Hofer-Julian in [#7693](https://github.com/prefix-dev/pixi/pull/7693)
+- pixi-build-ros: Cross-compile a message package by @ruben-arts in [#7706](https://github.com/prefix-dev/pixi/pull/7706)
+- release: Bump backend versions by @ruben-arts in [#7708](https://github.com/prefix-dev/pixi/pull/7708)
+
+
+#### New Contributors
+* @jpfeuffer made their first contribution in [#7511](https://github.com/prefix-dev/pixi/pull/7511)
+
+### [0.86.0] - 2026-12-03
+
+#### 🔒 Security
+
+This release includes a fix to address a vulnerability on Windows where Pixi would read system configuration owned by a non-administrator.
+All users working on Windows systems where standard users can write to the system configuration while being untrusted by other users
+are encouraged to upgrade immediately.
+
+#### ✨ Highlights
+
+`pixi lock` has gained a new `--with-constraint` option, allowing you to enforce certain constraints while making only minimal
+changes to the lock file. https://pixi.prefix.dev/dev/security/#3-respond-to-advisories-with-constraints-and-overrides describes
+how this can be useful for responding to known vulnerabilities in specific dependency versions. 
+A corresponding `--with-pypi-constraint` option has also been added.
+
+`pixi workspace channel` has gained a new `prepend` subcommand, addressing the common use-case of adding a channel which should
+have top priority.
+
+#### ⚠️ Breaking changes
+
+Entries for the `--extra-args` configuration option of the pixi-build backends are now quoted and passed to the underlying build tool
+as single arguments, to avoid classes of unintended behaviour where one entry is interpreted as multiple arguments (or a new command entirely).
+You may need to rewrite existing `--extra-args` entries to match this format.
+
+#### Features
+
+- pixi-build-ros: RoboStack's rosdep mappings per distribution, one lookup shared with RoboStack by @Tobias-Fischer in [#7533](https://github.com/prefix-dev/pixi/pull/7533)
+- cli: Add `--with-constraint` option to `pixi lock` by @pavelzw in [#7464](https://github.com/prefix-dev/pixi/pull/7464)
+- Add PyPI constraints to the manifest and `pixi lock` by @pavelzw in [#7494](https://github.com/prefix-dev/pixi/pull/7494)
+- pixi-build-ros: Build with RoboStack's build scripts by @Tobias-Fischer in [#7540](https://github.com/prefix-dev/pixi/pull/7540)
+- Add `pixi workspace channel prepend` by @Hofer-Julian in [#7575](https://github.com/prefix-dev/pixi/pull/7575)
+- pixi-build-ros: Make requirements by RoboStack's rules by @Tobias-Fischer in [#7541](https://github.com/prefix-dev/pixi/pull/7541)
+- pixi-build-ros: Also build RoboStack's `ros-<distro>-` compatibility alias by @ruben-arts in [#7610](https://github.com/prefix-dev/pixi/pull/7610)
+
+
+#### Fixes
+
+- Support Linux ARM64 PGO training by @Hofer-Julian in [#7613](https://github.com/prefix-dev/pixi/pull/7613)
+- build: Treat same-source outputs a dev output depends on as dev by @EzraBrooks in [#7401](https://github.com/prefix-dev/pixi/pull/7401)
+- installation: Retry transient download failures by @pavelzw in [#7617](https://github.com/prefix-dev/pixi/pull/7617)
+- cli: Reject platforms the environment lacks in list and tree by @lucascolley in [#7631](https://github.com/prefix-dev/pixi/pull/7631)
+- tls: Don't warn about an empty `SSL_CERT_DIR` by @lucascolley in [#7636](https://github.com/prefix-dev/pixi/pull/7636)
+- cli: Report stdout write failures from `pixi workspace platform list` by @lucascolley in [#7648](https://github.com/prefix-dev/pixi/pull/7648)
+- manifest: Reject platform edits that rename onto a declared platform by @lucascolley in [#7647](https://github.com/prefix-dev/pixi/pull/7647)
+- build: Quote paths and extra arguments in generated build scripts by @baszalmstra in [#7654](https://github.com/prefix-dev/pixi/pull/7654)
+
+
+#### Documentation
+
+- Describe on-the-fly installation for cluster systems by @johanneskoester in [#7571](https://github.com/prefix-dev/pixi/pull/7571)
+- cli: Improve subcommand descriptions by @timhoffm in [#7618](https://github.com/prefix-dev/pixi/pull/7618)
+
+
+#### Maintenance
+
+- Bump rust to 1.100.0 by @lucascolley in [#7621](https://github.com/prefix-dev/pixi/pull/7621)
+- api: Type the list, search and reinstall errors by @lucascolley in [#7620](https://github.com/prefix-dev/pixi/pull/7620)
+- Forbid building reports in library crates by @lucascolley in [#7622](https://github.com/prefix-dev/pixi/pull/7622)
+- workspace export: Type the errors by @lucascolley in [#7633](https://github.com/prefix-dev/pixi/pull/7633)
+- cli: Type the `tree` and `list` errors by @lucascolley in [#7632](https://github.com/prefix-dev/pixi/pull/7632)
+- workspace platform: Type the errors by @lucascolley in [#7634](https://github.com/prefix-dev/pixi/pull/7634)
+- Mint the Pixi upgrade token with octo-sts by @pavelzw in [#7649](https://github.com/prefix-dev/pixi/pull/7649)
+- Bump rattler and rattler-build crates by @baszalmstra in [#7652](https://github.com/prefix-dev/pixi/pull/7652)
+
+
+#### New Contributors
+* @johanneskoester made their first contribution in [#7571](https://github.com/prefix-dev/pixi/pull/7571)
+
 ### [0.85.0] - 2026-11-24
 #### ✨ Highlights
 

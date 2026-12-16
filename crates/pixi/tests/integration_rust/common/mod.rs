@@ -30,6 +30,7 @@ use pixi_cli::{
     update, workspace,
 };
 use pixi_consts::consts;
+use pixi_core::lock_file::UpdatePrefixError;
 use pixi_core::{
     InstallFilter, UpdateLockFileOptions, Workspace,
     lock_file::{ReinstallPackages, UpdateMode},
@@ -37,8 +38,9 @@ use pixi_core::{
 use pixi_manifest::{EnvironmentName, FeatureName};
 use pixi_progress::global_multi_progress;
 use pixi_task::{
-    ExecutableTask, PreferExecutable, RunOutput, SearchEnvironments, TaskExecutionError, TaskGraph,
-    TaskGraphError, TaskName, get_task_env,
+    ExecutableTask, ManifestEnvironment, PreferExecutable, RunOutput, SearchEnvironments,
+    TaskExecutionError, TaskGraph, TaskGraphError, TaskName, WorkspacePlatformResolver,
+    get_task_env,
 };
 use rattler_conda_types::{MatchSpec, ParseStrictness::Lenient, Subdir};
 use rattler_lock::{CondaSourceData, LockFile, LockedPackage, UrlOrPath};
@@ -599,6 +601,21 @@ impl PixiControl {
         }
     }
 
+    fn channel_args(&self) -> workspace::channel::ChannelArgs {
+        workspace::channel::ChannelArgs {
+            channel: vec![],
+            no_install_config: NoInstallConfig { no_install: true },
+            lock_file_update_config: LockFileUpdateConfig {
+                no_lock_file_update: false,
+                lock_file_usage: LockFileUsageConfig::default(),
+            },
+            config: self.config_cli(),
+            feature: None,
+            environment: None,
+            priority: None,
+        }
+    }
+
     /// Add a new channel to the project.
     pub fn project_channel_add(&self) -> ProjectChannelAddBuilder {
         ProjectChannelAddBuilder {
@@ -609,17 +626,8 @@ impl PixiControl {
                 },
                 script: None,
             },
-            args: workspace::channel::AddRemoveArgs {
-                channel: vec![],
-                no_install_config: NoInstallConfig { no_install: true },
-                lock_file_update_config: LockFileUpdateConfig {
-                    no_lock_file_update: false,
-                    lock_file_usage: LockFileUsageConfig::default(),
-                },
-                config: self.config_cli(),
-                feature: None,
-                environment: None,
-                priority: None,
+            args: workspace::channel::AddArgs {
+                args: self.channel_args(),
                 prepend: false,
             },
         }
@@ -635,19 +643,7 @@ impl PixiControl {
                 },
                 script: None,
             },
-            args: workspace::channel::AddRemoveArgs {
-                channel: vec![],
-                no_install_config: NoInstallConfig { no_install: true },
-                lock_file_update_config: LockFileUpdateConfig {
-                    no_lock_file_update: false,
-                    lock_file_usage: LockFileUsageConfig::default(),
-                },
-                config: self.config_cli(),
-                feature: None,
-                environment: None,
-                priority: None,
-                prepend: false,
-            },
+            args: self.channel_args(),
         }
     }
 
@@ -700,11 +696,14 @@ impl PixiControl {
             .0;
 
         lock_file.set_explicit_target_platform(args.platform.clone());
-        let mut search_env = SearchEnvironments::from_opt_env(
-            &project,
-            explicit_environment.clone(),
+        let mut search_env = SearchEnvironments::new(
+            &project.workspace,
+            explicit_environment.as_ref().map(|environment| {
+                ManifestEnvironment::named(&project.workspace, environment.name())
+                    .expect("the environment comes from this manifest")
+            }),
             args.platform.clone(),
-            async |environment| {
+            WorkspacePlatformResolver::new(&project, async |environment| {
                 lock_file
                     .resolve_platform(
                         environment,
@@ -716,10 +715,9 @@ impl PixiControl {
                         UpdateMode::Revalidate,
                     )
                     .await
-            },
+            }),
         );
         let task_graph = TaskGraph::from_cmd_args(
-            &project,
             &mut search_env,
             args.task,
             false,
@@ -734,13 +732,18 @@ impl PixiControl {
         .map_err(RunError::TaskGraphError)?;
 
         // Iterate over all tasks in the graph and execute them.
-        let platforms = search_env.into_platforms();
+        let platforms = search_env.into_resolver().into_platforms();
         let mut task_envs = std::collections::HashMap::new();
         let mut result = RunOutput::default();
         for task_id in task_graph.topological_order() {
             let resolved = &platforms[task_graph[task_id].run_environment.name()];
-            let task =
-                ExecutableTask::from_task_graph(&task_graph, task_id, None, resolved.platform());
+            let task = ExecutableTask::from_task_graph(
+                &project,
+                &task_graph,
+                task_id,
+                None,
+                resolved.platform(),
+            );
             if !task.task().is_executable() {
                 continue;
             }
@@ -1026,7 +1029,7 @@ impl IntoMatchSpec for MatchSpec {
 #[derive(Error, Debug, Diagnostic)]
 enum RunError {
     #[error(transparent)]
-    TaskGraphError(#[from] TaskGraphError),
+    TaskGraphError(#[from] TaskGraphError<UpdatePrefixError>),
     #[error(transparent)]
     ExecutionError(#[from] TaskExecutionError),
     #[error("the task executed with a non-zero exit code {0}")]

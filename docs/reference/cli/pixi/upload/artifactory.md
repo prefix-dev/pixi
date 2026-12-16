@@ -31,6 +31,9 @@ pixi upload artifactory [OPTIONS] --url <URL> --channel <CHANNELS>
 - <a id="arg---token" href="#arg---token">`--token (-t) <TOKEN>`</a>
 :  Your Artifactory token for bearer authentication
 <br>**env**: `ARTIFACTORY_TOKEN`
+- <a id="arg---skip-existing" href="#arg---skip-existing">`--skip-existing (-s)`</a>
+:  Skip upload if package already exists
+<br>**env**: `ARTIFACTORY_SKIP_EXISTING`
 
 ## Description
 Options for uploading to an Artifactory channel.

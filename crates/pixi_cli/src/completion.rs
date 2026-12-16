@@ -2,10 +2,8 @@ use crate::Args as CommandArgs;
 use clap::{Arg, Command, CommandFactory, Parser, ValueEnum};
 use clap_complete::{Generator, shells};
 use clap_complete_nushell::Nushell;
-use miette::IntoDiagnostic;
 use regex::{Captures, Regex};
 use std::collections::HashMap;
-use std::io::Write;
 use std::iter;
 use std::sync::LazyLock;
 
@@ -108,9 +106,7 @@ pub fn execute(args: Args) -> miette::Result<()> {
     };
 
     // Write the result to the standard output
-    std::io::stdout()
-        .write_all(script.as_bytes())
-        .into_diagnostic()?;
+    crate::shared::stdout::print(&script)?;
 
     Ok(())
 }

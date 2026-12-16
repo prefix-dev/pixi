@@ -5,7 +5,13 @@ channels = [
   "https://prefix.dev/robostack-humble",
 ]
 exclude-newer = "7d"
-platforms = ["osx-arm64", "linux-64", "win-64", "linux-aarch64"]
+# RoboStack's ROS 2 packages are built for macOS 14
+platforms = [
+  { subdir = "osx-arm64", macos = "14.0" },
+  "linux-64",
+  "win-64",
+  "linux-aarch64",
+]
 preview = ["pixi-build"]
 
 # libc++ 23 dropped `std::wstring_convert`, which robostack-humble's
@@ -13,10 +19,6 @@ preview = ["pixi-build"]
 [workspace.target.osx.build-variants]
 c_compiler_version = ["22"]
 cxx_compiler_version = ["22"]
-
-# RoboStack's ROS 2 packages are built for macOS 14
-[system-requirements]
-macos = "14.0"
 
 [tasks]
 navigator = "ros2 run navigator navigator"

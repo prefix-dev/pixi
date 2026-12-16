@@ -2,7 +2,7 @@
 authors = ["pixi contributors <hi@prefix.dev>"]
 description = "Documentation binary that is used to generate documentation for pixi"
 edition = "2021"
-homepage = "https://github.com/prefix-dev/pixi"
+homepage = "https://pixi.prefix.dev"
 license = "BSD-3-Clause"
 name = "pixi_docs"
 readme = "README.md"

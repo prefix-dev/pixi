@@ -1,4 +1,5 @@
 use minijinja::Environment;
+use pixi_build_backend::shell_quote::Shell;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -20,16 +21,21 @@ pub struct BuildScriptContext {
 }
 
 impl BuildScriptContext {
-    pub fn render(&self) -> String {
-        let env = Environment::new();
-        let template = env
-            .template_from_str(include_str!("build_script.j2"))
-            .unwrap();
-        template
-            .render(minijinja::value::Serde(self))
-            .unwrap()
+    /// Renders the script, failing when an argument cannot be quoted for
+    /// the build platform's shell.
+    pub fn render(&self) -> Result<String, minijinja::Error> {
+        let mut env = Environment::new();
+        if self.is_bash {
+            Shell::Bash
+        } else {
+            Shell::CmdExe
+        }
+        .add_filters(&mut env);
+        let template = env.template_from_str(include_str!("build_script.j2"))?;
+        Ok(template
+            .render(minijinja::value::Serde(self))?
             .trim()
-            .to_string()
+            .to_string())
     }
 }
 
@@ -44,6 +50,7 @@ mod test {
             verbosity_flag,
         }
         .render()
+        .expect("the script renders")
     }
 
     #[test]
@@ -138,5 +145,36 @@ mod test {
 
         sccache --show-stats
         "###);
+    }
+
+    #[test]
+    fn test_cargo_arguments_are_quoted() {
+        let cargo_lines = [true, false]
+            .map(|is_bash| {
+                super::BuildScriptContext {
+                    source_dir: String::from(r#"/src/it's a "dir"; touch stray-file"#),
+                    extra_args: vec![
+                        String::from("--features"),
+                        String::from("a b"),
+                        String::from("--target-dir=$CARGO_TARGET"),
+                        String::from("--target-dir=%CARGO_TARGET%"),
+                        String::from("; touch stray-file"),
+                        String::from("`touch stray-file`"),
+                    ],
+                    has_sccache: false,
+                    is_bash,
+                    verbosity_flag: None,
+                }
+                .render()
+                .expect("the script renders")
+                .lines()
+                .filter(|line| line.contains(" install "))
+                .collect::<String>()
+            })
+            .join("\n");
+        insta::assert_snapshot!(cargo_lines, @r#"
+        "$BUILD_PREFIX/bin/cargo" install --locked --root "$PREFIX" --path "/src/it's a \"dir\"; touch stray-file" --target-dir target --no-track "--features" "a b" "--target-dir=$CARGO_TARGET" "--target-dir=%CARGO_TARGET%" "; touch stray-file" "\`touch stray-file\`" --force
+        "%BUILD_PREFIX%\\Library\\bin\\cargo" install --locked --root "%PREFIX%" --path "/src/it's a ""dir""; touch stray-file" --target-dir target --no-track "--features" "a b" "--target-dir=$CARGO_TARGET" "--target-dir=%CARGO_TARGET%" "; touch stray-file" "`touch stray-file`" --force
+        "#);
     }
 }

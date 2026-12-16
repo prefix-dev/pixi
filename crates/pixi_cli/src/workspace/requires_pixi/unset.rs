@@ -1,14 +1,16 @@
-use miette::IntoDiagnostic;
+use pixi_api::workspace::save;
 use pixi_core::Workspace;
 
-pub async fn execute(workspace: Workspace) -> miette::Result<()> {
+use super::RequiresPixiError;
+
+pub async fn execute(workspace: Workspace) -> Result<(), RequiresPixiError> {
     let mut workspace = workspace.modify()?;
 
     // Set the new workspace name
     workspace.manifest().set_requires_pixi(None)?;
 
     // Save workspace
-    workspace.save().await.into_diagnostic()?;
+    save(workspace).await?;
 
     // Report back to the user
     eprintln!(

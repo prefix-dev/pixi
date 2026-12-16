@@ -1,10 +1,9 @@
-use std::{io::Write, path::PathBuf};
+use std::path::PathBuf;
 
 use clap::{
     Parser,
     builder::{PossibleValuesParser, TypedValueParser},
 };
-use miette::IntoDiagnostic;
 use pixi_api::WorkspaceContext;
 use pixi_core::{Workspace, WorkspaceLocatorError};
 use pixi_manifest::KnownPreviewFlag;
@@ -13,6 +12,7 @@ use strum::VariantNames;
 use crate::{
     cli_config::WorkspaceConfig,
     cli_interface::{CliInterface, cli_workspace_context},
+    shared::stdout,
 };
 
 /// Commands to manage workspace preview flags.
@@ -105,9 +105,8 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         .await?),
         Command::List => {
             let workspace_ctx = cli_workspace_context(located?);
-            let mut stdout = std::io::stdout();
             for flag in workspace_ctx.preview_flags().await {
-                pixi_utils::io::ignore_broken_pipe(writeln!(stdout, "{flag}")).into_diagnostic()?;
+                stdout::println(flag)?;
             }
             Ok(())
         }
@@ -118,10 +117,12 @@ pub async fn execute(args: Args) -> miette::Result<()> {
 /// result has to be valid — so a manifest that fails to parse still yields
 /// its path, e.g. for `add pixi-build` to fix a `[package]` section that
 /// isn't allowed without the flag.
-fn manifest_path(located: Result<Workspace, WorkspaceLocatorError>) -> miette::Result<PathBuf> {
+fn manifest_path(
+    located: Result<Workspace, WorkspaceLocatorError>,
+) -> Result<PathBuf, WorkspaceLocatorError> {
     match located {
         Ok(workspace) => Ok(workspace.workspace.provenance.path.clone()),
         Err(WorkspaceLocatorError::Toml(err)) => Ok(PathBuf::from(err.source.name())),
-        Err(err) => Err(err.into()),
+        Err(err) => Err(err),
     }
 }

@@ -35,9 +35,12 @@
 //! re-bump an already-stamped parent's mtime via the kernel's "child
 //! created/modified ⇒ parent mtime updated" semantics.
 
-use std::path::Path;
+use std::{
+    fs::FileTimes,
+    path::Path,
+    time::{Duration, SystemTime, UNIX_EPOCH},
+};
 
-use filetime::FileTime;
 use fs_err as fs;
 
 /// Standard reproducible-builds env var. See
@@ -53,7 +56,7 @@ const MIN_SAFE_EPOCH: i64 = 315_532_800;
 /// `SOURCE_DATE_EPOCH`. Returns `None` when the variable is unset, empty,
 /// or unparsable. Otherwise the parsed value is clamped to 1980-01-01
 /// (the FAT/exFAT epoch floor) before being returned.
-pub fn reproducible_mtime() -> Option<FileTime> {
+pub fn reproducible_mtime() -> Option<SystemTime> {
     let raw = std::env::var(SOURCE_DATE_EPOCH).ok()?;
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -69,7 +72,7 @@ pub fn reproducible_mtime() -> Option<FileTime> {
             return None;
         }
     };
-    Some(FileTime::from_unix_time(secs.max(MIN_SAFE_EPOCH), 0))
+    Some(UNIX_EPOCH + Duration::from_secs(secs.max(MIN_SAFE_EPOCH).unsigned_abs()))
 }
 
 /// Stamp the pixi-owned entries under `pixi_dir` with `mtime` (see the
@@ -81,7 +84,7 @@ pub fn reproducible_mtime() -> Option<FileTime> {
 /// that has already been removed is silently skipped so transient mid-
 /// install file shuffling (atomic renames, etc.) doesn't surface as an
 /// error.
-pub fn stamp_pixi_tree(pixi_dir: &Path, mtime: FileTime) -> std::io::Result<()> {
+pub fn stamp_pixi_tree(pixi_dir: &Path, mtime: SystemTime) -> std::io::Result<()> {
     match fs::symlink_metadata(pixi_dir) {
         Ok(meta) if meta.file_type().is_dir() => {}
         Ok(_) => return Ok(()),
@@ -100,7 +103,7 @@ pub fn stamp_pixi_tree(pixi_dir: &Path, mtime: FileTime) -> std::io::Result<()> 
 /// after we set it). Files and symlinks need the classification check
 /// because rattler's per-package mtimes on extracted package contents
 /// must not be disturbed.
-fn walk_and_stamp(root: &Path, path: &Path, mtime: FileTime) -> std::io::Result<()> {
+fn walk_and_stamp(root: &Path, path: &Path, mtime: SystemTime) -> std::io::Result<()> {
     let meta = match fs::symlink_metadata(path) {
         Ok(meta) => meta,
         // Vanished between read_dir and us -- accept it as a no-op.
@@ -123,14 +126,14 @@ fn walk_and_stamp(root: &Path, path: &Path, mtime: FileTime) -> std::io::Result<
 
 /// Apply `mtime` to a single entry, treating a vanished path as success
 /// (mid-install file shuffling can briefly hide entries from us).
-fn stamp(path: &Path, meta: &std::fs::Metadata, mtime: FileTime) -> std::io::Result<()> {
-    // `filetime` has no `set_symlink_file_mtime`, so for symlinks we
-    // pass the same value for atime -- keeps both fields stable. For
-    // regular files `set_file_mtime` leaves atime alone via UTIME_OMIT.
+fn stamp(path: &Path, meta: &std::fs::Metadata, mtime: SystemTime) -> std::io::Result<()> {
+    // Only the modification time is set; atime is left alone. Symlinks
+    // are stamped themselves rather than their targets.
+    let times = FileTimes::new().set_modified(mtime);
     let result = if meta.file_type().is_symlink() {
-        filetime::set_symlink_file_times(path, mtime, mtime)
+        std::fs::set_times_nofollow(path, times)
     } else {
-        filetime::set_file_mtime(path, mtime)
+        std::fs::set_times(path, times)
     };
     match result {
         Ok(()) => Ok(()),
@@ -185,7 +188,6 @@ fn should_stamp_file(root: &Path, path: &Path) -> bool {
 mod tests {
     use std::path::{Path, PathBuf};
 
-    use filetime::FileTime;
     use fs_err as fs;
     use tempfile::TempDir;
 
@@ -270,14 +272,15 @@ mod tests {
     }
 
     /// Snapshot every entry's mtime so we can detect which ones changed.
-    fn collect_mtimes(paths: &[(PathBuf, bool, bool)]) -> Vec<FileTime> {
+    fn collect_mtimes(paths: &[(PathBuf, bool, bool)]) -> Vec<SystemTime> {
         paths
             .iter()
-            .map(|(p, _, _)| {
-                let m = fs::symlink_metadata(p).unwrap();
-                FileTime::from_last_modification_time(&m)
-            })
+            .map(|(p, _, _)| fs::symlink_metadata(p).unwrap().modified().unwrap())
             .collect()
+    }
+
+    fn unix_time(secs: u64) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(secs)
     }
 
     #[test]
@@ -287,17 +290,16 @@ mod tests {
 
         // Pin every entry to a known "before" mtime so we can tell post-hoc
         // which ones the stamp pass touched.
-        let untouched = FileTime::from_unix_time(1_700_000_000, 0);
+        let untouched = unix_time(1_700_000_000);
         for (path, _, _) in &entries {
-            filetime::set_file_mtime(path, untouched).unwrap();
+            std::fs::set_times(path, FileTimes::new().set_modified(untouched)).unwrap();
         }
 
-        let target = FileTime::from_unix_time(1_800_000_000, 0);
+        let target = unix_time(1_800_000_000);
         stamp_pixi_tree(&pixi_dir, target).unwrap();
 
         for (path, _is_dir, expected_stamped) in &entries {
-            let m = fs::symlink_metadata(path).unwrap();
-            let actual = FileTime::from_last_modification_time(&m);
+            let actual = fs::symlink_metadata(path).unwrap().modified().unwrap();
             let want = if *expected_stamped { target } else { untouched };
             assert_eq!(
                 actual,
@@ -315,7 +317,7 @@ mod tests {
     fn idempotent_under_repeated_invocation() {
         let (tmp, entries) = make_fixture();
         let pixi_dir = tmp.path().join(".pixi");
-        let target = FileTime::from_unix_time(1_800_000_000, 0);
+        let target = unix_time(1_800_000_000);
         stamp_pixi_tree(&pixi_dir, target).unwrap();
         let after_first = collect_mtimes(&entries);
         stamp_pixi_tree(&pixi_dir, target).unwrap();
@@ -328,7 +330,7 @@ mod tests {
         let tmp = TempDir::new().unwrap();
         let pixi_dir = tmp.path().join(".pixi");
         // Should not error, even though the dir doesn't exist.
-        let target = FileTime::from_unix_time(1_800_000_000, 0);
+        let target = unix_time(1_800_000_000);
         stamp_pixi_tree(&pixi_dir, target).unwrap();
     }
 
@@ -336,7 +338,7 @@ mod tests {
     fn reproducible_mtime_parses_source_date_epoch() {
         temp_env::with_var("SOURCE_DATE_EPOCH", Some("1700000000"), || {
             let mtime = reproducible_mtime().expect("should parse");
-            assert_eq!(mtime, FileTime::from_unix_time(1_700_000_000, 0));
+            assert_eq!(mtime, unix_time(1_700_000_000));
         });
     }
 
@@ -365,10 +367,7 @@ mod tests {
     fn reproducible_mtime_at_floor_passes_through() {
         // Exactly 1980-01-01 -- the floor is inclusive.
         temp_env::with_var("SOURCE_DATE_EPOCH", Some("315532800"), || {
-            assert_eq!(
-                reproducible_mtime(),
-                Some(FileTime::from_unix_time(MIN_SAFE_EPOCH, 0))
-            );
+            assert_eq!(reproducible_mtime(), Some(unix_time(315_532_800)));
         });
     }
 
@@ -377,10 +376,7 @@ mod tests {
         // Unix epoch (1970-01-01) is unrepresentable on FAT/exFAT;
         // clamp to the safe floor.
         temp_env::with_var("SOURCE_DATE_EPOCH", Some("0"), || {
-            assert_eq!(
-                reproducible_mtime(),
-                Some(FileTime::from_unix_time(MIN_SAFE_EPOCH, 0))
-            );
+            assert_eq!(reproducible_mtime(), Some(unix_time(315_532_800)));
         });
     }
 
@@ -389,10 +385,7 @@ mod tests {
         // A negative `SOURCE_DATE_EPOCH` (pre-1970) is even further out
         // of range; same clamp behavior.
         temp_env::with_var("SOURCE_DATE_EPOCH", Some("-1000"), || {
-            assert_eq!(
-                reproducible_mtime(),
-                Some(FileTime::from_unix_time(MIN_SAFE_EPOCH, 0))
-            );
+            assert_eq!(reproducible_mtime(), Some(unix_time(315_532_800)));
         });
     }
 
@@ -400,13 +393,10 @@ mod tests {
     fn reproducible_mtime_above_floor_passes_through() {
         // A modern timestamp > floor stays as-is.
         temp_env::with_var("SOURCE_DATE_EPOCH", Some("1700000000"), || {
-            assert_eq!(
-                reproducible_mtime(),
-                Some(FileTime::from_unix_time(1_700_000_000, 0))
-            );
+            assert_eq!(reproducible_mtime(), Some(unix_time(1_700_000_000)));
             // And it's strictly above the floor, so the clamp didn't
             // accidentally activate.
-            assert!(reproducible_mtime().unwrap() > FileTime::from_unix_time(MIN_SAFE_EPOCH, 0));
+            assert!(reproducible_mtime().unwrap() > unix_time(315_532_800));
         });
     }
 

@@ -1,3 +1,6 @@
+// This crate is an edge of the error handling, where errors become `miette::Report`s.
+#![allow(clippy::disallowed_types, clippy::disallowed_macros)]
+
 mod build_script;
 mod config;
 mod inputs;
@@ -122,7 +125,8 @@ impl GenerateRecipe for CMakeGenerator {
             extra_args: config.extra_args.clone(),
             verbose: pixi_build_backend::cli::build_tool_verbosity_flag().is_some(),
         }
-        .render();
+        .render()
+        .into_diagnostic()?;
 
         *generated_recipe
             .recipe
@@ -165,7 +169,9 @@ impl GenerateRecipe for CMakeGenerator {
 
     fn default_variants(
         &self,
+        _config: &Self::Config,
         host_platform: Subdir,
+        _channels: &[ChannelUrl],
     ) -> miette::Result<BTreeMap<NormalizedKey, Vec<Variable>>> {
         Ok(default_compiler_variants(host_platform))
     }

@@ -265,6 +265,10 @@ pub enum EnvironmentFromNameError {
 pub enum CommandDispatcherBuilderError {
     #[error(transparent)]
     #[diagnostic(transparent)]
+    Gateway(#[from] crate::repodata::GatewayInitError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
     CacheDir(#[from] CacheDirError),
 
     #[error(transparent)]
@@ -1500,6 +1504,7 @@ impl Workspace {
         let rayon_primer = std::sync::Arc::new(crate::rayon_primer::RayonPrimer::default());
         let builder = CommandDispatcher::builder()
             .with_gateway(self.repodata_gateway()?.clone())
+            .with_package_cache_config(self.config().package_cache.clone())
             .with_cache_dirs(cache_dirs)
             .with_root_dir(root_dir)
             .with_download_client(self.authenticated_client()?.clone())
@@ -2937,7 +2942,7 @@ print("hello")
     #[test]
     fn a_baseline_locked_platform_gives_way_to_the_host() {
         let subdir = host_subdir();
-        let host = detect_host(subdir).unwrap();
+        let host = detect_host(subdir, None).unwrap();
         if host.customised_virtual_packages().is_empty() {
             // This machine is itself the baseline, so the recorded row already
             // is the host and there is nothing to prefer over it.
@@ -2960,7 +2965,7 @@ print("hello")
     #[test]
     fn a_locked_platform_the_host_satisfies_is_reused() {
         let subdir = host_subdir();
-        let host = detect_host(subdir).unwrap();
+        let host = detect_host(subdir, None).unwrap();
         // One of the machine's own virtual packages: customised, so it is not
         // the baseline, and satisfied, so it survives the capability check.
         let Some(recorded) = host.customised_virtual_packages().first().cloned() else {
@@ -3006,7 +3011,7 @@ packages: []
     #[test]
     fn a_locked_platform_the_host_cannot_run_gives_way_to_the_host() {
         let subdir = host_subdir();
-        let host = detect_host(subdir).unwrap();
+        let host = detect_host(subdir, None).unwrap();
         // No machine reports a CUDA driver this new, so the recorded platform
         // is customised (not the baseline) and unsatisfiable.
         let lock_source = format!(

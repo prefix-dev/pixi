@@ -33,16 +33,17 @@ use pixi_compute_sources::{
 };
 use pixi_git::resolver::GitResolver;
 use pixi_glob::GlobHashCache;
+use pixi_manifest::platform::host::probe_machine;
 use pixi_path::{AbsPathBuf, AbsPresumedDirPathBuf};
 use pixi_url::resolver::UrlResolver;
 use rattler::package_cache::PackageCache;
 use rattler_conda_types::{ChannelConfig, GenericVirtualPackage, Subdir};
+use rattler_config::config::package_cache::PackageCacheConfig;
 use rattler_networking::LazyClient;
 use rattler_repodata_gateway::{
     ChannelConfig as RepodataChannelConfig, Gateway, MaxConcurrency, SourceConfig,
     fetch::CacheAction,
 };
-use rattler_virtual_packages::{VirtualPackageOverrides, VirtualPackages};
 use tokio::sync::Semaphore;
 
 #[derive(Default)]
@@ -53,6 +54,7 @@ pub struct CommandDispatcherBuilder {
     url_resolver: Option<UrlResolver>,
     download_client: Option<LazyClient>,
     cache_dirs: Option<CacheDirs>,
+    package_cache_config: PackageCacheConfig,
     build_backend_overrides: BackendOverride,
     max_download_concurrency: MaxConcurrency,
     limits: Limits,
@@ -93,6 +95,12 @@ impl CommandDispatcherBuilder {
             cache_dirs: Some(cache_dirs),
             ..self
         }
+    }
+
+    /// Configures the layers searched before the dispatcher's default package cache.
+    pub fn with_package_cache_config(mut self, config: PackageCacheConfig) -> Self {
+        self.package_cache_config = config;
+        self
     }
 
     /// Sets the gateway to use for querying conda repodata.
@@ -380,8 +388,10 @@ impl CommandDispatcherBuilder {
         );
 
         let download_client = self.download_client.unwrap_or_default();
-        let package_cache =
-            PackageCache::new(cache_dirs.resolve_with_env::<PackagesDir>(&env_snapshot));
+        let package_cache = PackageCache::from_package_cache_config(
+            &self.package_cache_config,
+            cache_dirs.resolve_with_env::<PackagesDir>(&env_snapshot),
+        );
         let offline = self.offline;
         let gateway = self.gateway.unwrap_or_else(|| {
             let mut builder = Gateway::builder()
@@ -418,12 +428,8 @@ impl CommandDispatcherBuilder {
         let tool_platform = self.tool_platform.unwrap_or_else(|| {
             let platform = Subdir::current().unwrap_or(Subdir::NoArch);
             let virtual_packages =
-                VirtualPackages::detect(&VirtualPackageOverrides::default(), None)
-                    .unwrap_or_default();
-            (
-                platform,
-                virtual_packages.into_generic_virtual_packages().collect(),
-            )
+                probe_machine(platform, Some(cache_dirs.root().as_std_path())).unwrap_or_default();
+            (platform, virtual_packages)
         });
 
         let limits = ResolvedLimits::from(self.limits);

@@ -27,4 +27,17 @@ disallowed-methods = [
   "std::fs::write",
 ]
 
+# Library crates return typed errors; reports only exist at the edges (the CLI, the binaries'
+# `main`, the build backends), which allow these lints. See
+# https://github.com/prefix-dev/pixi/issues/6707.
+disallowed-types = [
+  { path = "miette::Report", reason = "return a typed error, or join the source chain as plain text for a warning" },
+  { path = "miette::Result", reason = "return a typed error" },
+]
+disallowed-macros = [
+  { path = "miette::miette", reason = "return a typed error" },
+  { path = "miette::bail", reason = "return a typed error" },
+  { path = "miette::ensure", reason = "return a typed error" },
+]
+
 allow-unwrap-in-tests = true

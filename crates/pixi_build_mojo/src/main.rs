@@ -1,9 +1,12 @@
+// This crate is an edge of the error handling, where errors become `miette::Report`s.
+#![allow(clippy::disallowed_types, clippy::disallowed_macros)]
+
 mod accelerator;
 mod build_script;
 mod config;
 
 use build_script::BuildScriptContext;
-use config::{MojoBackendConfig, clean_project_name};
+use config::{LibraryFormat, MojoBackendConfig, clean_project_name};
 use miette::{Error, IntoDiagnostic};
 use pixi_build_backend::generated_recipe::DefaultMetadataProvider;
 use pixi_build_backend::{
@@ -79,6 +82,25 @@ impl GenerateRecipe for MojoGenerator {
         let (mut bins, mut pkg) = config.auto_derive(&manifest_root, &cleaned_project_name)?;
         Self::make_paths_absolute(&manifest_root, &mut bins, &mut pkg)?;
 
+        let format = pkg.as_ref().map(|pkg| pkg.format.unwrap_or_default());
+        let compiled = bins.is_some() || format == Some(LibraryFormat::Precompiled);
+        if let Some(pkg) = &pkg
+            && format != Some(LibraryFormat::Precompiled)
+        {
+            if pkg.extra_args.as_ref().is_some_and(|args| !args.is_empty()) {
+                miette::bail!("remove `pkg.extra-args` or set `pkg.format = \"precompiled\"`");
+            }
+            if let Some(name) = &pkg.name
+                && Path::new(name).file_name().and_then(|s| s.to_str()) != Some(name.as_str())
+            {
+                miette::bail!("source library name must be a single directory name");
+            }
+        }
+        if bins.is_none() && format == Some(LibraryFormat::Source) {
+            generated_recipe.recipe.build.noarch =
+                Some(Value::new_concrete(NoArchType::generic(), None));
+        }
+
         let accelerator_variants_enabled = variants
             .contains(&NormalizedKey::from(accelerator::VARIANT_KEY))
             && accelerator::applies(host_platform, bins.as_deref(), pkg.as_ref());
@@ -86,14 +108,7 @@ impl GenerateRecipe for MojoGenerator {
             accelerator::configure_recipe(&mut generated_recipe.recipe)?;
         }
 
-        let has_bins = bins.as_ref().is_some_and(|bins| !bins.is_empty());
-        if !has_bins {
-            // Libraries ship their `.mojo` sources, which work on every platform.
-            generated_recipe.recipe.build.noarch =
-                Some(Value::new_concrete(NoArchType::generic(), None));
-        }
-
-        let needs_compiler_pin = !accelerator_variants_enabled && has_bins;
+        let needs_compiler_pin = compiled && !accelerator_variants_enabled;
         let requirements = &mut generated_recipe.recipe.requirements;
         if needs_compiler_pin && let Some(targets) = &model.targets {
             // Run pins prefer host records. Align host with build when a build compiler is declared.
@@ -134,7 +149,7 @@ impl GenerateRecipe for MojoGenerator {
         }
 
         if needs_compiler_pin {
-            // Binaries need the shared runtime of the compiler that built them.
+            // Libraries require the producing compiler; binaries also need its shared runtime.
             // TODO: Pin only the runtime for binaries once Modular ships it separately from `mojo-compiler`.
             requirements.run.push(Item::Value(accelerator::template(
                 "${{ pin_compatible('mojo-compiler', exact=True) }}",
@@ -217,7 +232,9 @@ impl GenerateRecipe for MojoGenerator {
 
     fn default_variants(
         &self,
+        _config: &Self::Config,
         host_platform: Subdir,
+        _channels: &[ChannelUrl],
     ) -> miette::Result<BTreeMap<NormalizedKey, Vec<Variable>>> {
         Ok(default_compiler_variants(host_platform))
     }
@@ -263,6 +280,7 @@ impl MojoGenerator {
         [
             // Source files
             "**/*.mojo",
+            "**/*.🔥",
         ]
         .iter()
         .map(|s: &&str| s.to_string())
@@ -292,6 +310,7 @@ mod tests {
     use crate::config::{MojoBinConfig, MojoPkgConfig};
     use fs_err as fs;
     use indexmap::IndexMap;
+    use pixi_build_backend::shell_quote::Shell;
     use rattler_build_recipe::stage0::Item;
 
     use super::*;
@@ -320,12 +339,12 @@ mod tests {
     }
 
     #[rstest::rstest]
-    #[case(Subdir::Linux64, false, None, 0)]
+    #[case(Subdir::Linux64, false, None, 1)]
     #[case(Subdir::OsxArm64, true, None, 1)]
     #[case(Subdir::Linux64, true, Some("unix"), 1)]
-    #[case(Subdir::Linux64, true, Some("osx"), 0)]
+    #[case(Subdir::Linux64, false, Some("osx"), 0)]
     #[tokio::test]
-    async fn test_binaries_pin_build_compiler(
+    async fn test_library_pins_build_compiler(
         #[case] platform: Subdir,
         #[case] with_binary: bool,
         #[case] compiler_condition: Option<&str>,
@@ -380,11 +399,18 @@ mod tests {
                 pkg: Some(MojoPkgConfig {
                     name: Some("foobar".into()),
                     path: Some("src".into()),
+                    ..Default::default()
                 }),
                 ..Default::default()
             }
         } else {
-            MojoBackendConfig::default()
+            MojoBackendConfig {
+                pkg: Some(MojoPkgConfig {
+                    format: Some(LibraryFormat::Precompiled),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
         };
 
         let generated_recipe = MojoGenerator::default()
@@ -409,10 +435,8 @@ mod tests {
             .evaluate(&EvaluationContext::for_platform(platform))
             .unwrap();
 
-        // Libraries ship sources, so only packages with binaries are arch-specific and pinned.
-        assert_eq!(generated_recipe.recipe.build.noarch.is_some(), !with_binary);
         assert_eq!(requirements.host.len(), host_pins);
-        assert_eq!(requirements.run.len(), 1 + usize::from(with_binary));
+        assert_eq!(requirements.run.len(), 2);
         assert_eq!(requirements.run[0].to_string(), "boltons");
         for dependency in requirements.host.iter().chain(&requirements.run[1..]) {
             let Dependency::PinCompatible(pin) = dependency else {
@@ -420,6 +444,42 @@ mod tests {
             };
             assert_eq!(pin.pin_compatible.name.as_normalized(), "mojo-compiler");
             assert!(pin.pin_compatible.args.exact);
+        }
+    }
+
+    #[rstest::rstest]
+    #[case(LibraryFormat::Source)]
+    #[case(LibraryFormat::PlatformSource)]
+    #[tokio::test]
+    async fn test_source_library_rejects_compiler_args(#[case] format: LibraryFormat) {
+        let project = project_fixture!({"name": "foobar", "version": "0.1.0"});
+        let config = MojoBackendConfig {
+            pkg: Some(MojoPkgConfig {
+                format: Some(format),
+                path: Some("src".into()),
+                extra_args: Some(vec!["-O3".into()]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let temp = tempfile::TempDir::new().unwrap();
+        let result = MojoGenerator::default()
+            .generate_recipe(
+                &project,
+                &config,
+                temp.path().into(),
+                Subdir::Linux64,
+                None,
+                &HashSet::new(),
+                vec![],
+                None,
+                None,
+                None,
+                None,
+            )
+            .await;
+        insta::allow_duplicates! {
+            insta::assert_snapshot!(result.err().unwrap(), @"remove `pkg.extra-args` or set `pkg.format = \"precompiled\"`");
         }
     }
 
@@ -444,6 +504,7 @@ mod tests {
                     pkg: Some(MojoPkgConfig {
                         name: Some(String::from("lib")),
                         path: Some(String::from("src/foobar")),
+                        ..Default::default()
                     }),
                     ..Default::default()
                 },
@@ -487,57 +548,13 @@ mod tests {
             "script should not change directory:\n{script}"
         );
         assert!(
-            script.contains(&format!("\"{bin_path}\"")),
+            script.contains(&Shell::Bash.quote_literal(&bin_path).unwrap()),
             "script should use absolute bin path:\n{script}"
         );
         assert!(
-            script.contains(&format!("\"{pkg_path}/.\"")),
+            script.contains(&Shell::Bash.quote_literal(&pkg_path).unwrap()),
             "script should use absolute pkg path:\n{script}"
         );
-    }
-
-    #[tokio::test]
-    async fn test_library_installs_sources() {
-        let project_model = project_fixture!({"name": "foobar", "version": "0.1.0"});
-        let temp = tempfile::TempDir::new().unwrap();
-        let generated_recipe = MojoGenerator::default()
-            .generate_recipe(
-                &project_model,
-                &MojoBackendConfig {
-                    pkg: Some(MojoPkgConfig {
-                        name: Some(String::from("probe")),
-                        path: Some(String::from("src")),
-                    }),
-                    ..Default::default()
-                },
-                temp.path().to_path_buf(),
-                Subdir::Linux64,
-                None,
-                &HashSet::new(),
-                vec![],
-                None,
-                None,
-                None,
-                None,
-            )
-            .await
-            .unwrap();
-
-        let content = generated_recipe
-            .recipe
-            .build
-            .plan
-            .script()
-            .unwrap()
-            .content
-            .clone()
-            .unwrap();
-        let script = content.iter().next().unwrap().as_value().unwrap();
-        let pkg_path = temp.path().join("src").display().to_string();
-        insta::assert_snapshot!(script.as_concrete().unwrap().replace(&pkg_path, "<pkg>"), @r#"
-        mkdir -p "$PREFIX/lib/mojo/probe"
-        cp -R "<pkg>/." "$PREFIX/lib/mojo/probe/"
-        "#);
     }
 
     #[tokio::test]

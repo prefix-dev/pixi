@@ -1124,7 +1124,7 @@ mod tests {
     }
 
     fn set_modified(path: &Path, modified: SystemTime) {
-        filetime::set_file_mtime(path, filetime::FileTime::from(modified)).unwrap();
+        std::fs::set_times(path, std::fs::FileTimes::new().set_modified(modified)).unwrap();
     }
 
     fn mtime(path: &Path) -> SystemTime {

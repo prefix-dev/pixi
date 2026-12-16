@@ -40,7 +40,7 @@ pub fn locked_data_to_file(
     filename: &str,
     requires_python: Option<pep440_rs::VersionSpecifiers>,
 ) -> Result<uv_distribution_types::File, ConversionError> {
-    let url = uv_distribution_types::FileLocation::AbsoluteUrl(UrlString::from(
+    let location = uv_distribution_types::CanonicalFileLocation::from_lockfile(UrlString::from(
         uv_redacted::SafeUrl::from_url(url.clone()),
     ));
 
@@ -60,7 +60,7 @@ pub fn locked_data_to_file(
         upload_time_utc_ms: None,
         yanked: None,
         size: None,
-        url,
+        location,
     })
 }
 

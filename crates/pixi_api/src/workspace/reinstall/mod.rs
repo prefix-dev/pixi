@@ -1,11 +1,16 @@
 use fancy_display::FancyDisplay;
 use itertools::Itertools;
+use miette::Diagnostic;
 use pixi_core::{
     InstallFilter, UpdateLockFileOptions, Workspace,
-    environment::{LockFileSource, LockFileUsage, get_lock_file_and_prefixes},
+    environment::{
+        LockFileAndPrefixesError, LockFileSource, LockFileUsage, get_lock_file_and_prefixes,
+    },
     lock_file::{ReinstallEnvironment, UpdateMode},
+    workspace::EnvironmentFromNameError,
 };
 use std::sync::Arc;
+use thiserror::Error;
 
 use crate::interface::Interface;
 
@@ -13,13 +18,25 @@ mod options;
 
 pub use options::ReinstallOptions;
 
+/// An error that can occur while reinstalling environments.
+#[derive(Debug, Error, Diagnostic)]
+pub enum ReinstallError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    EnvironmentFromName(#[from] EnvironmentFromNameError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    LockFileAndPrefixes(#[from] LockFileAndPrefixesError),
+}
+
 pub async fn reinstall<I: Interface>(
     interface: &I,
     workspace: &Workspace,
     options: ReinstallOptions,
     lock_file_usage: LockFileUsage,
     progress: Option<&Arc<pixi_reporters::TopLevelProgress>>,
-) -> miette::Result<()> {
+) -> Result<(), ReinstallError> {
     // Install either:
     //
     // 1. some specific environments

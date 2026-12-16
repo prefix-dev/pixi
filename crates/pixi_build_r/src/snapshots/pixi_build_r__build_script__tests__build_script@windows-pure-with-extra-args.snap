@@ -14,7 +14,7 @@ if not exist "%PREFIX%\Lib\R\library" mkdir "%PREFIX%\Lib\R\library"
 
 R.exe CMD INSTALL --library=%PREFIX%\Lib\R\library ^
     --no-lock ^
-    --no-multiarch "/path/to/package"
+    "--no-multiarch" "/path/to/package"
 
 
 @if errorlevel 1 exit 1

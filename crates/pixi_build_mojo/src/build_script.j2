@@ -1,6 +1,7 @@
 {# - Set up common variables -#}
 {%- set library_prefix = "$PREFIX" -%}
-{% if bins %}
+
+{% if bins or (pkg and pkg.format == "precompiled") %}
 # Match pin_compatible's host-first compiler selection.
 MOJO_COMPILER=mojo
 if [[ -x "{{ library_prefix }}/bin/mojo" ]]; then
@@ -14,8 +15,10 @@ MODULAR_MOJO_MAX_LINKER_DRIVER="$(command -v "$CC")"
 export MODULAR_MOJO_MAX_LINKER_DRIVER
 export MODULAR_CACHE_DIR="$SRC_DIR/.mojo-cache"
 {% endif %}
+{% endif %}
 
 {#- Build any binaries -#}
+{% if bins %}
 mkdir -p "{{ library_prefix }}/bin"
 mojo_build_args=()
 {% if accelerator_variants_enabled %}
@@ -42,14 +45,36 @@ esac
 {% endif %}
 {% for bin in bins %}
 "$MOJO_COMPILER" build "${mojo_build_args[@]}" \
-    {{ bin.extra_args | join(" ") }} \
-    "{{ bin.path }}" \
-    -o "{{ library_prefix }}/bin/{{ bin.name }}"
+    {{ (bin.extra_args or []) | map("quote_arg") | join(" ") }} \
+    {{ bin.path | quote_literal }} \
+    -o "{{ library_prefix }}/bin/"{{ bin.name | quote_literal }}
 {% endfor %}
 {% endif %}
 
-{#- Install pkg sources -#}
-{% if pkg %}
-mkdir -p "{{ library_prefix }}/lib/mojo/{{ pkg.name }}"
-cp -R "{{ pkg.path }}/." "{{ library_prefix }}/lib/mojo/{{ pkg.name }}/"
+{#- Build pkg -#}
+{% if pkg and pkg.format != "precompiled" %}
+source_dir={{ pkg.path | quote_literal }}
+destination="$PREFIX/lib/mojo/"{{ pkg.name | quote_literal }}
+find "${source_dir%/}/" \( -name .pixi -o -name .git \) -prune -o \
+    -type f \( -name '*.mojo' -o -name '*.🔥' \) -exec sh -ec '
+        root=$1 dest=$2
+        shift 2
+        for file do
+            relative=${file#"$root"/}
+            target=$dest/$relative
+            mkdir -p "${target%/*}"
+            cp "$file" "$target"
+        done
+    ' sh "${source_dir%/}" "$destination" {} +
+{% elif pkg %}
+# Mojo v1.0 renamed `mojo package` to `mojo precompile`; probe which subcommand the installed compiler supports
+if "$MOJO_COMPILER" precompile --help >/dev/null 2>&1; then
+    MOJO_PKG_CMD=precompile
+    MOJO_PKG_EXT=mojoc
+else
+    MOJO_PKG_CMD=package
+    MOJO_PKG_EXT=mojopkg
+fi
+mkdir -p {{ library_prefix }}/lib/mojo
+"$MOJO_COMPILER" $MOJO_PKG_CMD {{ (pkg.extra_args or []) | map("quote_arg") | join(" ") }} {{ pkg.path | quote_literal }} -o "{{ library_prefix }}/lib/mojo/"{{ pkg.name | quote_literal }}".$MOJO_PKG_EXT"
 {% endif %}

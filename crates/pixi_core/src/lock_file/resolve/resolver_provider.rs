@@ -13,7 +13,7 @@ use pixi_record::PixiRecord;
 use uv_distribution::{ArchiveMetadata, Metadata};
 use uv_distribution_filename::SourceDistExtension;
 use uv_distribution_types::{
-    Dist, File, FileLocation, IndexUrl, RegistrySourceDist, SourceDist, UrlString,
+    Dist, FileLocation, IndexUrl, RegistrySourceDist, SourceDist, UrlString, VerbatimFile,
 };
 use uv_redacted::{SafeUrl, policy::Stripped};
 use uv_resolver::{
@@ -57,24 +57,25 @@ impl<Context: BuildContext> ResolverProvider for CondaResolverProvider<'_, Conte
 
             // Don't think this matters much
             // so just fill it up with empty fields
-            let file = File {
+            let file = VerbatimFile {
                 dist_info_metadata: None,
                 filename: identifier.name.as_normalized().as_ref().into(),
                 hashes: vec![].into(),
                 requires_python: None,
                 size: None,
                 upload_time_utc_ms: None,
-                url: match repodata_record {
-                    PixiRecord::Binary(repodata_record) => FileLocation::AbsoluteUrl(
-                        UrlString::from(SafeUrl::from_url(repodata_record.url.clone())),
-                    ),
+                location: match repodata_record {
+                    PixiRecord::Binary(repodata_record) => FileLocation::absolute(UrlString::from(
+                        SafeUrl::from_url(repodata_record.url.clone()),
+                    )),
                     PixiRecord::Source(_source) => {
                         // TODO(baszalmstra): Does this matter??
-                        FileLocation::RelativeUrl("foo".into(), "bar".into())
+                        FileLocation::new("bar".into(), &"foo".into())
                     }
                 },
                 yanked: None,
-            };
+            }
+            .assume_canonical();
 
             let source_dist = RegistrySourceDist {
                 name: uv_normalize::PackageName::from_str(identifier.name.as_normalized().as_ref())
@@ -174,6 +175,15 @@ impl<Context: BuildContext> ResolverProvider for CondaResolverProvider<'_, Conte
         }
     }
 
+    fn get_wheel_variant_metadata<'io>(
+        &'io self,
+        wheel: &'io uv_distribution_types::BuiltDist,
+    ) -> impl Future<
+        Output = Result<Option<uv_distribution_types::VariantsJsonContent>, uv_distribution::Error>,
+    > + 'io {
+        self.fallback.get_wheel_variant_metadata(wheel)
+    }
+
     fn get_installed_metadata<'io>(
         &'io self,
         dist: &'io uv_distribution_types::InstalledDist,
@@ -184,7 +194,7 @@ impl<Context: BuildContext> ResolverProvider for CondaResolverProvider<'_, Conte
     fn fetch_variants_json<'io>(
         &'io self,
         package_name: &'io uv_normalize::PackageName,
-        file: &'io File,
+        file: &'io VerbatimFile,
         index: &'io IndexUrl,
     ) -> impl Future<Output = Result<VariantsJsonResponse, uv_client::Error>> + 'io {
         self.fallback.fetch_variants_json(package_name, file, index)

@@ -1,4 +1,5 @@
 use minijinja::Environment;
+use pixi_build_backend::shell_quote::Shell;
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -20,16 +21,20 @@ pub enum BuildPlatform {
 }
 
 impl BuildScriptContext {
-    pub fn render(&self) -> String {
-        let env = Environment::new();
-        let template = env
-            .template_from_str(include_str!("build_script.j2"))
-            .unwrap();
-        template
-            .render(minijinja::value::Serde(self))
-            .unwrap()
+    /// Renders the script, failing when an argument cannot be quoted for
+    /// the build platform's shell.
+    pub fn render(&self) -> Result<String, minijinja::Error> {
+        let mut env = Environment::new();
+        match self.build_platform {
+            BuildPlatform::Windows => Shell::CmdExe,
+            BuildPlatform::Unix => Shell::Bash,
+        }
+        .add_filters(&mut env);
+        let template = env.template_from_str(include_str!("build_script.j2"))?;
+        Ok(template
+            .render(minijinja::value::Serde(self))?
             .trim()
-            .to_string()
+            .to_string())
     }
 }
 
@@ -50,7 +55,7 @@ mod test {
             extra_args: extra_args.clone(),
             verbose: false,
         };
-        let script = context.render();
+        let script = context.render().expect("the script renders");
 
         let mut settings = insta::Settings::clone_current();
         settings.set_snapshot_suffix(format!(
@@ -76,6 +81,7 @@ mod test {
             verbose,
         }
         .render()
+        .expect("the script renders")
     }
 
     #[test]
@@ -122,7 +128,7 @@ mod test {
     /// This is what proves the quoting works rather than merely being present:
     /// the shell, not a string comparison, decides where the arguments split.
     #[cfg(unix)]
-    fn configure_arguments(prefix: &str, python: Option<&str>) -> Vec<String> {
+    fn configure_arguments(script: &str, prefix: &str, python: Option<&str>) -> Vec<String> {
         use std::os::unix::fs::PermissionsExt;
 
         let dir = tempfile::tempdir().expect("failed to create a temp dir");
@@ -141,9 +147,9 @@ mod test {
         );
         write_stub("ninja", "#!/bin/sh\nexit 0\n");
 
+        let script_content = script;
         let script = dir.path().join("build.sh");
-        fs_err::write(&script, render(BuildPlatform::Unix, false))
-            .expect("failed to write the script");
+        fs_err::write(&script, script_content).expect("failed to write the script");
 
         let output = std::process::Command::new("bash")
             .arg(&script)
@@ -189,7 +195,11 @@ mod test {
     #[cfg(unix)]
     #[test]
     fn test_configure_gets_a_spaced_prefix_as_one_argument() {
-        let arguments = configure_arguments("/tmp/a prefix with spaces", None);
+        let arguments = configure_arguments(
+            &render(BuildPlatform::Unix, false),
+            "/tmp/a prefix with spaces",
+            None,
+        );
 
         assert!(
             arguments.contains(&"-DCMAKE_INSTALL_PREFIX=/tmp/a prefix with spaces".to_string()),
@@ -229,7 +239,11 @@ mod test {
         permissions.set_mode(0o755);
         fs_err::set_permissions(&python, permissions).unwrap();
 
-        let arguments = configure_arguments("/tmp/prefix", Some(&python.to_string_lossy()));
+        let arguments = configure_arguments(
+            &render(BuildPlatform::Unix, false),
+            "/tmp/prefix",
+            Some(&python.to_string_lossy()),
+        );
 
         assert!(
             arguments.contains(&format!("-DPython_EXECUTABLE={}", python.display())),
@@ -242,7 +256,8 @@ mod test {
     #[cfg(unix)]
     #[test]
     fn test_configure_gets_no_python_flag_without_an_interpreter() {
-        let arguments = configure_arguments("/tmp/prefix", None);
+        let arguments =
+            configure_arguments(&render(BuildPlatform::Unix, false), "/tmp/prefix", None);
 
         assert!(
             !arguments
@@ -253,6 +268,104 @@ mod test {
         assert!(
             !arguments.iter().any(|argument| argument.is_empty()),
             "an empty argument reached cmake: {arguments:?}"
+        );
+    }
+
+    fn render_with_arguments(build_platform: BuildPlatform) -> String {
+        BuildScriptContext {
+            build_platform,
+            source_dir: String::from(r#"/src/it's a "dir"; touch stray-file"#),
+            extra_args: vec![
+                String::from("-DROOT=$PREFIX/share"),
+                String::from("-DROOT=%PREFIX%\\share"),
+                String::from("-DNAME=a b"),
+                String::from("&& touch stray-file"),
+                String::from("$(touch stray-file)"),
+            ],
+            verbose: false,
+        }
+        .render()
+        .expect("the script renders")
+    }
+
+    #[test]
+    fn test_configure_arguments_are_quoted() {
+        let configure_lines = [BuildPlatform::Unix, BuildPlatform::Windows]
+            .map(|platform| {
+                let script = render_with_arguments(platform);
+                let mut command = Vec::new();
+                for line in script
+                    .lines()
+                    .map(str::trim)
+                    .skip_while(|line| !line.contains("CMAKE_ARGS"))
+                {
+                    command.push(line);
+                    if !line.ends_with(['\\', '^']) {
+                        break;
+                    }
+                }
+                command.join("\n")
+            })
+            .join("\n\n");
+        insta::assert_snapshot!(configure_lines, @r#"
+        cmake $CMAKE_ARGS \
+        -GNinja \
+        -S "/src/it's a \"dir\"; touch stray-file" \
+        -DCMAKE_BUILD_TYPE=Release \
+        -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+        -DBUILD_SHARED_LIBS=ON \
+        ${PYTHON_ARG:+"$PYTHON_ARG"} \
+        "-DROOT=$PREFIX/share" \
+        "-DROOT=%PREFIX%\\share" \
+        "-DNAME=a b" \
+        "&& touch stray-file" \
+        "\$(touch stray-file)"
+
+        cmake %CMAKE_ARGS% ^
+        -GNinja ^
+        -S "/src/it's a ""dir""; touch stray-file" ^
+        -DCMAKE_BUILD_TYPE=Release ^
+        -DCMAKE_INSTALL_PREFIX="%LIBRARY_PREFIX%" ^
+        -DCMAKE_EXPORT_COMPILE_COMMANDS=ON ^
+        -DBUILD_SHARED_LIBS=ON ^
+        %PYTHON_ARG% ^
+        "-DROOT=$PREFIX/share" ^
+        "-DROOT=%PREFIX%\share" ^
+        "-DNAME=a b" ^
+        "&& touch stray-file" ^
+        "$(touch stray-file)"
+        "#);
+    }
+
+    /// The source directory and extra arguments reach cmake unchanged, apart
+    /// from environment variable references, and run no other command.
+    #[cfg(unix)]
+    #[test]
+    fn test_configure_gets_the_source_and_extra_arguments_verbatim() {
+        let arguments = configure_arguments(
+            &render_with_arguments(BuildPlatform::Unix),
+            "/tmp/prefix",
+            None,
+        );
+
+        let source = arguments
+            .iter()
+            .position(|argument| argument == "-S")
+            .and_then(|index| arguments.get(index + 1));
+        assert_eq!(
+            source.map(String::as_str),
+            Some(r#"/src/it's a "dir"; touch stray-file"#)
+        );
+        assert!(
+            arguments.ends_with(&[
+                String::from("-DROOT=/tmp/prefix/share"),
+                String::from("-DROOT=%PREFIX%\\share"),
+                String::from("-DNAME=a b"),
+                String::from("&& touch stray-file"),
+                String::from("$(touch stray-file)"),
+            ]),
+            "the extra arguments were changed: {arguments:?}"
         );
     }
 }

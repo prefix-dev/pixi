@@ -34,15 +34,15 @@ use crate::{
 
 #[derive(Parser, Debug)]
 pub enum Operation {
-    /// Add a command to the workspace
+    /// Add a task to the workspace
     #[clap(visible_alias = "a")]
     Add(AddArgs),
 
-    /// Remove a command from the workspace
+    /// Remove a task from the workspace
     #[clap(visible_alias = "rm")]
     Remove(RemoveArgs),
 
-    /// Alias another specific command
+    /// Add an alias task that runs one or more other tasks.
     #[clap(alias = "@")]
     Alias(AliasArgs),
 
@@ -264,7 +264,7 @@ impl From<AliasArgs> for Task {
     }
 }
 
-/// Interact with tasks in a workspace
+/// Manage the tasks in the workspace
 #[derive(Parser, Debug)]
 #[clap(trailing_var_arg = true, arg_required_else_help = true)]
 pub struct Args {
@@ -389,7 +389,7 @@ fn print_tasks(
     }
 
     let mut stdout = std::io::stdout();
-    pixi_utils::io::ignore_broken_pipe(
+    crate::shared::stdout::ignore_broken_pipe(
         stdout
             .write_all(output.as_bytes())
             .and_then(|()| stdout.flush()),
@@ -442,8 +442,7 @@ async fn list_tasks(
             .dedup()
             .map(|name| name.as_str())
             .join(" ");
-        pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{unformatted}"))
-            .into_diagnostic()?;
+        crate::shared::stdout::println(unformatted)?;
 
         return Ok(());
     }
@@ -532,8 +531,7 @@ async fn print_tasks_json(
 
     let json_string =
         serde_json::to_string_pretty(&env_feature_task_map).expect("Failed to serialize tasks");
-    pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{json_string}"))
-        .into_diagnostic()?;
+    crate::shared::stdout::println(json_string)?;
 
     Ok(())
 }

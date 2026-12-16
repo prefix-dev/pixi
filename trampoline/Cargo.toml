@@ -2,7 +2,7 @@
 authors = ["pixi contributors <hi@prefix.dev>"]
 description = "Trampoline binary that is used to run binaries instaled by pixi global"
 edition = "2021"
-homepage = "https://github.com/prefix-dev/pixi"
+homepage = "https://pixi.prefix.dev"
 license = "BSD-3-Clause"
 name = "pixi_trampoline"
 readme = "README.md"

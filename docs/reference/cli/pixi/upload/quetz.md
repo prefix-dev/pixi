@@ -27,5 +27,8 @@ pixi upload quetz [OPTIONS] --url <URL> --channel <CHANNELS>
 <br>**env**: `QUETZ_API_KEY`
 - <a id="arg---force" href="#arg---force">`--force`</a>
 :  Force overwrite existing packages
+- <a id="arg---skip-existing" href="#arg---skip-existing">`--skip-existing (-s)`</a>
+:  Skip upload if package already exists
+<br>**env**: `QUETZ_SKIP_EXISTING`
 
 --8<-- "docs/reference/cli/pixi/upload/quetz_extender:example"

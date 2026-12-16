@@ -1,8 +1,10 @@
-use miette::{Context, IntoDiagnostic};
+use pixi_api::workspace::save;
 use pixi_core::Workspace;
 use rattler_conda_types::VersionBumpType;
 
-pub async fn execute(workspace: Workspace, bump_type: VersionBumpType) -> miette::Result<()> {
+use super::VersionError;
+
+pub async fn execute(workspace: Workspace, bump_type: VersionBumpType) -> Result<(), VersionError> {
     let mut workspace = workspace.modify()?;
 
     // get version and exit with error if not found
@@ -13,20 +15,19 @@ pub async fn execute(workspace: Workspace, bump_type: VersionBumpType) -> miette
         .workspace
         .version
         .as_ref()
-        .ok_or_else(|| miette::miette!("No version found in manifest."))?
+        .ok_or(VersionError::NoVersion)?
         .clone();
 
     // bump version
     let new_version = current_version
         .bump(bump_type)
-        .into_diagnostic()
-        .context("Failed to bump version.")?;
+        .map_err(VersionError::Bump)?;
 
     // Set the version
     workspace.manifest().set_version(&new_version.to_string())?;
 
     // Save the manifest on disk
-    let _workspace = workspace.save().await.into_diagnostic()?;
+    save(workspace).await?;
 
     // Report back to the user
     eprintln!(

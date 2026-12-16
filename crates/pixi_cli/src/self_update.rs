@@ -13,11 +13,63 @@ use reqwest_middleware::ClientWithMiddleware;
 use tempfile::{NamedTempFile, TempDir};
 use url::Url;
 
-use rattler_conda_types::Version;
 use std::str::FromStr;
 
 use crate::GlobalOptions;
 use pixi_reporters::format_release_notes;
+
+/// Pixi publishes stable releases and `git describe` nightlies. A nightly
+/// follows its base release; its commit distance is compared numerically.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+struct Version {
+    release: rattler_conda_types::Version,
+    nightly: Option<(u64, String)>,
+}
+
+impl FromStr for Version {
+    type Err = VersionError;
+
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        let (release, nightly) = match value.split_once('-') {
+            None => (value, None),
+            Some((release, suffix)) => {
+                let (distance, hash) = suffix.split_once("-g").ok_or(VersionError::Nightly)?;
+                if hash.is_empty() || !hash.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return Err(VersionError::Nightly);
+                }
+                (
+                    release,
+                    Some((
+                        distance.parse().map_err(|_| VersionError::Nightly)?,
+                        hash.to_owned(),
+                    )),
+                )
+            }
+        };
+        Ok(Self {
+            release: release.parse()?,
+            nightly,
+        })
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+enum VersionError {
+    #[error(transparent)]
+    Release(#[from] rattler_conda_types::ParseVersionError),
+    #[error("expected a nightly version of the form <release>-<distance>-g<hash>")]
+    Nightly,
+}
+
+impl std::fmt::Display for Version {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.release)?;
+        if let Some((distance, hash)) = &self.nightly {
+            write!(f, "-{distance}-g{hash}")?;
+        }
+        Ok(())
+    }
+}
 
 /// Update pixi to the latest version or a specific version.
 #[derive(Debug, clap::Parser)]
@@ -132,31 +184,20 @@ fn user_agent() -> String {
     format!("pixi {}", consts::PIXI_VERSION)
 }
 
-fn default_archive_name() -> Option<String> {
-    if cfg!(target_os = "macos") {
-        if cfg!(target_arch = "x86_64") {
-            Some("pixi-x86_64-apple-darwin.tar.gz".to_string())
-        } else {
-            Some("pixi-aarch64-apple-darwin.tar.gz".to_string())
-        }
-    } else if cfg!(target_os = "windows") {
-        if cfg!(target_arch = "x86_64") {
-            Some("pixi-x86_64-pc-windows-msvc.zip".to_string())
-        } else if cfg!(target_arch = "aarch64") {
-            Some("pixi-aarch64-pc-windows-msvc.zip".to_string())
-        } else {
-            None
-        }
-    } else if cfg!(target_os = "linux") {
-        if cfg!(target_arch = "x86_64") {
-            Some("pixi-x86_64-unknown-linux-musl.tar.gz".to_string())
-        } else if cfg!(target_arch = "aarch64") {
-            Some("pixi-aarch64-unknown-linux-musl.tar.gz".to_string())
-        } else {
-            None
-        }
-    } else {
-        None
+/// The release asset for an operating system and architecture, as named by
+/// `std::env::consts::{OS, ARCH}`. Must match the assets `release.yml` and
+/// `dev-release.yml` publish.
+fn archive_name(os: &str, arch: &str) -> Option<&'static str> {
+    match (os, arch) {
+        ("macos", "x86_64") => Some("pixi-x86_64-apple-darwin.tar.gz"),
+        ("macos", "aarch64") => Some("pixi-aarch64-apple-darwin.tar.gz"),
+        ("windows", "x86_64") => Some("pixi-x86_64-pc-windows-msvc.zip"),
+        ("windows", "aarch64") => Some("pixi-aarch64-pc-windows-msvc.zip"),
+        ("linux", "x86_64") => Some("pixi-x86_64-unknown-linux-musl.tar.gz"),
+        ("linux", "aarch64") => Some("pixi-aarch64-unknown-linux-musl.tar.gz"),
+        // RISC-V is only released as a glibc build.
+        ("linux", "riscv64") => Some("pixi-riscv64gc-unknown-linux-gnu.tar.gz"),
+        _ => None,
     }
 }
 
@@ -176,18 +217,24 @@ async fn latest_version(
         .into_diagnostic()
         .wrap_err_with(|| format!("failed to fetch {url}"))?;
     if !response.status().is_success() {
-        miette::bail!("{url} returned {}", response.status())
+        miette::bail!("{url} returned {}", response.status());
     }
     let final_url = response.url();
     let mut segments = final_url.path_segments().into_iter().flatten().rev();
     match (segments.next(), segments.next()) {
         // /latest redirect took us back to /releases instead of /tag/vX.Y.Z
-        (Some("releases"), _) => miette::bail!("{url} does not contain any releases"),
+        (Some("releases"), _) => {
+            miette::bail!("{url} does not contain any releases");
+        }
         (Some(tag), Some("tag")) => match tag.strip_prefix('v') {
             Some(version) => Version::from_str(version).into_diagnostic(),
-            None => miette::bail!("tag name '{tag}' must start with 'v'"),
+            None => {
+                miette::bail!("tag name '{tag}' must start with 'v'");
+            }
         },
-        _ => miette::bail!("{url} redirected to {final_url}, which is not a release tag"),
+        _ => {
+            miette::bail!("{url} redirected to {final_url}, which is not a release tag");
+        }
     }
 }
 
@@ -229,7 +276,7 @@ async fn fetch_release_notes(
             release_response.body.trim()
         ))
     } else {
-        miette::bail!("Status code {}", response.status())
+        miette::bail!("Status code {}", response.status());
     }
 }
 
@@ -262,7 +309,7 @@ pub async fn execute(args: Args, global_options: &GlobalOptions) -> miette::Resu
     if let Some(ref url) = args.from_url
         && let Err(err) = Url::parse(url)
     {
-        miette::bail!("URL: {}. Url validation failed: {}", url, err)
+        miette::bail!("URL: {}. Url validation failed: {}", url, err);
     }
 
     // A single client serves every request so TLS, proxy, and auth settings
@@ -396,7 +443,7 @@ pub async fn execute(args: Args, global_options: &GlobalOptions) -> miette::Resu
     }
 
     // Get the name of the binary to download and install based on the current platform
-    let archive_name = default_archive_name()
+    let archive_name = archive_name(std::env::consts::OS, std::env::consts::ARCH)
         .expect("Could not find the default archive name for the current platform");
 
     let pre_fix = if let Some(ref from_url) = args.from_url {
@@ -555,7 +602,7 @@ pub async fn execute_stub(_: Args, _: &GlobalOptions) -> miette::Result<()> {
     let message = option_env!("PIXI_SELF_UPDATE_DISABLED_MESSAGE");
     miette::bail!(
         message.unwrap_or("This version of pixi was built without self-update support. Please use your package manager to update pixi.")
-    )
+    );
 }
 
 #[cfg(test)]
@@ -611,8 +658,10 @@ mod tests {
     fn nightly_versions_round_trip_to_their_tag() {
         // The download URL is built from the parsed version, so it has to
         // render back to the `git describe` tag of the nightly release.
-        let version = super::Version::from_str("0.84.0-10-ge4b92dc9f").unwrap();
-        assert_eq!(version.to_string(), "0.84.0-10-ge4b92dc9f");
+        let tag = "0.84.0-10-ge4b92dc9f";
+        let args =
+            super::Args::try_parse_from(["self-update", "--nightly", "--version", tag]).unwrap();
+        assert_eq!(args.version.unwrap().to_string(), tag);
     }
 
     #[test]
@@ -621,6 +670,24 @@ mod tests {
         assert!(v("0.84.0") < v("0.84.0-9-gabcdef012"));
         assert!(v("0.84.0-9-gabcdef012") < v("0.84.0-10-ge4b92dc9f"));
         assert!(v("0.84.0-10-ge4b92dc9f") < v("0.85.0"));
+    }
+
+    #[test]
+    fn archive_name_matches_release_assets() {
+        // RISC-V is published as a glibc build, unlike the other Linux targets.
+        assert_eq!(
+            super::archive_name("linux", "riscv64"),
+            Some("pixi-riscv64gc-unknown-linux-gnu.tar.gz")
+        );
+        assert_eq!(
+            super::archive_name("linux", "aarch64"),
+            Some("pixi-aarch64-unknown-linux-musl.tar.gz")
+        );
+        assert_eq!(
+            super::archive_name("windows", "aarch64"),
+            Some("pixi-aarch64-pc-windows-msvc.zip")
+        );
+        assert_eq!(super::archive_name("linux", "powerpc64"), None);
     }
 
     #[test]

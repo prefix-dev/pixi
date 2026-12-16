@@ -2,7 +2,6 @@ use std::{
     borrow::Cow,
     collections::{HashMap, hash_map::Entry},
     fmt::Display,
-    io::Write,
     path::PathBuf,
     sync::Arc,
 };
@@ -956,15 +955,9 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     };
 
     if args.json {
-        pixi_utils::io::ignore_broken_pipe(writeln!(
-            std::io::stdout(),
-            "{}",
-            serde_json::to_string_pretty(&info).into_diagnostic()?
-        ))
-        .into_diagnostic()?;
+        crate::shared::stdout::println(serde_json::to_string_pretty(&info).into_diagnostic()?)?;
     } else {
-        pixi_utils::io::ignore_broken_pipe(writeln!(std::io::stdout(), "{info}"))
-            .into_diagnostic()?;
+        crate::shared::stdout::println(info)?;
     }
 
     Ok(())

@@ -1,7 +1,8 @@
 use clap::Parser;
-use miette::IntoDiagnostic;
-
+use pixi_api::workspace::save;
 use pixi_core::Workspace;
+
+use super::VersionError;
 
 #[derive(Parser, Debug, Default)]
 pub struct Args {
@@ -10,14 +11,14 @@ pub struct Args {
     pub version: String,
 }
 
-pub async fn execute(workspace: Workspace, args: Args) -> miette::Result<()> {
+pub async fn execute(workspace: Workspace, args: Args) -> Result<(), VersionError> {
     let mut workspace = workspace.modify()?;
 
     // Set the version
     workspace.manifest().set_version(&args.version)?;
 
     // Save the manifest on disk
-    workspace.save().await.into_diagnostic()?;
+    save(workspace).await?;
 
     // Report back to the user
     eprintln!(

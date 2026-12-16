@@ -15,7 +15,8 @@ use rattler_conda_types::{
 };
 use rattler_config::config::{CommonConfig, ConfigBase};
 pub use rattler_config::locations::{
-    ConfigLayer, ConfigLocation, shared_system_config_path, shared_user_config_paths,
+    ConfigLayer, ConfigLocation, ConfigPath, SystemConfigError, SystemConfigPath,
+    shared_system_config_path, shared_user_config_paths,
 };
 
 mod detector_decisions;
@@ -31,6 +32,440 @@ use url::Url;
 
 const EXPERIMENTAL: &str = "experimental";
 const VIRTUAL_PACKAGE_DETECTORS: &str = "virtual-package-detectors";
+
+/// User-facing metadata for a single configuration key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ConfigOptionDescription {
+    pub key: &'static str,
+    pub description: &'static str,
+    pub value_type: &'static str,
+    pub default: &'static str,
+}
+
+/// One entry per key in [`Config::get_keys`]. The `describe_keys_matches_get_keys`
+/// test fails when a key is added there without a description here.
+static CONFIG_OPTION_DESCRIPTIONS: &[ConfigOptionDescription] = &[
+    ConfigOptionDescription {
+        key: "authentication-override-file",
+        description: "Path to the file containing the authentication token.",
+        value_type: "path",
+        default: "(unset)",
+    },
+    ConfigOptionDescription {
+        key: "build",
+        description: "Build settings for `rattler-build`, which reads them from the shared `rattler` configuration. Pixi itself does not use them. See `build.*` keys; can also be set as a JSON object.",
+        value_type: "table",
+        default: "(empty)",
+    },
+    ConfigOptionDescription {
+        key: "build.package-format",
+        description: "Package format and compression level `rattler-build` writes, e.g. `\"conda:max\"`. Pixi itself does not use it; `pixi publish` takes `--package-format` instead.",
+        value_type: "`conda` or `tar-bz2`, optionally followed by `:` and a compression level",
+        default: "\"conda\"",
+    },
+    ConfigOptionDescription {
+        key: "cache",
+        description: "Per-cache-directory overrides. See `cache.*` keys; can also be set as a JSON object.",
+        value_type: "table",
+        default: "(empty)",
+    },
+    ConfigOptionDescription {
+        key: "cache.build-tool-environments",
+        description: "Cache directory for build-tool environments. Inherits from `cache.root` when unset.",
+        value_type: "path",
+        default: "(inherited)",
+    },
+    ConfigOptionDescription {
+        key: "cache.conda-packages",
+        description: "Cache directory for the conda package store (`pkgs`). Inherits from `cache.root` when unset.",
+        value_type: "path",
+        default: "(inherited)",
+    },
+    ConfigOptionDescription {
+        key: "cache.detached-environments",
+        description: "Root directory for detached environments. Inherits from `cache.root` when unset.",
+        value_type: "path",
+        default: "(inherited)",
+    },
+    ConfigOptionDescription {
+        key: "cache.exec-environments",
+        description: "Cache directory for environments created by `pixi exec`. Inherits from `cache.root` when unset.",
+        value_type: "path",
+        default: "(inherited)",
+    },
+    ConfigOptionDescription {
+        key: "cache.netfs-redirect",
+        description: "How node-local caches are redirected when the resolved cache root sits on a network filesystem.",
+        value_type: "one of `auto`, `always`, `never`",
+        default: "\"auto\"",
+    },
+    ConfigOptionDescription {
+        key: "cache.pypi-mapping",
+        description: "Cache directory for the conda → PyPI name-mapping. Inherits from `cache.root` when unset.",
+        value_type: "path",
+        default: "(inherited)",
+    },
+    ConfigOptionDescription {
+        key: "cache.pypi-wheels",
+        description: "Cache directory for the uv wheel cache. Inherits from `cache.root` when unset.",
+        value_type: "path",
+        default: "(inherited)",
+    },
+    ConfigOptionDescription {
+        key: "cache.repodata",
+        description: "Cache directory for repodata. Inherits from `cache.root` when unset.",
+        value_type: "path",
+        default: "(inherited)",
+    },
+    ConfigOptionDescription {
+        key: "cache.root",
+        description: "Root directory used to derive every per-kind cache subdirectory. Overrides the `PIXI_CACHE_DIR` / `RATTLER_CACHE_DIR` / XDG lookup.",
+        value_type: "path",
+        default: "(system default)",
+    },
+    ConfigOptionDescription {
+        key: "cache.virtual-package-detectors",
+        description: "Cache directory for virtual package detector environments and their cached reports. Inherits from `cache.root` when unset.",
+        value_type: "path",
+        default: "(inherited)",
+    },
+    ConfigOptionDescription {
+        key: "concurrency",
+        description: "Concurrency limits. See `concurrency.*` keys; can also be set as a JSON object.",
+        value_type: "table",
+        default: "(defaults)",
+    },
+    ConfigOptionDescription {
+        key: "concurrency.downloads",
+        description: "Maximum number of concurrent downloads.",
+        value_type: "integer",
+        default: "50",
+    },
+    ConfigOptionDescription {
+        key: "concurrency.solves",
+        description: "Maximum number of concurrent solves.",
+        value_type: "integer",
+        default: "(available parallelism)",
+    },
+    ConfigOptionDescription {
+        key: "default-channels",
+        description: "Fallback channels for commands that don't take channels from a workspace, such as `pixi init`, `pixi exec`, `pixi global install` and `pixi search` outside a workspace.",
+        value_type: "array of channel names or URLs",
+        default: "[\"conda-forge\"]",
+    },
+    ConfigOptionDescription {
+        key: "detached-environments",
+        description: "Where to store environments. `true` keeps them in the cache directory, `false` keeps them in `.pixi/`, or set an absolute path.",
+        value_type: "bool or absolute path",
+        default: "false",
+    },
+    ConfigOptionDescription {
+        key: "exclude-newer",
+        description: "The `exclude-newer` that `pixi init` and `pixi global` write into new manifests and that `pixi exec` solves with. It never applies to an existing workspace. A cutoff, or a table with `cutoff` and `exemptions`.",
+        value_type: "cutoff or table",
+        default: "(unset)",
+    },
+    ConfigOptionDescription {
+        key: "exclude-newer.cutoff",
+        description: "Packages uploaded after this cutoff are excluded.",
+        value_type: "duration (e.g. `\"7d\"`), date or RFC 3339 timestamp",
+        default: "(unset)",
+    },
+    ConfigOptionDescription {
+        key: "exclude-newer.exemptions",
+        description: "Packages whose releases are not excluded by the cutoff, keyed by package name.",
+        value_type: "map of package name → version spec or table",
+        default: "{}",
+    },
+    ConfigOptionDescription {
+        key: "exclude-newer.exemptions.<package>",
+        description: "The releases of `<package>` that are exempt from the cutoff: a version spec such as `\"*\"`, or a table of match spec fields.",
+        value_type: "version spec or table",
+        default: "(unset)",
+    },
+    ConfigOptionDescription {
+        key: "exclude-newer.exemptions.<package>.<field>",
+        description: "A match spec field that selects the exempt releases of `<package>`, e.g. `version`, or a `cutoff` of its own.",
+        value_type: "string",
+        default: "(unset)",
+    },
+    ConfigOptionDescription {
+        key: "experimental",
+        description: "Opt-in experimental features. See `experimental.*` keys; can also be set as a JSON object.",
+        value_type: "table",
+        default: "(empty)",
+    },
+    ConfigOptionDescription {
+        key: "experimental.conda-script",
+        description: "Allow running `conda-script` files without passing `--experimental` on every invocation. The format follows a draft proposal and may still change.",
+        value_type: "bool",
+        default: "false",
+    },
+    ConfigOptionDescription {
+        key: "experimental.use-environment-activation-cache",
+        description: "Cache activated environment variables between commands.",
+        value_type: "bool",
+        default: "false",
+    },
+    ConfigOptionDescription {
+        key: "index-config",
+        description: "Options for the channels `pixi publish` indexes, with per-channel overrides keyed by channel URL or path. See `index-config.*` keys; can also be set as a JSON object.",
+        value_type: "table",
+        default: "(empty)",
+    },
+    ConfigOptionDescription {
+        key: "index-config.base-url",
+        description: "`info.base_url` value written to generated repodata.",
+        value_type: "string",
+        default: "(unset)",
+    },
+    ConfigOptionDescription {
+        key: "index-config.write-shards",
+        description: "Whether to write `repodata_shards.msgpack.zst` and shard files when indexing a channel.",
+        value_type: "bool",
+        default: "true",
+    },
+    ConfigOptionDescription {
+        key: "index-config.write-zst",
+        description: "Whether to write `repodata.json.zst` when indexing a channel.",
+        value_type: "bool",
+        default: "true",
+    },
+    ConfigOptionDescription {
+        key: "mirrors",
+        description: "Mirror redirects, mapping a channel URL to a list of mirror URLs.",
+        value_type: "map of URL → array of URLs",
+        default: "{}",
+    },
+    ConfigOptionDescription {
+        key: "offline",
+        description: "Don't access the network and only use locally cached data. Operations that need data that is not cached will fail.",
+        value_type: "bool",
+        default: "false",
+    },
+    ConfigOptionDescription {
+        key: "package-cache",
+        description: "Conda package cache layers and validation. Accepts a JSON object.",
+        value_type: "table",
+        default: "(empty)",
+    },
+    ConfigOptionDescription {
+        key: "package-cache.layers",
+        description: "Ordered cache layers checked before Pixi's own package cache. An empty list clears inherited layers.",
+        value_type: "array of tables",
+        default: "(inherited)",
+    },
+    ConfigOptionDescription {
+        key: "package-cache.validation",
+        description: "How to validate cached packages unless a layer overrides this setting.",
+        value_type: "one of `skip`, `fast`, `full`",
+        default: "(unset)",
+    },
+    ConfigOptionDescription {
+        key: "pinning-strategy",
+        description: "Version pinning strategy used by `pixi add`.",
+        value_type: "one of `semver`, `no-pin`, `exact-version`, `latest-up`, `major`, `minor`",
+        default: "\"semver\"",
+    },
+    ConfigOptionDescription {
+        key: "proxy-config",
+        description: "HTTP/HTTPS proxy configuration. See `proxy-config.*` keys; can also be set as a JSON object.",
+        value_type: "table",
+        default: "(empty)",
+    },
+    ConfigOptionDescription {
+        key: "proxy-config.http",
+        description: "Proxy URL used for HTTP requests.",
+        value_type: "URL",
+        default: "(unset)",
+    },
+    ConfigOptionDescription {
+        key: "proxy-config.https",
+        description: "Proxy URL used for HTTPS requests.",
+        value_type: "URL",
+        default: "(unset)",
+    },
+    ConfigOptionDescription {
+        key: "proxy-config.non-proxy-hosts",
+        description: "Hosts that should bypass the configured proxy.",
+        value_type: "array of strings",
+        default: "[]",
+    },
+    ConfigOptionDescription {
+        key: "pypi-config",
+        description: "PyPI registry configuration. See `pypi-config.*` keys; can also be set as a JSON object.",
+        value_type: "table",
+        default: "(empty)",
+    },
+    ConfigOptionDescription {
+        key: "pypi-config.allow-insecure-host",
+        description: "PyPI hosts for which TLS verification is skipped.",
+        value_type: "array of strings",
+        default: "[]",
+    },
+    ConfigOptionDescription {
+        key: "pypi-config.extra-index-urls",
+        description: "Additional PyPI index URLs queried after the primary one.",
+        value_type: "array of URLs",
+        default: "[]",
+    },
+    ConfigOptionDescription {
+        key: "pypi-config.index-url",
+        description: "Primary PyPI index URL.",
+        value_type: "URL",
+        default: "(unset)",
+    },
+    ConfigOptionDescription {
+        key: "pypi-config.keyring-provider",
+        description: "Keyring provider used to fetch PyPI credentials.",
+        value_type: "one of `disabled`, `subprocess`",
+        default: "\"disabled\"",
+    },
+    ConfigOptionDescription {
+        key: "repodata-config",
+        description: "Repodata fetch configuration. See `repodata-config.*` keys; can also be set as a JSON object.",
+        value_type: "table",
+        default: "(empty)",
+    },
+    ConfigOptionDescription {
+        key: "repodata-config.disable-bzip2",
+        description: "Skip downloading the bzip2-compressed repodata variant.",
+        value_type: "bool",
+        default: "false",
+    },
+    ConfigOptionDescription {
+        key: "repodata-config.disable-sharded",
+        description: "Skip downloading sharded repodata.",
+        value_type: "bool",
+        default: "false",
+    },
+    ConfigOptionDescription {
+        key: "repodata-config.disable-zstd",
+        description: "Skip downloading the zstd-compressed repodata variant.",
+        value_type: "bool",
+        default: "false",
+    },
+    ConfigOptionDescription {
+        key: "run-post-link-scripts",
+        description: "Whether package post-link scripts are executed. `insecure` runs them (they can execute arbitrary code).",
+        value_type: "one of `false`, `insecure`",
+        default: "\"false\"",
+    },
+    ConfigOptionDescription {
+        key: "allow-symbolic-links",
+        description: "Allow symbolic links during package installation.",
+        value_type: "bool",
+        default: "(platform default)",
+    },
+    ConfigOptionDescription {
+        key: "allow-hard-links",
+        description: "Allow hard links during package installation.",
+        value_type: "bool",
+        default: "(platform default)",
+    },
+    ConfigOptionDescription {
+        key: "allow-ref-links",
+        description: "Allow ref links (copy-on-write) during package installation.",
+        value_type: "bool",
+        default: "(platform default)",
+    },
+    ConfigOptionDescription {
+        key: "s3-options",
+        description: "Per-bucket S3 configuration. See `s3-options.<bucket>.*` keys; can also be set as a JSON object.",
+        value_type: "map of bucket name → table",
+        default: "{}",
+    },
+    ConfigOptionDescription {
+        key: "s3-options.<bucket>",
+        description: "Configuration for the S3 bucket `<bucket>`. Can be set as a JSON object covering all three subkeys.",
+        value_type: "table",
+        default: "(empty)",
+    },
+    ConfigOptionDescription {
+        key: "s3-options.<bucket>.addressing-style",
+        description: "How to address the S3 bucket `<bucket>`: as a virtual host or through the path.",
+        value_type: "one of `virtual-host`, `path`",
+        default: "\"virtual-host\"",
+    },
+    ConfigOptionDescription {
+        key: "s3-options.<bucket>.endpoint-url",
+        description: "Endpoint URL for the S3 bucket `<bucket>`.",
+        value_type: "URL",
+        default: "(unset)",
+    },
+    ConfigOptionDescription {
+        key: "s3-options.<bucket>.region",
+        description: "Region for the S3 bucket `<bucket>`.",
+        value_type: "string",
+        default: "(unset)",
+    },
+    ConfigOptionDescription {
+        key: "shell",
+        description: "Shell integration settings. See `shell.*` keys; can also be set as a JSON object.",
+        value_type: "table",
+        default: "(empty)",
+    },
+    ConfigOptionDescription {
+        key: "shell.change-ps1",
+        description: "Add the `(pixi)` prefix to the shell prompt when an environment is active.",
+        value_type: "bool",
+        default: "true",
+    },
+    ConfigOptionDescription {
+        key: "shell.force-activate",
+        description: "Force re-activation of the environment on every command, bypassing the activation cache.",
+        value_type: "bool",
+        default: "false",
+    },
+    ConfigOptionDescription {
+        key: "shell.source-completion-scripts",
+        description: "Source the environment's autocompletion scripts when entering `pixi shell`.",
+        value_type: "bool",
+        default: "true",
+    },
+    ConfigOptionDescription {
+        key: "tls-no-verify",
+        description: "Disable TLS certificate verification for all network connections. Use only for testing or trusted internal networks.",
+        value_type: "bool",
+        default: "false",
+    },
+    ConfigOptionDescription {
+        key: "tls-root-certs",
+        description: "Which TLS root certificate store to use. `SSL_CERT_FILE` / `SSL_CERT_DIR` take precedence when set.",
+        value_type: "one of `webpki`, `system`",
+        default: "\"webpki\" (\"system\" on native-tls builds, such as the conda-forge package)",
+    },
+    ConfigOptionDescription {
+        key: "tool-platform",
+        description: "Platform used when installing build backends and other tools. Useful when you want tooling for a different platform than the current one.",
+        value_type: "platform",
+        default: "(current platform)",
+    },
+    ConfigOptionDescription {
+        key: "virtual-package-detectors",
+        description: "Settings for the virtual package detectors that channels register. See `virtual-package-detectors.*` keys; can also be set as a JSON object.",
+        value_type: "table",
+        default: "(empty)",
+    },
+    ConfigOptionDescription {
+        key: "virtual-package-detectors.consent",
+        description: "Saved decisions on whether a channel's detectors may run, keyed by the channel's base URL. Across configuration layers, `deny` wins over `allow`.",
+        value_type: "map of channel URL → `allow` or `deny`",
+        default: "{}",
+    },
+    ConfigOptionDescription {
+        key: "virtual-package-detectors.consent.<origin>",
+        description: "Whether the detectors registered by the channel `<origin>` may be installed and run. When unset, Pixi asks before running them.",
+        value_type: "one of `allow`, `deny`",
+        default: "(unset)",
+    },
+    ConfigOptionDescription {
+        key: "virtual-package-detectors.timeout-seconds",
+        description: "How long a detector, and separately its activation, may run. At most 300.",
+        value_type: "integer (seconds)",
+        default: "30",
+    },
+];
 
 /// Controls which root certificates to use for TLS connections.
 ///
@@ -155,18 +590,17 @@ static NETFS_REDIRECT_WARNED: LazyLock<Mutex<HashSet<CacheKind>>> =
 static GLOBAL_CACHE_CONFIG: LazyLock<CacheConfig> = LazyLock::new(|| Config::load_global().cache);
 
 /// Merges the config files at `locations`, lowest precedence first, skipping
-/// missing ones. A file that fails to load is an error, or, if `lenient`, is
-/// logged and skipped.
+/// missing ones and untrusted system-wide ones. A file that fails to load is
+/// an error, or, if `lenient`, is logged and skipped.
 fn merge_locations(locations: Vec<ConfigLocation>, lenient: bool) -> Result<Config, ConfigError> {
     let mut config = Config::default();
     for location in locations {
-        let loaded = match location.layer {
-            ConfigLayer::Shared => Config::from_shared_path(&location.path),
-            ConfigLayer::Tool => Config::from_path(&location.path),
-        };
-        match loaded {
+        match Config::from_location(&location) {
             Ok(c) => config = config.merge_config(c),
             Err(ConfigError::FileNotFound(_)) => (),
+            // Anyone who can plant an untrusted file must not be able to stop
+            // pixi from running for everybody else.
+            Err(e @ ConfigError::Untrusted(_)) => log_skipped(e),
             Err(e) if lenient => log_skipped(e),
             Err(e) => return Err(e),
         }
@@ -283,14 +717,16 @@ pub fn pixi_home() -> Option<PathBuf> {
 /// - If that is not set, the default cache directory of
 ///   [`rattler::default_cache_dir`] is used.
 pub fn get_cache_dir() -> Result<PathBuf, CacheDirError> {
-    resolve_cache_root(&GLOBAL_CACHE_CONFIG)
-        .map(|(path, _)| path)
-        .ok_or(CacheDirError)
+    resolve_cache_root(&GLOBAL_CACHE_CONFIG).map(|(path, _)| path)
 }
 
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
-#[error("could not determine default cache directory")]
-pub struct CacheDirError;
+pub enum CacheDirError {
+    #[error("could not determine default cache directory")]
+    NoDefault,
+    #[error("`{key}` must be an absolute path, got: {}", path.display())]
+    NotAbsolute { key: &'static str, path: PathBuf },
+}
 
 /// A path in the config that cannot be used as configured.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
@@ -676,11 +1112,19 @@ fn env_var_for(kind: CacheKind) -> &'static str {
     }
 }
 
-/// Read the per-kind path override from the environment, if set.
-fn env_path_for(kind: CacheKind) -> Option<PathBuf> {
-    std::env::var_os(env_var_for(kind))
+/// Read a selected override without requiring the directory to exist.
+fn cache_env_path(key: &'static str) -> Result<Option<PathBuf>, CacheDirError> {
+    std::env::var_os(key)
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
+        .map(|path| {
+            if path.is_absolute() {
+                Ok(path)
+            } else {
+                Err(CacheDirError::NotAbsolute { key, path })
+            }
+        })
+        .transpose()
 }
 
 /// Read the netfs-redirect policy from the environment. An unset or
@@ -705,14 +1149,14 @@ fn resolve_cache_kind_dir(
 ) -> Result<PathBuf, CacheDirError> {
     // Env vars override TOML for per-kind paths. Setting one bypasses the
     // redirect logic for that kind, mirroring the TOML field's semantics.
-    if let Some(p) = env_path_for(kind) {
+    if let Some(p) = cache_env_path(env_var_for(kind))? {
         return Ok(p);
     }
     if let Some(p) = cache_cfg.path_for(kind) {
         return Ok(p.to_path_buf());
     }
 
-    let (base, source) = resolve_cache_root(cache_cfg).ok_or(CacheDirError)?;
+    let (base, source) = resolve_cache_root(cache_cfg)?;
     let pinned = matches!(source, CacheDirSource::UserPinned);
 
     let redirect_mode = env_netfs_redirect().unwrap_or(cache_cfg.netfs_redirect);
@@ -753,25 +1197,26 @@ fn resolve_cache_kind_dir(
 
 /// Resolve the cache root, consulting (in order): `PIXI_CACHE_DIR`,
 /// `RATTLER_CACHE_DIR`, `[cache.root]` in config, XDG, rattler default.
-fn resolve_cache_root(cache_cfg: &CacheConfig) -> Option<(PathBuf, CacheDirSource)> {
-    if let Ok(dir) = std::env::var("PIXI_CACHE_DIR") {
-        return Some((PathBuf::from(dir), CacheDirSource::UserPinned));
-    }
-    if let Ok(dir) = std::env::var("RATTLER_CACHE_DIR") {
-        return Some((PathBuf::from(dir), CacheDirSource::UserPinned));
+fn resolve_cache_root(cache_cfg: &CacheConfig) -> Result<(PathBuf, CacheDirSource), CacheDirError> {
+    for key in ["PIXI_CACHE_DIR", "RATTLER_CACHE_DIR"] {
+        if let Some(dir) = cache_env_path(key)? {
+            return Ok((dir, CacheDirSource::UserPinned));
+        }
     }
     if let Some(root) = &cache_cfg.root {
-        return Some((root.clone(), CacheDirSource::UserPinned));
+        return Ok((root.clone(), CacheDirSource::UserPinned));
     }
     if let Some(xdg) = dirs::cache_dir()
         .map(|d| d.join(consts::PIXI_DIR))
         .and_then(|d| d.exists().then_some(d))
     {
-        return Some((xdg, CacheDirSource::Default));
+        return Ok((xdg, CacheDirSource::Default));
     }
     rattler::default_cache_dir()
         .ok()
+        .filter(|p| p.is_absolute())
         .map(|p| (p, CacheDirSource::Default))
+        .ok_or(CacheDirError::NoDefault)
 }
 
 #[derive(Parser, Debug, Default, Clone)]
@@ -891,6 +1336,7 @@ impl ConfigCliPrompt {
 // unknown/deprecated keys (e.g. `disable-jlap`) are silently consumed
 // and surface as `serde_ignored` warnings.
 pub use rattler_config::config::index::{IndexChannelConfig, IndexConfig};
+pub use rattler_config::config::package_cache::PackageCacheConfig;
 pub use rattler_config::config::repodata_config::{RepodataChannelConfig, RepodataConfig};
 
 #[derive(Parser, Debug, Default, Clone)]
@@ -986,6 +1432,10 @@ impl DetachedEnvironments {
     // enabled via a boolean), so workspace-level `[cache.detached-environments]`
     // overrides are honored. Callers should use
     // [`Config::detached_environments_dir`] rather than calling this directly.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "typed together with the config refactor, see #6707"
+    )]
     fn path(&self, cache: &CacheConfig) -> miette::Result<Option<PathBuf>> {
         let resolved_self = self.resolve_path()?;
         match resolved_self {
@@ -1321,6 +1771,10 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "RepodataConfig::is_empty")]
     pub repodata_config: RepodataConfig,
 
+    /// Ordered cache layers and their validation policy.
+    #[serde(default, skip_serializing_if = "PackageCacheConfig::is_default")]
+    pub package_cache: PackageCacheConfig,
+
     /// Options for the channels `pixi publish` indexes, with per-channel
     /// overrides keyed by channel URL or path.
     #[serde(default, skip_serializing_if = "IndexConfig::is_empty")]
@@ -1443,6 +1897,7 @@ impl Default for Config {
             loaded_from: Vec::new(),
             channel_config: default_channel_config(),
             repodata_config: RepodataConfig::default(),
+            package_cache: PackageCacheConfig::default(),
             index_config: IndexConfig::default(),
             pypi_config: PyPIConfig::default(),
             s3_options: S3OptionsMap::default(),
@@ -1503,6 +1958,7 @@ impl From<CommonConfig> for Config {
             }),
             mirrors: common.mirrors.into_iter().collect(),
             repodata_config: common.repodata_config,
+            package_cache: common.package_cache,
             index_config: common.index_config,
             s3_options: common.s3_options,
             concurrency: common.concurrency,
@@ -1767,6 +2223,9 @@ pub enum ConfigError {
     FileNotFound(PathBuf),
     #[error("failed to read config file")]
     ReadError(#[source] std::io::Error),
+    #[error("ignoring system-wide config file")]
+    #[diagnostic(help("only an administrator may create or modify a system-wide config file"))]
+    Untrusted(#[source] SystemConfigError),
     #[error("failed to parse config file '{}'", .1.display())]
     #[diagnostic(help("{FIX_CONFIG_HELP}"))]
     ParseError(#[source] ParseConfigError, PathBuf),
@@ -1782,7 +2241,7 @@ pub enum ConfigValidationError {
     #[error(transparent)]
     Path(#[from] ConfigPathError),
     #[error(transparent)]
-    VirtualPackageDetectors(#[from] rattler_config::config::ValidationError),
+    SharedConfig(#[from] rattler_config::config::ValidationError),
 }
 
 #[derive(thiserror::Error, miette::Diagnostic, Debug)]
@@ -1868,7 +2327,7 @@ impl Config {
     pub fn for_tests() -> Self {
         let mut config = Config::default();
         // Use prefix.dev as the default channel alias
-        config.channel_config.channel_alias = Url::parse("https://prefix.dev").unwrap();
+        config.channel_config.channel_alias = Url::parse("https://prefix.dev").unwrap().into();
 
         // Use conda-forge as the default channel
         config.default_channels = vec![NamedChannelOrUrl::Name("conda-forge".into())];
@@ -1957,19 +2416,46 @@ impl Config {
     ///
     /// I/O errors or parsing errors
     pub fn from_path(path: &Path) -> Result<Config, ConfigError> {
-        tracing::debug!("Loading config from {}", path.display());
-        let s = match fs_err::read_to_string(path) {
-            Ok(content) => content,
-            Err(e)
-                if e.kind() == std::io::ErrorKind::NotFound
-                    || e.kind() == std::io::ErrorKind::NotADirectory =>
-            {
-                return Err(ConfigError::FileNotFound(path.to_path_buf()));
-            }
-            Err(e) => return Err(ConfigError::ReadError(e)),
-        };
+        Self::from_location(&ConfigLocation {
+            path: ConfigPath::User(path.to_path_buf()),
+            layer: ConfigLayer::Tool,
+        })
+    }
 
-        let (mut config, unused_keys) = Config::from_toml(&s, Some(path))
+    /// Load the configuration file at `location`, parsed according to its
+    /// layer.
+    ///
+    /// # Errors
+    ///
+    /// I/O errors, parsing errors, or [`ConfigError::Untrusted`] for a
+    /// system-wide file that other users than administrators can modify
+    fn from_location(location: &ConfigLocation) -> Result<Config, ConfigError> {
+        let path = location.path.as_path();
+        tracing::debug!("Loading config from {}", path.display());
+        let content = match &location.path {
+            ConfigPath::User(user) => fs_err::read_to_string(user),
+            ConfigPath::System(system) => match system.read_trusted() {
+                Ok(content) => Ok(content),
+                Err(SystemConfigError::Io(error)) => Err(error),
+                Err(error @ SystemConfigError::Untrusted { .. }) => {
+                    return Err(ConfigError::Untrusted(error));
+                }
+            },
+        };
+        let content = content.map_err(|error| match error.kind() {
+            std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory => {
+                ConfigError::FileNotFound(path.to_path_buf())
+            }
+            _ => ConfigError::ReadError(error),
+        })?;
+        match location.layer {
+            ConfigLayer::Shared => Self::parse_shared(&content, path),
+            ConfigLayer::Tool => Self::parse_tool(&content, path),
+        }
+    }
+
+    fn parse_tool(s: &str, path: &Path) -> Result<Config, ConfigError> {
+        let (mut config, unused_keys) = Config::from_toml(s, Some(path))
             .map_err(|e| ConfigError::ParseError(e, path.to_path_buf()))?;
 
         if !unused_keys.is_empty() {
@@ -2014,19 +2500,14 @@ impl Config {
     ///
     /// I/O errors or parsing errors
     pub fn from_shared_path(path: &Path) -> Result<Config, ConfigError> {
-        tracing::debug!("Loading shared config from {}", path.display());
-        let s = match fs_err::read_to_string(path) {
-            Ok(content) => content,
-            Err(e)
-                if e.kind() == std::io::ErrorKind::NotFound
-                    || e.kind() == std::io::ErrorKind::NotADirectory =>
-            {
-                return Err(ConfigError::FileNotFound(path.to_path_buf()));
-            }
-            Err(e) => return Err(ConfigError::ReadError(e)),
-        };
+        Self::from_location(&ConfigLocation {
+            path: ConfigPath::User(path.to_path_buf()),
+            layer: ConfigLayer::Shared,
+        })
+    }
 
-        let (base, unused_keys) = ConfigBase::<Config>::from_toml_str_shared(&s)
+    fn parse_shared(s: &str, path: &Path) -> Result<Config, ConfigError> {
+        let (base, unused_keys) = ConfigBase::<Config>::from_toml_str_shared(s)
             .map_err(|e| ConfigError::ParseError(e.into(), path.to_path_buf()))?;
 
         // `rattler_config` folds the deprecated `tls-root-certs` spellings
@@ -2079,7 +2560,10 @@ impl Config {
     ///
     /// I/O errors or parsing errors
     pub fn try_load_system() -> Result<Config, ConfigError> {
-        Self::from_path(&config_path_system())
+        Self::from_location(&ConfigLocation {
+            path: ConfigPath::System(config_path_system()),
+            layer: ConfigLayer::Tool,
+        })
     }
 
     /// Load the system-wide config layer: the shared file with the pixi file
@@ -2102,6 +2586,7 @@ impl Config {
 
         // Validate that all configured [cache] paths are absolute.
         self.cache.validate()?;
+        rattler_config::config::Config::validate(&self.package_cache)?;
         rattler_config::config::Config::validate(&self.virtual_package_detectors)?;
 
         Ok(())
@@ -2216,6 +2701,8 @@ impl Config {
     pub fn get_keys(&self) -> &[&str] {
         &[
             "authentication-override-file",
+            "build",
+            "build.package-format",
             "cache",
             "cache.build-tool-environments",
             "cache.conda-packages",
@@ -2246,6 +2733,9 @@ impl Config {
             "index-config.write-zst",
             "mirrors",
             "offline",
+            "package-cache",
+            "package-cache.layers",
+            "package-cache.validation",
             "pinning-strategy",
             "proxy-config",
             "proxy-config.http",
@@ -2283,6 +2773,11 @@ impl Config {
         ]
     }
 
+    /// Metadata for every configuration key, parallel to [`Self::get_keys`].
+    pub fn describe_keys(&self) -> &'static [ConfigOptionDescription] {
+        CONFIG_OPTION_DESCRIPTIONS
+    }
+
     /// Merge the `other` config into `self`.
     /// The `other` config will have higher priority
     #[must_use]
@@ -2318,6 +2813,10 @@ impl Config {
                 .repodata_config
                 .merge_config(&other.repodata_config)
                 .expect("RepodataConfig::merge_config is infallible"),
+            package_cache: self
+                .package_cache
+                .merge_config(&other.package_cache)
+                .expect("PackageCacheConfig::merge_config is infallible"),
             index_config: self
                 .index_config
                 .merge_config(&other.index_config)
@@ -2438,6 +2937,10 @@ impl Config {
     /// Resolve the detached-environments directory for this config, honoring
     /// this config's `[cache]` settings when the directory has to be derived.
     /// Returns `None` when detached-environments is disabled.
+    #[expect(
+        clippy::disallowed_types,
+        reason = "typed together with the config refactor, see #6707"
+    )]
     pub fn detached_environments_dir(&self) -> miette::Result<Option<PathBuf>> {
         self.detached_environments().path(&self.cache)
     }
@@ -2589,6 +3092,19 @@ impl Config {
                     key: key.to_string(),
                 });
             }
+            "build" => {
+                self.build = value
+                    .map(|v| serde_json::de::from_str(&v))
+                    .transpose()
+                    .map_err(invalid_value(key))?
+                    .unwrap_or_default();
+            }
+            "build.package-format" => {
+                self.build.package_format = value
+                    .map(|v| serde_json::from_value(serde_json::Value::String(v)))
+                    .transpose()
+                    .map_err(invalid_value(key))?;
+            }
             "tool-platform" => {
                 self.tool_platform = value
                     .as_deref()
@@ -2623,6 +3139,32 @@ impl Config {
                     // them through the whole `index-config` table instead.
                     _ => return Err(err),
                 }
+            }
+            "package-cache" | "package-cache.layers" | "package-cache.validation" => {
+                let mut section = self.package_cache.clone();
+                match key {
+                    "package-cache.layers" => {
+                        section.layers = value
+                            .map(|s| serde_json::from_str(&s))
+                            .transpose()
+                            .map_err(invalid_value(key))?;
+                    }
+                    "package-cache.validation" => {
+                        section.validation = value
+                            .map(|s| serde_json::from_value(s.into()))
+                            .transpose()
+                            .map_err(invalid_value(key))?;
+                    }
+                    _ => {
+                        section = value
+                            .map(|s| serde_json::from_str(&s))
+                            .transpose()
+                            .map_err(invalid_value(key))?
+                            .unwrap_or_default();
+                    }
+                }
+                rattler_config::config::Config::validate(&section).map_err(invalid_value(key))?;
+                self.package_cache = section;
             }
             key if key.starts_with("repodata-config") => {
                 if key == "repodata-config" {
@@ -3042,15 +3584,9 @@ impl Config {
     /// The configuration shared with other rattler-based tools alone: the
     /// shared system file with the shared user files on top.
     pub fn load_shared() -> Config {
-        let mut config = Config::default();
-        for path in std::iter::once(shared_system_config_path()).chain(shared_user_config_paths()) {
-            match Config::from_shared_path(&path) {
-                Ok(loaded) => config = config.merge_config(loaded),
-                Err(ConfigError::FileNotFound(_)) => (),
-                Err(e) => log_skipped(e),
-            }
-        }
-        config
+        let mut shared = vec![ConfigPath::System(shared_system_config_path())];
+        shared.extend(user_paths(shared_user_config_paths()));
+        merge_locations(layer_locations(shared, Vec::new()), true).unwrap_or_default()
     }
 
     /// Save the config to the given path.
@@ -3070,16 +3606,17 @@ impl Config {
     }
 
     /// Constructs a [`GatewayBuilder`] with preconfigured settings.
-    pub fn gateway(&self) -> GatewayBuilder {
-        let repodata_cache = self.cache_dir_for(CacheKind::Repodata).unwrap_or_else(|e| {
-            tracing::error!("failed to determine repodata cache directory: {e}");
-            std::env::current_dir().unwrap_or_else(|_| PathBuf::from("./"))
-        });
-
-        Gateway::builder()
+    pub fn gateway(&self) -> Result<GatewayBuilder, CacheDirError> {
+        let repodata_cache = self.cache_dir_for(CacheKind::Repodata)?;
+        let package_cache = rattler::package_cache::PackageCache::from_package_cache_config(
+            &self.package_cache,
+            repodata_cache.join(pixi_consts::consts::CONDA_PACKAGE_CACHE_DIR),
+        );
+        Ok(Gateway::builder()
             .with_cache_dir(repodata_cache)
+            .with_package_cache(package_cache)
             .with_channel_config(self.into())
-            .with_max_concurrent_requests(self.max_concurrent_downloads())
+            .with_max_concurrent_requests(self.max_concurrent_downloads()))
     }
 
     pub fn compute_s3_config(&self) -> HashMap<String, s3_middleware::S3Config> {
@@ -3113,7 +3650,7 @@ impl Config {
 }
 
 /// Returns the path to the system-level pixi config file.
-pub fn config_path_system() -> PathBuf {
+pub fn config_path_system() -> SystemConfigPath {
     // TODO: the base_path for Windows is currently hardcoded, it should be
     // determined via the system API to support general volume label
     #[cfg(target_os = "windows")]
@@ -3121,7 +3658,7 @@ pub fn config_path_system() -> PathBuf {
     #[cfg(not(target_os = "windows"))]
     let base_path = PathBuf::from("/etc");
 
-    base_path.join(consts::CONFIG_DIR).join(consts::CONFIG_FILE)
+    SystemConfigPath::new(base_path.join(consts::CONFIG_DIR).join(consts::CONFIG_FILE))
 }
 
 /// Returns the path(s) to the global pixi config file.
@@ -3183,8 +3720,8 @@ fn user_config_write_path_from(
 pub fn config_search_locations() -> Vec<ConfigLocation> {
     let mut locations = system_config_locations();
     locations.extend(layer_locations(
-        shared_user_config_paths(),
-        config_path_global(),
+        user_paths(shared_user_config_paths()),
+        user_paths(config_path_global()),
     ));
     locations
 }
@@ -3194,16 +3731,20 @@ pub fn config_search_locations() -> Vec<ConfigLocation> {
 /// ([`config_path_system`]) on top.
 pub fn system_config_locations() -> Vec<ConfigLocation> {
     layer_locations(
-        vec![shared_system_config_path()],
-        vec![config_path_system()],
+        vec![ConfigPath::System(shared_system_config_path())],
+        vec![ConfigPath::System(config_path_system())],
     )
+}
+
+fn user_paths(paths: Vec<PathBuf>) -> Vec<ConfigPath> {
+    paths.into_iter().map(ConfigPath::User).collect()
 }
 
 /// Pair up the shared and pixi files of one level, shared first so that the
 /// pixi file wins. A path in both is only visited as a pixi file, which
 /// accepts a superset of the shared keys.
-fn layer_locations(shared: Vec<PathBuf>, tool: Vec<PathBuf>) -> Vec<ConfigLocation> {
-    let shared: Vec<PathBuf> = shared
+fn layer_locations(shared: Vec<ConfigPath>, tool: Vec<ConfigPath>) -> Vec<ConfigLocation> {
+    let shared: Vec<ConfigPath> = shared
         .into_iter()
         .filter(|path| !tool.contains(path))
         .collect();
@@ -3932,6 +4473,10 @@ UNUSED = "unused"
                     addressing_style: S3AddressingStyle::VirtualHost,
                 },
             )])),
+            package_cache: PackageCacheConfig {
+                layers: Some(Vec::new()),
+                ..Default::default()
+            },
             repodata_config: RepodataConfig {
                 default: RepodataChannelConfig {
                     disable_bzip2: Some(true),
@@ -4133,8 +4678,8 @@ UNUSED = "unused"
             .filter(|location| location.layer == ConfigLayer::Tool)
             .map(|location| location.path.clone())
             .collect();
-        let expected: Vec<_> = std::iter::once(config_path_system())
-            .chain(config_path_global())
+        let expected: Vec<_> = std::iter::once(ConfigPath::System(config_path_system()))
+            .chain(user_paths(config_path_global()))
             .collect();
         assert_eq!(pixi_paths, expected);
 
@@ -4143,8 +4688,11 @@ UNUSED = "unused"
         let layers: Vec<_> = locations.iter().map(|location| location.layer).collect();
         assert_eq!(layers[0], ConfigLayer::Shared);
         assert_eq!(layers[1], ConfigLayer::Tool);
-        assert_eq!(locations[0].path, shared_system_config_path());
-        assert_eq!(locations[1].path, config_path_system());
+        assert_eq!(
+            locations[0].path,
+            ConfigPath::System(shared_system_config_path())
+        );
+        assert_eq!(locations[1].path, ConfigPath::System(config_path_system()));
 
         let user_layers = &layers[2..];
         let first_pixi = user_layers
@@ -4187,16 +4735,12 @@ UNUSED = "unused"
         fs_err::write(&selected, "tls-no-verify = false\n").unwrap();
 
         let locations = match layer {
-            ConfigLayer::Shared => layer_locations(candidates, Vec::new()),
-            ConfigLayer::Tool => layer_locations(Vec::new(), candidates),
+            ConfigLayer::Shared => layer_locations(user_paths(candidates), Vec::new()),
+            ConfigLayer::Tool => layer_locations(Vec::new(), user_paths(candidates)),
         };
         let mut config = Config::default();
         for location in locations {
-            let loaded = match location.layer {
-                ConfigLayer::Shared => Config::from_shared_path(&location.path),
-                ConfigLayer::Tool => Config::from_path(&location.path),
-            };
-            match loaded {
+            match Config::from_location(&location) {
                 Ok(loaded) => config = config.merge_config(loaded),
                 Err(ConfigError::FileNotFound(_)) => {}
                 Err(error) => panic!("{error}"),
@@ -4647,6 +5191,29 @@ UNUSED = "unused"
             )
             .unwrap();
 
+        config
+            .set("build.package-format", Some("tar-bz2:1".to_string()))
+            .unwrap();
+        assert_eq!(
+            config.build.package_format,
+            Some(PackageFormatAndCompression::from_str("tar-bz2:1").unwrap())
+        );
+        config
+            .set(
+                "build",
+                Some(r#"{"package-format": "conda:max"}"#.to_string()),
+            )
+            .unwrap();
+        assert_eq!(
+            config.build.package_format,
+            Some(PackageFormatAndCompression::from_str("conda:max").unwrap())
+        );
+        assert!(
+            config
+                .set("build.package-format", Some("zip".to_string()))
+                .is_err()
+        );
+
         // Test concurrency configuration
         config
             .set("concurrency.solves", Some("5".to_string()))
@@ -4932,7 +5499,7 @@ UNUSED = "unused"
     }
 
     impl ScopedEnv {
-        fn set(key: &'static str, value: &str) -> Self {
+        fn set(key: &'static str, value: impl AsRef<std::ffi::OsStr>) -> Self {
             let prev = std::env::var_os(key);
             // SAFETY: tests take NETFS_ENV_LOCK before touching the process env,
             // so no other thread is reading/writing env simultaneously.
@@ -4991,13 +5558,14 @@ UNUSED = "unused"
         let _guard = NETFS_ENV_LOCK.lock().unwrap();
         // Even with force-redirect set, an explicit user pin must win.
         let _force = ScopedEnv::set("PIXI_FORCE_NETFS_REDIRECT", "1");
-        let _pin = ScopedEnv::set("PIXI_CACHE_DIR", "/some/user/path");
+        let root = std::env::temp_dir().join("pinned");
+        let _pin = ScopedEnv::set("PIXI_CACHE_DIR", &root);
         let _rattler = ScopedEnv::unset("RATTLER_CACHE_DIR");
 
         let got = Config::default()
             .cache_dir_for(CacheKind::PypiMapping)
             .unwrap();
-        assert_eq!(got, PathBuf::from("/some/user/path/conda-pypi-mapping"));
+        assert_eq!(got, root.join("conda-pypi-mapping"));
     }
 
     #[test]
@@ -5245,18 +5813,19 @@ UNUSED = "unused"
         // wins and bypasses redirect.
         let _force = ScopedEnv::set("PIXI_FORCE_NETFS_REDIRECT", "1");
         let _disable = ScopedEnv::unset("PIXI_DISABLE_NETFS_REDIRECT");
-        let _env = ScopedEnv::set("PIXI_CACHE_PYPI_MAPPING_DIR", "/from/env/mapping");
+        let mapping = std::env::temp_dir().join("env-mapping");
+        let _env = ScopedEnv::set("PIXI_CACHE_PYPI_MAPPING_DIR", &mapping);
 
         let config = Config {
             cache: CacheConfig {
-                pypi_mapping: Some(PathBuf::from("/from/toml/mapping")),
+                pypi_mapping: Some(std::env::temp_dir().join("toml-mapping")),
                 ..CacheConfig::default()
             },
             ..Config::default()
         };
 
         let got = config.cache_dir_for(CacheKind::PypiMapping).unwrap();
-        assert_eq!(got, PathBuf::from("/from/env/mapping"));
+        assert_eq!(got, mapping);
     }
 
     #[test]
@@ -5264,22 +5833,23 @@ UNUSED = "unused"
         let _guard = NETFS_ENV_LOCK.lock().unwrap();
         let _force = ScopedEnv::unset("PIXI_FORCE_NETFS_REDIRECT");
         let _disable = ScopedEnv::unset("PIXI_DISABLE_NETFS_REDIRECT");
-        let _cache = ScopedEnv::set("PIXI_CACHE_DIR", "/pinned/root");
+        let root = std::env::temp_dir().join("pinned");
+        let repodata = std::env::temp_dir().join("env-repodata");
+        let _cache = ScopedEnv::set("PIXI_CACHE_DIR", &root);
         let _rattler = ScopedEnv::unset("RATTLER_CACHE_DIR");
-        let _env = ScopedEnv::set("PIXI_CACHE_REPODATA_DIR", "/from/env/repodata");
+        let _env = ScopedEnv::set("PIXI_CACHE_REPODATA_DIR", &repodata);
 
         // Repodata uses the env-var path verbatim.
         let got_repo = Config::default()
             .cache_dir_for(CacheKind::Repodata)
             .unwrap();
-        assert_eq!(got_repo, PathBuf::from("/from/env/repodata"));
+        assert_eq!(got_repo, repodata);
 
         // Other kinds keep their default subdir under the pinned root.
         let got_wheels = Config::default()
             .cache_dir_for(CacheKind::PypiWheels)
             .unwrap();
-        assert!(got_wheels.starts_with("/pinned/root"));
-        assert!(!got_wheels.starts_with("/from/env"));
+        assert_eq!(got_wheels, root.join(consts::PYPI_CACHE_DIR));
     }
 
     #[test]
@@ -5339,5 +5909,31 @@ UNUSED = "unused"
         };
         let err = config.validate().unwrap_err();
         assert!(format!("{err}").contains("cache.conda-packages"));
+    }
+
+    #[test]
+    fn describe_keys_matches_get_keys() {
+        let config = Config::default();
+        let keys: Set<&str> = config.get_keys().iter().copied().collect();
+        let described: Set<&str> = config.describe_keys().iter().map(|opt| opt.key).collect();
+        let missing: Vec<&str> = keys.difference(&described).copied().collect();
+        let extra: Vec<&str> = described.difference(&keys).copied().collect();
+        assert!(
+            missing.is_empty() && extra.is_empty(),
+            "describe_keys() out of sync with get_keys(); missing: {missing:?}, extra: {extra:?}"
+        );
+    }
+
+    #[test]
+    fn describe_keys_have_non_empty_metadata() {
+        for opt in Config::default().describe_keys() {
+            assert!(
+                !opt.description.is_empty(),
+                "{} has no description",
+                opt.key
+            );
+            assert!(!opt.value_type.is_empty(), "{} has no value_type", opt.key);
+            assert!(!opt.default.is_empty(), "{} has no default", opt.key);
+        }
     }
 }

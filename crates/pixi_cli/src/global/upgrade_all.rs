@@ -2,7 +2,7 @@ use clap::Parser;
 use pixi_config::ConfigCli;
 use rattler_conda_types::Subdir;
 
-use crate::cli_config::ChannelsConfig;
+use crate::{cli_config::ChannelsConfig, global::GlobalCommandError};
 
 /// Upgrade all globally installed packages
 /// This command has been removed, please use `pixi global update` instead
@@ -19,9 +19,6 @@ pub struct Args {
     platform: Subdir,
 }
 
-pub async fn execute(_args: Args) -> miette::Result<()> {
-    Err(
-        miette::miette!("You can call `pixi global update` for most use cases")
-            .wrap_err("`pixi global upgrade-all` has been removed"),
-    )
+pub async fn execute(_args: Args) -> Result<(), GlobalCommandError> {
+    Err(GlobalCommandError::UpgradeAllRemoved)
 }

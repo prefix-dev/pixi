@@ -61,6 +61,7 @@ You can customize the CMake backend behavior using the `[package.build.config]` 
 - **Target Merge Behavior**: `Overwrite` - Platform-specific arguments completely replace base arguments
 
 Additional command-line arguments to pass to the CMake configuration step. These arguments are inserted into the `cmake` command that configures your project.
+Each entry is quoted and passed to `cmake` as a single argument, so write each flag as its own entry; environment variables such as `$PREFIX` (or `%PREFIX%` on Windows) are still expanded.
 
 ```toml
 [package.build.config]

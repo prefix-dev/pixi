@@ -12,6 +12,8 @@ license.workspace = true
 [dependencies]
 chrono = { workspace = true }
 dunce = { workspace = true }
+# uv's public timestamp API still uses jiff 0.2.
+jiff_uv = { package = "jiff", version = "0.2" }
 miette = { workspace = true }
 pathdiff = { workspace = true }
 pep440_rs = { workspace = true }

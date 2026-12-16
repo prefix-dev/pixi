@@ -280,7 +280,7 @@ pub async fn create_exec_prefix(
     let reinstall_all = env_lock.was_interrupted();
 
     // Construct a gateway to get repodata.
-    let gateway = config.gateway().with_client(client.clone()).finish();
+    let gateway = config.gateway()?.with_client(client.clone()).finish();
 
     let channels = args.channels.resolve_from_config(config)?;
     let channel_urls: Vec<ChannelUrl> = channels
@@ -337,9 +337,13 @@ pub async fn create_exec_prefix(
 
     // `pixi exec` solves outside the command dispatcher, so it has to build
     // the offline exclusions itself rather than inheriting them.
+    let package_cache = PackageCache::from_package_cache_config(
+        &config.package_cache,
+        cache_dir.join(pixi_consts::consts::CONDA_PACKAGE_CACHE_DIR),
+    );
     let excluded_candidates = exclusions_for_solve(
         config.offline(),
-        &PackageCache::new(cache_dir.join(pixi_consts::consts::CONDA_PACKAGE_CACHE_DIR)),
+        &package_cache,
         repodata.iter().flat_map(|repo_data| repo_data.iter()),
     )
     .await
@@ -425,9 +429,7 @@ pub async fn create_exec_prefix(
                 .clear_when_done(true)
                 .finish(),
         )
-        .with_package_cache(PackageCache::new(
-            cache_dir.join(pixi_consts::consts::CONDA_PACKAGE_CACHE_DIR),
-        ));
+        .with_package_cache(package_cache);
     if reinstall_all {
         installer = installer.with_reinstall_packages(
             solved_records
@@ -500,8 +502,9 @@ fn list_exec_environment<'a>(
         )
     };
     packages_to_output.sort_by(|a, b| a.name.cmp(&b.name));
-    println!("{output_message}");
-    print_package_table(packages_to_output).into_diagnostic()?;
+    crate::shared::stdout::println(output_message)?;
+    crate::shared::stdout::ignore_broken_pipe(print_package_table(packages_to_output))
+        .into_diagnostic()?;
     Ok(())
 }
 

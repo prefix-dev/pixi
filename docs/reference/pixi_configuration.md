@@ -94,6 +94,20 @@ of the system and user-level config layers — the project-local
 
 The following reference describes all available configuration options.
 
+!!! tip "Describing options from the CLI"
+    Run `pixi config list --describe` to print every option with its type, default and a short explanation.
+    Options with a value in the merged configuration are shown with it, the rest are commented out and show their default.
+    Options inside a table you have configured, such as `concurrency`, show their effective value even if you didn't set them.
+    Pass a key to describe a single option, or add `--json` for machine-readable output.
+
+    ```shell
+    $ pixi config list --describe tls-no-verify
+    # Disable TLS certificate verification for all network connections. Use only for testing or trusted internal networks.
+    # Type: bool
+    # Default: false
+    # tls-no-verify = false
+    ```
+
 ### `default-channels`
 
 The `default-channels` provide fallback channels for commands that do not obtain channels from an existing workspace or
@@ -353,6 +367,40 @@ Now `proxy-config` table supports the following options:
 ```
 
 
+### `package-cache`
+
+#### Cache layers
+
+Pixi searches these directories in order, then its own conda package cache.
+Use absolute paths. Changing the [cache root](#cache) with `PIXI_CACHE_DIR` or `RATTLER_CACHE_DIR` does not change layer paths.
+
+```toml
+[[package-cache.layers]]
+path = "/shared/conda/pkgs"
+writable = false
+
+[[package-cache.layers]]
+path = "/scratch/team/pkgs"
+include = ["pytorch"]
+writable = true
+```
+
+The first layer is read-only. The second layer accepts reads and writes for the exact package name `pytorch` (any version or build).
+If you omit `writable`, Pixi uses `"detect"`: it tries to write and skips to the next layer if the destination denies the write or is read-only.
+With `writable = true`, it reports the error instead.
+
+A workspace's `layers` list replaces the inherited list; `layers = []` disables inherited layers.
+
+#### Validation
+
+The default (`"skip"`) checks the package's `index.json`. Use `"fast"` to check that files exist or `"full"` to also verify their hashes.
+Set the default for all layers as shown below, or set `validation` on an individual layer.
+
+```toml
+[package-cache]
+validation = "full"
+```
+
 ### `repodata-config`
 
 Configuration for repodata fetching.
@@ -462,9 +510,21 @@ architecture for which there is fewer support for certain build backends.
     The virtual packages for the tool platform are detected from the current system. If the tool platform is for a different
     operating system than the current system, no virtual packages will be used.
 
+### `build`
+
+Build settings for `rattler-build`, which reads them from the shared `rattler` configuration (see [Configuration shared with other rattler-based tools](#configuration-shared-with-other-rattler-based-tools)).
+Pixi itself does not use them; `pixi publish` takes a `--package-format` option instead.
+
+- `package-format`: the package format, `conda` or `tar-bz2`, optionally followed by `:` and a compression level such as `max`, `min` or a number.
+
+```toml title="config.toml"
+--8<-- "docs/source_files/pixi_config_tomls/main_config.toml:build"
+```
+
 ### `cache`
 
-The `[cache]` table lets you redirect specific pixi caches independently.
+Use `cache.conda-packages` to choose Pixi's directory for extracted conda packages.
+To search additional directories instead, use [cache layers](#cache-layers).
 
 ```toml title="config.toml"
 --8<-- "docs/source_files/pixi_config_tomls/main_config.toml:cache"

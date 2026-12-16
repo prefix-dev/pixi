@@ -1,0 +1,27 @@
+[package]
+name = "pixi_task_resolve"
+version = "0.1.0"
+authors.workspace = true
+edition.workspace = true
+description = "Resolves Pixi tasks from a workspace manifest into runnable steps"
+readme.workspace = true
+homepage.workspace = true
+repository.workspace = true
+license.workspace = true
+
+[dependencies]
+fancy_display = { workspace = true }
+indexmap = { workspace = true }
+itertools = { workspace = true }
+miette = { workspace = true }
+pixi_consts = { workspace = true }
+pixi_manifest = { workspace = true }
+pixi_task_runner = { workspace = true }
+shlex = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+
+[dev-dependencies]
+assert_matches = { workspace = true }
+rattler_conda_types = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt"] }

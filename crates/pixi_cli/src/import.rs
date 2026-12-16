@@ -79,7 +79,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     } else {
         miette::bail!(
             "Tried all formats for input file, but none were successful. Pass a `format` argument to see the specific error for that format."
-        )
+        );
     }
 }
 

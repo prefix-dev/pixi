@@ -8,8 +8,7 @@ use std::{
     sync::Arc,
 };
 
-pub use environment::EnvironmentName;
-use environment::ParseEnvironmentNameError;
+pub use environment::{EnvironmentName, ParseEnvironmentNameError};
 use fancy_display::FancyDisplay;
 use fs::tokio as tokio_fs;
 use fs_err as fs;
@@ -45,7 +44,7 @@ use pixi_core::host::{
 use pixi_core::lock_file::virtual_packages::{
     VirtualPackageRequirements, required_virtual_package_specs,
 };
-use pixi_core::repodata::Repodata;
+use pixi_core::repodata::{GatewayInitError, Repodata};
 use pixi_core::workspace::stdlib_variants::{StdlibVersionPin, derive_stdlib_variants};
 use pixi_manifest::platform::host::{host_subdir, platform_from_detected};
 use pixi_manifest::{
@@ -53,6 +52,7 @@ use pixi_manifest::{
     WorkspaceManifest, resolve_exclude_newer, stale_exemptions,
 };
 use pixi_path::AbsPathBuf;
+use pixi_record::PixiRecord;
 use pixi_reporters::TopLevelProgress;
 use pixi_spec::{BinarySpec, PathBinarySpec, ResolvedExcludeNewer, SpecConversionError};
 use pixi_spec_containers::DependencyMap;
@@ -65,7 +65,7 @@ use pixi_utils::{
 };
 use rattler_conda_types::{
     ChannelConfig, ChannelUrl, GenericVirtualPackage, MatchSpec, PackageName, ParseChannelError,
-    PrefixRecord, Subdir, menuinst::MenuMode, package::CondaArchiveIdentifier,
+    PrefixRecord, Subdir, Version, menuinst::MenuMode, package::CondaArchiveIdentifier,
 };
 use rattler_menuinst::MenuInstError;
 use rattler_networking::LazyClient;
@@ -306,6 +306,10 @@ pub enum InstallEnvironmentError {
 
     #[error(transparent)]
     #[diagnostic(transparent)]
+    Gateway(#[from] GatewayInitError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
     HostDetect(#[from] HostDetectError),
 
     #[error(transparent)]
@@ -340,6 +344,22 @@ pub enum InstallEnvironmentError {
     #[error(transparent)]
     #[diagnostic(transparent)]
     EnvironmentFile(#[from] EnvironmentFileError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    CondaMeta(#[from] CondaMetaError),
+}
+
+/// A solved global environment, see [`Project::solve_environment`].
+pub struct SolvedEnvironment {
+    records: Vec<PixiRecord>,
+    host: HostDetection,
+    build_environment: BuildEnvironment,
+    variant_config: VariantConfig,
+    exclude_newer: Option<ResolvedExcludeNewer>,
+    channels: Vec<ChannelUrl>,
+    inline_packages: BTreeMap<PackageName, InlinePackage>,
+    dependencies_names: Vec<PackageName>,
 }
 
 /// A failed solve of a global environment.
@@ -1121,11 +1141,11 @@ impl Project {
         }
     }
 
-    pub async fn install_environment_with_options(
+    /// Solves an environment from the manifest without touching its prefix.
+    pub async fn solve_environment(
         &self,
         env_name: &EnvironmentName,
-        force_reinstall: bool,
-    ) -> Result<EnvironmentUpdate, InstallEnvironmentError> {
+    ) -> Result<SolvedEnvironment, InstallEnvironmentError> {
         let environment = self
             .environment(env_name)
             .ok_or_else(|| ManifestError::EnvironmentNotFound(env_name.clone()))?;
@@ -1274,6 +1294,38 @@ impl Project {
             })?;
         let pixi_records: Vec<_> = (*records_arc).clone();
 
+        Ok(SolvedEnvironment {
+            records: pixi_records,
+            host,
+            build_environment,
+            variant_config,
+            exclude_newer,
+            channels,
+            inline_packages,
+            dependencies_names,
+        })
+    }
+
+    pub async fn install_environment_with_options(
+        &self,
+        env_name: &EnvironmentName,
+        force_reinstall: bool,
+    ) -> Result<EnvironmentUpdate, InstallEnvironmentError> {
+        let SolvedEnvironment {
+            records: pixi_records,
+            host,
+            build_environment,
+            variant_config,
+            exclude_newer,
+            channels,
+            inline_packages,
+            dependencies_names,
+        } = self.solve_environment(env_name).await?;
+        let environment = self
+            .environment(env_name)
+            .ok_or_else(|| ManifestError::EnvironmentNotFound(env_name.clone()))?;
+        let command_dispatcher = self.command_dispatcher()?;
+
         // Move this to a separate function to avoid code duplication
         try_increase_rlimit_to_sensible();
 
@@ -1354,6 +1406,39 @@ impl Project {
 
         let install_changes = get_install_changes(result.transaction);
         Ok(EnvironmentUpdate::new(install_changes, dependencies_names))
+    }
+
+    /// Returns the direct dependencies of an environment for which a solve
+    /// picks a different version than the installed one, as
+    /// `(name, installed, solved)`. The prefix is not changed.
+    pub async fn outdated_packages(
+        &self,
+        env_name: &EnvironmentName,
+    ) -> Result<Vec<(PackageName, Version, Version)>, InstallEnvironmentError> {
+        let solved = self.solve_environment(env_name).await?;
+        // Not `environment_prefix`, which creates the directory.
+        let installed = find_package_records(
+            &self
+                .env_root
+                .path()
+                .join(env_name.as_str())
+                .join(consts::CONDA_META_DIR),
+        )
+        .await?;
+
+        Ok(solved
+            .dependencies_names
+            .iter()
+            .filter_map(|name| {
+                let installed = installed
+                    .iter()
+                    .find(|record| &record.repodata_record.package_record.name == name)?;
+                let solved = solved.records.iter().find(|record| record.name() == name)?;
+                let installed = installed.repodata_record.package_record.version.version();
+                let solved = solved.package_record().version.version();
+                (installed != solved).then(|| (name.clone(), installed.clone(), solved.clone()))
+            })
+            .collect())
     }
 
     /// Record the resolved platform and the installed packages' requirements in
@@ -2253,6 +2338,7 @@ impl Project {
                                 .clone(),
                         )
                         .with_cache_dirs(cache_dirs)
+                        .with_package_cache_config(self.config().package_cache.clone())
                         .with_root_dir(root_dir)
                         .with_download_client(
                             self.authenticated_client()
@@ -2460,13 +2546,13 @@ fn inline_packages_for_environment(
 
 impl Repodata for Project {
     /// Returns the [`Gateway`] used by this project.
-    fn repodata_gateway(&self) -> Result<&Gateway, ReqwestClientError> {
+    fn repodata_gateway(&self) -> Result<&Gateway, GatewayInitError> {
         self.repodata_gateway.get_or_try_init(|| {
             let client = self.authenticated_client()?.clone();
             let concurrent_downloads = self.concurrent_downloads_semaphore();
             Ok(self
                 .config()
-                .gateway()
+                .gateway()?
                 .with_client(client)
                 .with_max_concurrent_requests(concurrent_downloads)
                 .finish())

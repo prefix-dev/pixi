@@ -107,7 +107,7 @@ impl PackageSpec for pbt::PackageSpec {
                 Some(source_spec.clone()),
             )),
             pbt::PackageSpec::PinCompatible(_) | pbt::PackageSpec::PinSubpackage(_) => {
-                miette::bail!("pin specs cannot be converted to a concrete match spec")
+                miette::bail!("pin specs cannot be converted to a concrete match spec");
             }
         }
     }

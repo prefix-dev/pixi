@@ -100,6 +100,7 @@ You can customize the Rust backend behavior using the `[package.build.config]` s
 - **Target Merge Behavior**: `Overwrite` - Platform-specific arguments completely replace base arguments
 
 Additional command-line arguments to pass to the `cargo install` command. These arguments are appended to the cargo command that builds and installs your project.
+Each entry is quoted and passed to `cargo install` as a single argument, so write each flag as its own entry; environment variables such as `$PREFIX` (or `%PREFIX%` on Windows) are still expanded.
 
 ```toml
 [package.build.config]

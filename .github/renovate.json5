@@ -20,6 +20,12 @@
       "enabled": false
     },
     {
+      "description": "The Alpine jobs pin ubuntu-24.04 until jirutka/setup-alpine works with sudo on ubuntu-26.04: https://github.com/jirutka/setup-alpine/pull/35",
+      "matchPackageNames": "ubuntu",
+      "matchManagers": ["github-actions"],
+      "enabled": false
+    },
+    {
       "groupName": "cargo lock file maintenance",
       "matchManagers": ["cargo"],
       "matchUpdateTypes": ["lockFileMaintenance"],
