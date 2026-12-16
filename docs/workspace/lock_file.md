@@ -38,12 +38,12 @@ Pixi automatically updates the lock file when needed to reflect changes to the m
 
 The following commands can be used to explicitly create or update the lock file:
 
-`pixi lock`
+[`pixi lock`](../reference/cli/pixi/lock.md)
 : Make the lock file consistent with the manifest. No changes will be made if the lock file [satisfies the manifest](#lock-file-satisfiability).
   Otherwise, dependency resolution will be performed and the lock file will be updated accordingly. This will only update the
   lock file if it is out of sync with the manifest, typically because the manifest has changed.
 
-`pixi update`
+[`pixi update`](../reference/cli/pixi/update.md)
 : Re-resolve dependencies and update the lock file accordingly. This will update the lock file
   to newer versions compatible with the manifest, i.e., pick up new package releases.
 
