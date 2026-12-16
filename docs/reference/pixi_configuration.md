@@ -466,7 +466,7 @@ url = "https://mirrors.example.com/pypi/web/simple/"
 artifact-base-url = "https://mirrors.example.com/pypi/web/packages/"
 ```
 
-Set `proxy-for` to the URL of the upstream Simple API, or use `pypi` as a shorthand for the official index.
+Set `proxy-for` to the URL of the upstream Simple API.
 The optional `name` parameter is used to identify the proxy for credential lookups; if provided, its value must be unique.
 Set `url` to the Simple API of the mirror, and set `artifact-base-url` to the prefix of the file links returned by that API, the mirror must preserve the path under the file prefix.
 For PyPI, uv knows that the upstream prefix is `https://files.pythonhosted.org/packages/`.

@@ -1396,17 +1396,6 @@ pub enum KeyringProvider {
     Subprocess,
 }
 
-/// Expand the official index shorthand before merging configuration layers.
-fn deserialize_proxy_for<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Url, D::Error> {
-    let target = String::deserialize(deserializer)?;
-    if target == "pypi" {
-        return Ok(consts::DEFAULT_PYPI_INDEX_URL.clone());
-    }
-    Url::parse(&target).map_err(|_| serde::de::Error::custom("expected a Simple API URL or `pypi`"))
-}
-
 /// Authentication policy for a proxy's Simple API.
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
@@ -1434,7 +1423,6 @@ pub struct PyPIProxyIndex {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// Upstream Simple API URL.
-    #[serde(deserialize_with = "deserialize_proxy_for")]
     pub proxy_for: Url,
     /// Canonical package file prefix. uv supplies the default for PyPI.
     #[serde(default, skip_serializing_if = "Option::is_none")]
