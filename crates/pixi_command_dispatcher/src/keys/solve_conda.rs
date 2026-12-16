@@ -20,8 +20,8 @@ use pixi_record::PixiRecord;
 use pixi_spec::{BinarySpec, ResolvedExcludeNewer, SourceSpec, SpecConversionError};
 use pixi_spec_containers::DependencyMap;
 use rattler_conda_types::{
-    ChannelConfig, ChannelUrl, GenericVirtualPackage, MatchSpec, PackageName, PackageNameMatcher,
-    ParseMatchSpecOptions, RepodataRevision, Subdir,
+    ChannelConfig, ChannelOrMultiChannel, GenericVirtualPackage, MatchSpec, PackageName,
+    PackageNameMatcher, ParseMatchSpecOptions, RepodataRevision, Subdir,
 };
 use rattler_repodata_gateway::{GatewayError, sparse::PackageFormatSelection};
 use rattler_solve::{ChannelPriority, SolveError, SolveStrategy};
@@ -29,9 +29,8 @@ use thiserror::Error;
 use tracing::instrument;
 
 use crate::{
-    MultiChannelUrls, SolveCondaEnvironmentSpec, SourceMetadata,
+    SolveCondaEnvironmentSpec, SourceMetadata,
     compute_data::{HasGateway, HasGatewayReporter, HasPackageCache},
-    multichannel::gateway_sources,
     reporter::WrappingGatewayReporter,
     solve_binary::SolveCondaExt,
     solve_conda::SolveCondaEnvironmentError,
@@ -59,9 +58,7 @@ pub struct SolveCondaSpec {
     /// Target platform.
     pub platform: Subdir,
     /// Channels to search.
-    pub channels: Vec<ChannelUrl>,
-    /// The multichannels among `channels`.
-    pub multichannels: Vec<MultiChannelUrls>,
+    pub channels: Vec<ChannelOrMultiChannel>,
     /// Virtual packages to pretend are installed.
     pub virtual_packages: Vec<GenericVirtualPackage>,
     /// Solver strategy.
@@ -89,7 +86,6 @@ impl Hash for SolveCondaSpec {
             installed,
             platform,
             channels,
-            multichannels,
             virtual_packages,
             strategy,
             channel_priority,
@@ -108,7 +104,6 @@ impl Hash for SolveCondaSpec {
         installed.hash(state);
         platform.hash(state);
         channels.hash(state);
-        multichannels.hash(state);
         virtual_packages.hash(state);
         mem::discriminant(strategy).hash(state);
         mem::discriminant(channel_priority).hash(state);
@@ -133,7 +128,6 @@ impl PartialEq for SolveCondaSpec {
             && self.installed == other.installed
             && self.platform == other.platform
             && self.channels == other.channels
-            && self.multichannels == other.multichannels
             && self.virtual_packages == other.virtual_packages
             && mem::discriminant(&self.strategy) == mem::discriminant(&other.strategy)
             && mem::discriminant(&self.channel_priority)
@@ -187,6 +181,9 @@ pub enum SolveCondaKeyError {
 
     #[error(transparent)]
     Gateway(Arc<GatewayError>),
+
+    #[error(transparent)]
+    InvalidSource(#[from] rattler_repodata_gateway::MultiSourceError),
 
     #[error("failed to read the package cache")]
     CacheIndex(#[source] Arc<std::io::Error>),
@@ -279,7 +276,11 @@ impl Key for SolveCondaKey {
         });
         let mut query = gateway
             .query(
-                gateway_sources(&spec.channels, &spec.multichannels),
+                spec.channels
+                    .iter()
+                    .cloned()
+                    .map(rattler_repodata_gateway::Source::try_from)
+                    .collect::<Result<Vec<_>, _>>()?,
                 [spec.platform, Subdir::NoArch],
                 binary_match_specs
                     .into_iter()
@@ -343,7 +344,9 @@ impl Key for SolveCondaKey {
             binary_repodata,
             installed: spec.installed.clone(),
             platform: spec.platform,
-            channels: spec.channels.clone(),
+            channels: pixi_manifest::channel_urls(&spec.channels)
+                .cloned()
+                .collect(),
             virtual_packages: spec.virtual_packages.clone(),
             strategy: spec.strategy,
             channel_priority: spec.channel_priority,

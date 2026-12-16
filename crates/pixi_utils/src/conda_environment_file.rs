@@ -1,8 +1,8 @@
 use itertools::Itertools;
 use miette::{Diagnostic, NamedSource, SourceSpan};
-use pixi_config::Config;
 use rattler_conda_types::{
-    MatchSpec, MultiChannels, NamedChannelOrUrl, ParseMatchSpecError, ParseStrictness::Lenient,
+    ChannelConfig, MatchSpec, MultiChannelError, MultiChannels, NamedChannelOrUrl,
+    ParseMatchSpecError, ParseStrictness::Lenient,
 };
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -27,12 +27,8 @@ pub enum CondaEnvFileError {
         source: ParseMatchSpecError,
     },
 
-    #[error("can't parse '{channel}' as channel")]
-    Channel {
-        channel: String,
-        #[source]
-        source: url::ParseError,
-    },
+    #[error(transparent)]
+    MultiChannel(Box<MultiChannelError>),
 
     #[error("Can't parse '{requirement}' as pypi dependency")]
     PypiDependency {
@@ -117,14 +113,6 @@ impl CondaEnvFile {
         self.name.as_deref()
     }
 
-    fn channels(&self) -> &Vec<NamedChannelOrUrl> {
-        &self.channels
-    }
-
-    fn dependencies(&self) -> &Vec<CondaEnvDep> {
-        &self.dependencies
-    }
-
     pub fn variables(&self) -> HashMap<String, String> {
         self.variables.clone()
     }
@@ -155,18 +143,31 @@ impl CondaEnvFile {
     }
 
     pub fn to_manifest(
-        self: CondaEnvFile,
-        config: &Config,
+        self,
+        default_channels: Vec<NamedChannelOrUrl>,
+        multichannels: &MultiChannels,
+        channel_config: &ChannelConfig,
     ) -> Result<ParsedDependencies, CondaEnvFileError> {
-        // TODO: should we be applying `config.channel_config` for parsed channels too?
-        let mut channels = parse_channels(self.channels().clone(), &config.multichannels);
-        let (conda_deps, pip_deps, extra_channels) =
-            parse_dependencies(self.dependencies().clone())?;
+        let mut channels = parse_channels(self.channels, multichannels);
+        let (conda_deps, pip_deps, mut extra_channels) = parse_dependencies(self.dependencies)?;
 
+        // A member pin such as `conda-forge::python` must not add another
+        // priority tier when the file already requests its group.
+        for channel in &channels {
+            if let NamedChannelOrUrl::Name(name) = channel
+                && let Some(group) = multichannels.resolve(name, channel_config)
+            {
+                let group = group.map_err(|err| CondaEnvFileError::MultiChannel(Box::new(err)))?;
+                for member in group.channels {
+                    let url = NamedChannelOrUrl::Url(member.base_url.into());
+                    extra_channels.retain(|extra| extra != &url);
+                }
+            }
+        }
         channels.extend(extra_channels);
         let mut channels: Vec<_> = channels.into_iter().unique().collect();
         if channels.is_empty() {
-            channels = config.default_channels();
+            channels = default_channels;
         }
 
         Ok((conda_deps, pip_deps, channels))
@@ -187,15 +188,8 @@ fn parse_dependencies(deps: Vec<CondaEnvDep>) -> Result<ParsedDependencies, Cond
                     }
                 })?;
                 if let Some(channel) = &match_spec.channel {
-                    picked_up_channels.push(
-                        // named channels are given a url with default channel config in `MatchSpec::from_str`
-                        NamedChannelOrUrl::from_str(channel.base_url.as_str()).map_err(
-                            |source| CondaEnvFileError::Channel {
-                                channel: channel.base_url.to_string(),
-                                source,
-                            },
-                        )?,
-                    );
+                    picked_up_channels
+                        .push(NamedChannelOrUrl::Url(channel.base_url.clone().into()));
                 }
                 conda_deps.push(match_spec);
             }
@@ -307,15 +301,21 @@ mod tests {
 
         assert_eq!(conda_env_file_data.name(), Some("pixi_example_project"));
         assert_eq!(
-            conda_env_file_data.channels(),
+            &conda_env_file_data.channels,
             &vec![
                 NamedChannelOrUrl::from_str("conda-forge").unwrap(),
                 NamedChannelOrUrl::from_str("https://custom-server.com/channel").unwrap(),
             ]
         );
 
-        let config = Config::default();
-        let (conda_deps, pip_deps, channels) = conda_env_file_data.to_manifest(&config).unwrap();
+        let config = pixi_config::Config::default();
+        let (conda_deps, pip_deps, channels) = conda_env_file_data
+            .to_manifest(
+                config.default_channels(),
+                &config.multichannels,
+                config.global_channel_config(),
+            )
+            .unwrap();
 
         assert_eq!(
             channels,
@@ -394,8 +394,8 @@ mod tests {
             insta::assert_debug_snapshot!(
                 snapshot_name,
                 (
-                    parse_dependencies(env_info.dependencies().clone()).unwrap(),
-                    parse_channels(env_info.channels().clone(), &MultiChannels::new()),
+                    parse_dependencies(env_info.dependencies.clone()).unwrap(),
+                    parse_channels(env_info.channels.clone(), &MultiChannels::new()),
                     env_info.name()
                 )
             );
@@ -422,7 +422,7 @@ mod tests {
         let conda_env_file_data = CondaEnvFile::from_path(path).unwrap();
         let vars = conda_env_file_data.variables();
         let (conda_deps, pip_deps, _) =
-            parse_dependencies(conda_env_file_data.dependencies().clone()).unwrap();
+            parse_dependencies(conda_env_file_data.dependencies).unwrap();
 
         assert_eq!(
             conda_deps,

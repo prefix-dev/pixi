@@ -87,7 +87,6 @@ fn empty_pixi_env_spec() -> SolvePixiEnvironmentSpec {
             "test",
             EnvironmentSpec {
                 channels: Vec::new(),
-                multichannels: Vec::new(),
                 build_environment: BuildEnvironment::default(),
                 variants: VariantConfig::default(),
                 exclude_newer: None,
@@ -114,6 +113,43 @@ async fn run_pixi_solve(
     Ok((*records_arc).clone())
 }
 
+#[tokio::test]
+async fn empty_multichannel_returns_a_solve_error() {
+    let tempdir = test_tempdir();
+    let dispatcher = CommandDispatcher::builder()
+        .with_root_dir(to_abs_dir(tempdir.path()))
+        .with_cache_dirs(default_cache_dirs().with_workspace(to_abs_dir(tempdir.path())))
+        .finish();
+    let spec = SolvePixiEnvironmentSpec {
+        dependencies: DependencyMap::from_iter([("foo".parse().unwrap(), PixiSpec::any())]),
+        env_ref: EnvironmentRef::Ephemeral(EphemeralEnv::new(
+            "test",
+            EnvironmentSpec {
+                channels: vec![
+                    rattler_conda_types::MultiChannel {
+                        name: "empty".into(),
+                        channels: vec![],
+                    }
+                    .into(),
+                ],
+                build_environment: BuildEnvironment::default(),
+                variants: VariantConfig::default(),
+                exclude_newer: None,
+                channel_priority: Default::default(),
+            },
+        )),
+        ..empty_pixi_env_spec()
+    };
+    assert!(matches!(
+        run_pixi_solve(&dispatcher, spec).await,
+        Err(CommandDispatcherError::Failed(
+            SolvePixiEnvironmentError::InvalidSource(
+                rattler_repodata_gateway::MultiSourceError::Empty { .. }
+            )
+        ))
+    ));
+}
+
 /// Convert a solved `PixiRecord` into the `UnresolvedPixiRecord` shape
 /// `SolvePixiEnvironmentSpec::installed` wants, so a prior solve's
 /// output can be fed back as an installed-hint for the next solve.
@@ -128,8 +164,10 @@ fn env_ref_of(channels: Vec<ChannelUrl>, build_environment: BuildEnvironment) ->
     EnvironmentRef::Ephemeral(EphemeralEnv::new(
         "test",
         EnvironmentSpec {
-            channels,
-            multichannels: Vec::new(),
+            channels: channels
+                .into_iter()
+                .map(|url| rattler_conda_types::Channel::from_url(url).into())
+                .collect(),
             build_environment,
             variants: VariantConfig::default(),
             exclude_newer: None,
@@ -1873,7 +1911,6 @@ pub async fn test_dev_source_metadata_with_variants() {
                 "variant-test",
                 EnvironmentSpec {
                     channels: vec![],
-                    multichannels: Vec::new(),
                     build_environment: BuildEnvironment::simple(
                         tool_platform,
                         tool_virtual_packages,
@@ -3103,8 +3140,7 @@ pub async fn test_installed_hint_reused_across_variants() {
     let env_ref = EnvironmentRef::Ephemeral(EphemeralEnv::new(
         "test",
         EnvironmentSpec {
-            channels: vec![channel_url.clone()],
-            multichannels: Vec::new(),
+            channels: vec![rattler_conda_types::Channel::from_url(channel_url.clone()).into()],
             build_environment: BuildEnvironment::simple(
                 tool_platform,
                 tool_virtual_packages.clone(),
@@ -3918,7 +3954,6 @@ pub async fn test_solve_pixi_environment_key_dedups_across_ephemeral_env_names()
             name,
             EnvironmentSpec {
                 channels: Vec::new(),
-                multichannels: Vec::new(),
                 build_environment: build_env.clone(),
                 variants: VariantConfig::default(),
                 exclude_newer: None,

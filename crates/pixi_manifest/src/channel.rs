@@ -1,8 +1,8 @@
 use itertools::Itertools;
 use pixi_spec::ExcludeNewer;
 use rattler_conda_types::{
-    ChannelConfig, ChannelOrMultiChannel, MultiChannelError, MultiChannels, NamedChannelOrUrl,
-    ParseChannelError,
+    ChannelConfig, ChannelOrMultiChannel, ChannelUrl, MultiChannelError, MultiChannels,
+    NamedChannelOrUrl, ParseChannelError,
 };
 use toml_edit::{Table, Value};
 
@@ -106,6 +106,14 @@ impl From<PrioritizedChannel> for Value {
     }
 }
 
+/// Flatten priority tiers for consumers that only need the ordered URLs.
+pub fn channel_urls(channels: &[ChannelOrMultiChannel]) -> impl Iterator<Item = &ChannelUrl> {
+    channels
+        .iter()
+        .flat_map(ChannelOrMultiChannel::channels)
+        .map(|channel| &channel.base_url)
+}
+
 /// An error that can occur when resolving channels against multichannels.
 #[derive(Debug, Clone, thiserror::Error, miette::Diagnostic)]
 pub enum ResolveChannelsError {
@@ -154,9 +162,19 @@ pub fn resolve_channels(
     multichannels: &MultiChannels,
     channel_config: &ChannelConfig,
 ) -> Result<Vec<ChannelOrMultiChannel>, ResolveChannelsError> {
+    resolve_channels_from(channels, &[multichannels], channel_config)
+}
+
+/// Look up each requested name in order. Resolve members in the defining
+/// scope only: a config group must not shadow a workspace group's member.
+pub fn resolve_channels_from(
+    channels: impl IntoIterator<Item = NamedChannelOrUrl>,
+    scopes: &[&MultiChannels],
+    channel_config: &ChannelConfig,
+) -> Result<Vec<ChannelOrMultiChannel>, ResolveChannelsError> {
     let resolved = channels
         .into_iter()
-        .map(|channel| resolve_channel(channel, multichannels, channel_config))
+        .map(|channel| resolve_channel_from(channel, scopes, channel_config))
         .collect::<Result<Vec<_>, _>>()?;
 
     for (index, group) in resolved.iter().enumerate() {
@@ -196,12 +214,20 @@ pub fn resolve_channel(
     multichannels: &MultiChannels,
     channel_config: &ChannelConfig,
 ) -> Result<ChannelOrMultiChannel, MultiChannelError> {
+    resolve_channel_from(channel, &[multichannels], channel_config)
+}
+
+fn resolve_channel_from(
+    channel: NamedChannelOrUrl,
+    scopes: &[&MultiChannels],
+    channel_config: &ChannelConfig,
+) -> Result<ChannelOrMultiChannel, MultiChannelError> {
     if let NamedChannelOrUrl::Name(name) = &channel {
         let base = name
             .strip_suffix(']')
             .and_then(|name| name.rfind('[').map(|start| &name[..start]))
             .unwrap_or(name);
-        if multichannels.contains(base) {
+        if let Some(multichannels) = scopes.iter().find(|scope| scope.contains(base)) {
             return channel.into_channel_or_multi_channel(multichannels, channel_config);
         }
     }

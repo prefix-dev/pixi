@@ -355,14 +355,15 @@ Configuration for conda channel-mirrors, more info [below](#mirror-configuration
 
 Named groups of channels that are requested as a whole, like conda's `defaults`.
 The channels of a multichannel share a single channel priority tier when solving.
-A name in `default-channels`, or passed with `--channel` to `pixi exec`, `pixi search` and `pixi global install`, refers to the multichannel with that name.
-Inside a workspace, `pixi search` without `--channel` searches the channels of the workspace, which only use the multichannels of the manifest.
+A name in `default-channels`, or passed with `--channel` to `pixi exec` or `pixi global install`, refers to the multichannel with that name.
+`pixi search --channel <name>` looks for `<name>` in the workspace manifest first, then in configuration.
+Without `--channel`, `pixi search` uses the workspace's channels and multichannel definitions if it finds a workspace, otherwise the configured defaults.
 
 ```toml title="config.toml"
 --8<-- "docs/source_files/pixi_config_tomls/main_config.toml:multichannels"
 ```
 
-Workspaces don't read these definitions, so a workspace solves the same on every machine.
+Workspace solves don't read these definitions, so a workspace solves the same on every machine.
 Instead, `pixi init` copies the definition of every multichannel that its channels name into the [`multichannels`](pixi_manifest.md#multichannels-optional) table of the new manifest.
 `pixi init --import environment.yml` keeps `defaults` as one multichannel when you define `defaults` here, instead of expanding it into conda's `main`, `r` and `msys2` channels.
 

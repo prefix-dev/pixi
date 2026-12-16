@@ -12,8 +12,10 @@ backend-spec:
       - pixi_build_backend
       - version: "*"
     channels:
-      - "https://prefix.dev/pixi-build-backends"
-      - "https://prefix.dev/conda-forge"
+      - name: build-tools
+        channels:
+          - base_url: "https://prefix.dev/pixi-build-backends"
+          - base_url: "https://prefix.dev/conda-forge"
 init-params:
   workspace-root: "file://<ROOT>/multichannel"
   build-source: ~

@@ -3264,10 +3264,8 @@ async fn spawn_solve_conda_environment_task(
         .map_err(SolveCondaEnvironmentError::from)
         .map_err(CommandDispatcherError::Failed)?;
 
-    // Resolve the channel URLs for the channels we need.
-    let (channels, multichannels) = group
+    let channels = group
         .resolved_channels(&channel_config)
-        .map(|channels| pixi_command_dispatcher::split_channels(&channels))
         .map_err(SolveCondaEnvironmentError::from)
         .map_err(CommandDispatcherError::Failed)?;
 
@@ -3307,7 +3305,6 @@ async fn spawn_solve_conda_environment_task(
         platform.to_string(),
         EnvironmentSpec {
             channels,
-            multichannels,
             build_environment: BuildEnvironment::simple(subdir, virtual_packages),
             variants: pixi_utils::variants::VariantConfig {
                 variant_configuration,
@@ -3468,9 +3465,8 @@ async fn spawn_extract_environment_task(
         // Resolve the dev dependencies to find what packages they bring in
         let workspace = environment.workspace();
         let channel_config = workspace.channel_config();
-        let (channels, multichannels) = environment
+        let channels = environment
             .resolved_channels(&channel_config)
-            .map(|channels| pixi_command_dispatcher::split_channels(&channels))
             .map_err(UpdateLockFileError::ParseChannel)?;
 
         let VariantConfig {
@@ -3498,7 +3494,6 @@ async fn spawn_extract_environment_task(
             platform.to_string(),
             EnvironmentSpec {
                 channels,
-                multichannels,
                 build_environment,
                 variants: pixi_utils::variants::VariantConfig {
                     variant_configuration,

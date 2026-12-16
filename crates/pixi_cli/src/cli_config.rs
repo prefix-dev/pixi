@@ -11,7 +11,9 @@ use pixi_core::DependencyType;
 use pixi_core::Workspace;
 use pixi_core::environment::LockFileUsage;
 use pixi_core::workspace::DiscoveryStart;
-use pixi_manifest::{EnvironmentName, FeatureName, FeaturesExt, PixiPlatformName, SpecType};
+use pixi_manifest::{
+    EnvironmentName, FeatureName, FeaturesExt, HasWorkspaceManifest, PixiPlatformName, SpecType,
+};
 use pixi_spec::GitReference;
 use rattler_conda_types::{Channel, ChannelOrMultiChannel, NamedChannelOrUrl};
 use std::{collections::HashMap, path::PathBuf};
@@ -150,7 +152,7 @@ pub(crate) enum ResolveChannelsError {
 
 impl ChannelsConfig {
     /// Parses the channels, getting channel config and default channels from config
-    pub(crate) fn resolve_grouped_from_config(
+    pub(crate) fn resolve_from_config(
         &self,
         config: &Config,
     ) -> Result<Vec<ChannelOrMultiChannel>, pixi_manifest::ResolveChannelsError> {
@@ -176,14 +178,15 @@ impl ChannelsConfig {
             Some(project) if self.channels.is_empty() => project
                 .default_environment()
                 .resolved_channels(&project.channel_config())?,
-            Some(project) => pixi_manifest::resolve_channels(
+            Some(project) => pixi_manifest::resolve_channels_from(
                 self.channels.clone(),
-                &project.config().multichannels,
+                &[
+                    &project.workspace_manifest().workspace.multichannels,
+                    &project.config().multichannels,
+                ],
                 &project.channel_config(),
             )?,
-            None => {
-                self.resolve_grouped_from_config(&Config::try_load_global_with(config_source)?)?
-            }
+            None => self.resolve_from_config(&Config::try_load_global_with(config_source)?)?,
         };
         Ok(channels
             .iter()

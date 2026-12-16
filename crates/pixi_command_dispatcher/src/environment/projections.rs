@@ -31,7 +31,11 @@ impl Key for ChannelsOf {
 
     async fn compute(&self, ctx: &mut ComputeCtx) -> Self::Value {
         let spec = resolve_spec(ctx, &self.0);
-        Arc::new(spec.channels.clone())
+        Arc::new(
+            pixi_manifest::channel_urls(&spec.channels)
+                .cloned()
+                .collect(),
+        )
     }
 }
 
@@ -100,8 +104,10 @@ mod tests {
 
     fn spec_with_channels(channels: Vec<ChannelUrl>) -> EnvironmentSpec {
         EnvironmentSpec {
-            channels,
-            multichannels: Vec::new(),
+            channels: channels
+                .into_iter()
+                .map(|url| rattler_conda_types::Channel::from_url(url).into())
+                .collect(),
             build_environment: BuildEnvironment {
                 host_platform: Subdir::Linux64,
                 host_virtual_packages: Vec::new(),

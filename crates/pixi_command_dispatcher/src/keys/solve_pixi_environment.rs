@@ -30,8 +30,8 @@ use pixi_spec::{
 use pixi_spec_containers::DependencyMap;
 use pixi_variant::VariantValue;
 use rattler_conda_types::{
-    ChannelConfig, ChannelUrl, MatchSpec, PackageName, PackageNameMatcher, ParseMatchSpecOptions,
-    RepodataRevision,
+    ChannelConfig, ChannelOrMultiChannel, MatchSpec, PackageName, PackageNameMatcher,
+    ParseMatchSpecOptions, RepodataRevision,
 };
 use rattler_solve::SolveStrategy;
 use tracing::instrument;
@@ -39,7 +39,7 @@ use tracing::instrument;
 use crate::{
     BuildBackendMetadataSpec, DerivedEnvKind, DevSourceMetadataKey, DevSourceMetadataSpec,
     EnvironmentRef, HasWorkspaceEnvRegistry, InlinePackage, InstalledSourceHints,
-    MissingChannelError, MultiChannelUrls, PixiSolveEnvironmentSpec, PixiSolveReporter, PtrArc,
+    MissingChannelError, PixiSolveEnvironmentSpec, PixiSolveReporter, PtrArc,
     SolvePixiEnvironmentError, SourceMetadata,
     build::PinnedSourceCodeLocation,
     compute_data::HasPixiSolveReporter,
@@ -59,14 +59,31 @@ use pixi_compute_sources::SourceCheckoutExt;
 /// present in the environment's channel list.
 fn check_missing_channels(
     binary_specs: DependencyMap<PackageName, BinarySpec>,
-    channels: &[ChannelUrl],
-    multichannels: &[MultiChannelUrls],
+    channels: &[ChannelOrMultiChannel],
     channel_config: &ChannelConfig,
 ) -> Result<(), Box<SolvePixiEnvironmentError>> {
     for (pkg, spec) in binary_specs.iter_specs() {
         if let BinarySpec::DetailedVersion(v) = spec
             && let Some(channel) = &v.channel
         {
+            if let rattler_conda_types::NamedChannelOrUrl::Name(name) = channel
+                && let Some(group) = channels
+                    .iter()
+                    .find(|group| group.multi_channel_name() == Some(name.as_str()))
+            {
+                return Err(Box::new(
+                    SolvePixiEnvironmentError::MultiChannelDependency {
+                        package: pkg.as_normalized().to_string(),
+                        name: name.clone(),
+                        members: group
+                            .channels()
+                            .iter()
+                            .map(|channel| &channel.base_url)
+                            .join(", "),
+                    },
+                ));
+            }
+
             let base_url = channel
                 .clone()
                 .into_base_url(channel_config)
@@ -74,24 +91,12 @@ fn check_missing_channels(
                     Box::new(SolvePixiEnvironmentError::ParseChannelError(Arc::new(err)))
                 })?;
 
-            if !channels.iter().any(|c| c == &base_url) {
-                // A package can only come from one channel, not from the
-                // shared priority tier of a multichannel.
-                let advice = multichannels
-                    .iter()
-                    .find(|multichannel| multichannel.name == channel.as_str())
-                    .map(|multichannel| {
-                        format!(
-                            "'{}' is a multichannel, request one of its channels instead: {}",
-                            multichannel.name,
-                            multichannel.channels.iter().join(", ")
-                        )
-                    });
+            if !pixi_manifest::channel_urls(channels).any(|url| url == &base_url) {
                 return Err(Box::new(SolvePixiEnvironmentError::MissingChannel(
                     Box::new(MissingChannelError {
                         package: pkg.as_normalized().to_string(),
                         channel: base_url,
-                        advice,
+                        advice: None,
                     }),
                 )));
             }
@@ -325,13 +330,8 @@ async fn compute_inner(
         spec.dependencies.clone().into_specs(),
     );
 
-    check_missing_channels(
-        binary_specs.clone(),
-        &env_spec.channels,
-        &env_spec.multichannels,
-        &channel_config,
-    )
-    .map_err(|b| *b)?;
+    check_missing_channels(binary_specs.clone(), &env_spec.channels, &channel_config)
+        .map_err(|b| *b)?;
 
     // BFS over (package, source_location) pairs. Driving the walk off
     // assembled records (not raw `CondaOutput.run_dependencies`) is
@@ -440,7 +440,6 @@ async fn compute_inner(
                 .collect(),
             platform: env_spec.build_environment.host_platform,
             channels: env_spec.channels.clone(),
-            multichannels: env_spec.multichannels.clone(),
             virtual_packages: env_spec.build_environment.host_virtual_packages.clone(),
             strategy: spec.strategy,
             channel_priority: env_spec.channel_priority,
@@ -453,6 +452,7 @@ async fn compute_inner(
                 SolvePixiEnvironmentError::SpecConversionError(a)
             }
             SolveCondaKeyError::Gateway(a) => SolvePixiEnvironmentError::QueryError(a),
+            SolveCondaKeyError::InvalidSource(err) => SolvePixiEnvironmentError::InvalidSource(err),
             SolveCondaKeyError::CacheIndex(a) => SolvePixiEnvironmentError::CacheIndexError(a),
         })?;
     tracing::debug!(
