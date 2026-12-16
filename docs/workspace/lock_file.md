@@ -57,7 +57,8 @@ If you want to remove the lock file, you can simply delete it.
 
 By default, when you run Pixi commands, Pixi ensures that the lock file is consistent with the manifest.
 
-The following commands internally perform a `pixi lock` to ensure a consistent lock file:
+Commands that modify or operate on environments will internally perform a `pixi lock` to ensure a consistent lock file,
+including the following:
 
 - [`pixi add`](../reference/cli/pixi/add.md) - add a package to the environment
 - [`pixi remove`](../reference/cli/pixi/remove.md) - remove a package from the environment
