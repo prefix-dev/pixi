@@ -205,6 +205,12 @@ static CONFIG_OPTION_DESCRIPTIONS: &[ConfigOptionDescription] = &[
         default: "false",
     },
     ConfigOptionDescription {
+        key: "experimental.pypi-proxy",
+        description: "Enable runtime PyPI proxy indexes configured under pypi-config.proxy-index.",
+        value_type: "bool",
+        default: "false",
+    },
+    ConfigOptionDescription {
         key: "experimental.use-environment-activation-cache",
         description: "Cache activated environment variables between commands.",
         value_type: "bool",
@@ -1571,6 +1577,10 @@ pub struct ExperimentalConfig {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conda_script: Option<bool>,
+
+    /// Opt into runtime PyPI proxy indexes, whose configuration may still change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pypi_proxy: Option<bool>,
 }
 
 impl ExperimentalConfig {
@@ -1580,6 +1590,7 @@ impl ExperimentalConfig {
                 .use_environment_activation_cache
                 .or(self.use_environment_activation_cache),
             conda_script: other.conda_script.or(self.conda_script),
+            pypi_proxy: other.pypi_proxy.or(self.pypi_proxy),
         }
     }
     pub fn use_environment_activation_cache(&self) -> bool {
@@ -1590,8 +1601,14 @@ impl ExperimentalConfig {
         self.conda_script.unwrap_or(false)
     }
 
+    pub fn pypi_proxy(&self) -> bool {
+        self.pypi_proxy.unwrap_or(false)
+    }
+
     pub fn is_default(&self) -> bool {
-        self.use_environment_activation_cache.is_none() && self.conda_script.is_none()
+        self.use_environment_activation_cache.is_none()
+            && self.conda_script.is_none()
+            && self.pypi_proxy.is_none()
     }
 }
 
@@ -2132,6 +2149,7 @@ impl From<ConfigCli> for Config {
                     None
                 },
                 conda_script: None,
+                pypi_proxy: None,
             },
             pinning_strategy: cli.pinning_strategy,
             allow_symbolic_links: cli.no_symbolic_links.then_some(false),
@@ -2794,6 +2812,7 @@ impl Config {
             "exclude-newer.exemptions.<package>.<field>",
             "experimental",
             "experimental.conda-script",
+            "experimental.pypi-proxy",
             "experimental.use-environment-activation-cache",
             "index-config",
             "index-config.base-url",
@@ -3025,6 +3044,11 @@ impl Config {
     /// Whether `conda-script` files may run without `--experimental`.
     pub fn experimental_conda_script(&self) -> bool {
         self.experimental.conda_script()
+    }
+
+    /// Whether runtime PyPI proxy indexes are enabled.
+    pub fn experimental_pypi_proxy(&self) -> bool {
+        self.experimental.pypi_proxy()
     }
 
     /// Retrieve the value for the max_concurrent_solves field.
@@ -3391,6 +3415,9 @@ impl Config {
                     }
                     "conda-script" => {
                         self.experimental.conda_script = parse_opt(value, key)?;
+                    }
+                    "pypi-proxy" => {
+                        self.experimental.pypi_proxy = parse_opt(value, key)?;
                     }
                     _ => return Err(err),
                 }
@@ -4526,6 +4553,7 @@ UNUSED = "unused"
             experimental: ExperimentalConfig {
                 use_environment_activation_cache: Some(true),
                 conda_script: None,
+                pypi_proxy: None,
             },
             loaded_from: Vec::from([PathBuf::from_str("test").unwrap()]),
             shell: ShellConfig {

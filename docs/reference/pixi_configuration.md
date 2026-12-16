@@ -455,10 +455,18 @@ To setup a certain number of defaults for the usage of PyPI registries. You can 
 
 #### PyPI proxies
 
+!!! warning "Experimental feature"
+    PyPI proxies are disabled by default and their configuration may change.
+    Enable them with `pixi config set experimental.pypi-proxy true --global` for all workspaces,
+    or use `--local` for the current workspace's `.pixi/config.toml`.
+
 Add `[[pypi-config.proxy-index]]` to `config.toml` to configure the PyPI mirror; Pixi will use this proxy to resolve dependencies and install existing lock files.
 The manifest file and `pixi.lock` will continue to retain the upstream URLs (as if this had not been added), so contributors can either install from the correct addresses or use their own mirrors.
 
 ```toml title="config.toml"
+[experimental]
+pypi-proxy = true
+
 [[pypi-config.proxy-index]]
 name = "anything"
 proxy-for = "https://pypi.org/simple/"
