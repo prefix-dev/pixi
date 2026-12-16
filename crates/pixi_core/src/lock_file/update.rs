@@ -712,6 +712,21 @@ impl UpdateLockFileError {
             _ => false,
         }
     }
+
+    /// Why a conda solve is unsatisfiable: the constraints it cannot fulfill
+    /// and the excluded packages involved, as reported by the solver.
+    pub fn conda_conflict(&self) -> Option<&rattler_solve::SolveConflict> {
+        let Self::SolveConda(SolveCondaEnvironmentError::SolveFailed { source, .. }) = self else {
+            return None;
+        };
+        let SolvePixiEnvironmentError::SolveError(err) = source.as_ref() else {
+            return None;
+        };
+        let rattler_solve::SolveError::Unsolvable(unsolvable) = err.as_ref() else {
+            return None;
+        };
+        unsolvable.conflict.as_deref()
+    }
 }
 
 /// An error that occurs when the PyPI dependencies of an environment cannot be

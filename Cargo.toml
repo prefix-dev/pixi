@@ -323,6 +323,17 @@ panic = "unwind"  # needed for backtraces
 codegen-units = 1  # better line info (slower build, clearer profiles)
 
 [patch.crates-io]
+# Structured conflicts for `pixi audit fix`, from https://github.com/conda/rattler/tree/feat/solve-conflict-summary-v15,
+# which is `rattler_solve` 15.0.0 plus that change.
+# Remove once released.
+file_url = { git = "https://github.com/conda/rattler", rev = "5f9e83fdd9d9c1e02b492667e1963c87cce360b8" }
+rattler_conda_types = { git = "https://github.com/conda/rattler", rev = "5f9e83fdd9d9c1e02b492667e1963c87cce360b8" }
+rattler_conda_version = { git = "https://github.com/conda/rattler", rev = "5f9e83fdd9d9c1e02b492667e1963c87cce360b8" }
+rattler_digest = { git = "https://github.com/conda/rattler", rev = "5f9e83fdd9d9c1e02b492667e1963c87cce360b8" }
+rattler_macros = { git = "https://github.com/conda/rattler", rev = "5f9e83fdd9d9c1e02b492667e1963c87cce360b8" }
+rattler_redaction = { git = "https://github.com/conda/rattler", rev = "5f9e83fdd9d9c1e02b492667e1963c87cce360b8" }
+rattler_solve = { git = "https://github.com/conda/rattler", rev = "5f9e83fdd9d9c1e02b492667e1963c87cce360b8" }
+
 version-ranges = { git = "https://github.com/astral-sh/pubgrub", rev = "d8efd77673c9a90792da9da31b6c0da7ea8a324b" }
 
 # Redirect crates.io's `reqwest-middleware` to a local shim that re-exports

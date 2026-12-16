@@ -358,45 +358,81 @@ fn error_chain_text(err: &(dyn std::error::Error + 'static)) -> String {
         .join("\n")
 }
 
-/// The constraints a failed solve names as unsatisfiable, so the update can
-/// be retried without them. The solvers only explain a conflict as text, so
-/// this reads their messages. That is safe because it only decides what to
-/// retry without: the retried result is solved and audited like any other.
+/// The constraints a failed solve cannot fulfill, so the update can be
+/// retried without them.
 fn unsatisfied_constraints(
-    explanation: &str,
+    err: &UpdateLockFileError,
     constraints: &[TemporaryConstraint],
     solve: &str,
 ) -> Vec<NotFixed> {
-    let lines: Vec<&str> = explanation
-        .lines()
-        .map(|line| line.trim_start_matches(|c: char| c.is_whitespace() || "│├└─".contains(c)))
-        .collect();
+    match err.conda_conflict() {
+        Some(conflict) => unsatisfied_conda_constraints(conflict, constraints, solve),
+        None => unsatisfied_pypi_constraints(&error_chain_text(err), constraints, solve),
+    }
+}
+
+/// The conda constraints the solver reports as unfulfillable. A fix is held
+/// back by the `exclude-newer` cutoff when a release that satisfies its
+/// constraint takes part in the conflict and was excluded for being newer
+/// than the cutoff.
+fn unsatisfied_conda_constraints(
+    conflict: &rattler_solve::SolveConflict,
+    constraints: &[TemporaryConstraint],
+    solve: &str,
+) -> Vec<NotFixed> {
     constraints
         .iter()
         .filter_map(|constraint| {
-            let (named, newer_than_cutoff) = match constraint {
-                TemporaryConstraint::Conda { name, .. } => {
-                    let name = name.as_normalized();
-                    let named = lines
-                        .iter()
-                        .any(|line| line.starts_with(&format!("the constraint {name} ")));
-                    let newer_than_cutoff = lines.iter().any(|line| {
-                        line.starts_with(&format!("{name} "))
-                            && line.contains(
-                                "is excluded because the package is uploaded after the cutoff",
-                            )
-                    });
-                    (named, newer_than_cutoff)
-                }
-                TemporaryConstraint::Pypi {
-                    name, specifiers, ..
-                } => (explanation.contains(&format!("{name}{specifiers}")), false),
+            let TemporaryConstraint::Conda { name, version, .. } = constraint else {
+                return None;
             };
+            let named = conflict.constraints.iter().any(|spec| {
+                matches!(&spec.name, rattler_conda_types::PackageNameMatcher::Exact(n) if n == name)
+            });
+            let newer_than_cutoff = conflict.excluded.iter().any(|package| {
+                package.name == *name
+                    && version.matches(&package.version)
+                    && matches!(
+                        package.reason,
+                        rattler_solve::ExclusionReason::ExcludeNewer(
+                            rattler_solve::TimestampExclusionReason::NewerThanCutoff { .. }
+                        )
+                    )
+            });
             named.then(|| NotFixed {
                 constraint: constraint.clone(),
                 solve: solve.to_string(),
                 newer_than_cutoff,
             })
+        })
+        .collect()
+}
+
+/// The PyPI constraints a failed solve names. The PyPI solver only explains a
+/// conflict as text, so this reads its message. That is safe because it only
+/// decides what to retry without: the retried result is solved and audited
+/// like any other.
+fn unsatisfied_pypi_constraints(
+    explanation: &str,
+    constraints: &[TemporaryConstraint],
+    solve: &str,
+) -> Vec<NotFixed> {
+    constraints
+        .iter()
+        .filter_map(|constraint| {
+            let TemporaryConstraint::Pypi {
+                name, specifiers, ..
+            } = constraint
+            else {
+                return None;
+            };
+            explanation
+                .contains(&format!("{name}{specifiers}"))
+                .then(|| NotFixed {
+                    constraint: constraint.clone(),
+                    solve: solve.to_string(),
+                    newer_than_cutoff: false,
+                })
         })
         .collect()
 }
@@ -884,8 +920,7 @@ async fn run(
         }
 
         // Leave out the fixes the solver names and keep the others.
-        let unsatisfied =
-            unsatisfied_constraints(&error_chain_text(&err), &plan.constraints, &err.to_string());
+        let unsatisfied = unsatisfied_constraints(&err, &plan.constraints, &err.to_string());
         if unsatisfied.is_empty() || retries == MAX_SOLVE_RETRIES {
             for left_out in &not_fixed {
                 tracing::warn!("not fixed: {left_out}");
@@ -1419,31 +1454,49 @@ mod tests {
         }
     }
 
-    /// Abbreviated from a solve of pixi's own workspace.
-    const CUTOFF_AND_CONFLICT: &str = "\
-Cannot solve the request because of: The following packages are incompatible because they require conflicting versions of python
-└─ tomli >=2.5.0,<3 cannot be installed because there are no viable options:
-   └─ tomli 2.5.0 would require
-      └─ python *, which cannot be installed because there are no viable options:
-         ├─ python 3.14.6
-         └─ python 3.14.11 | 3.15.3 is excluded because the package is uploaded after the cutoff date of 2026-12-08 16:41:12
-└─ the constraint python >=3.14.11,<3.15.0a1|>=3.15.0rc3,<3.15.0|>=3.15.3 cannot be fulfilled";
+    fn spec(spec: &str) -> rattler_conda_types::MatchSpec {
+        <rattler_conda_types::MatchSpec as std::str::FromStr>::from_str(spec)
+            .expect("a valid match spec")
+    }
 
-    const MIGRATION_CONFLICT: &str = "\
-Cannot solve the request because of: The following packages are incompatible
-└─ mold 2.40.2 | 2.40.4 would require
-   └─ zstd >=1.5.7,<1.6.0a0, which cannot be installed because there are no viable options:
-      └─ zstd 1.5.7, which conflicts with zstd >=1.6.0,<1.7.0a0 (A)
-├─ the constraint libcurl >=8.24.0 cannot be fulfilled
-└─ the constraint libxml2 >=2.15.4 cannot be fulfilled";
+    fn excluded(
+        name: &str,
+        version: &str,
+        reason: rattler_solve::ExclusionReason,
+    ) -> rattler_solve::ExcludedPackage {
+        rattler_solve::ExcludedPackage {
+            name: rattler_conda_types::PackageName::new_unchecked(name),
+            version: version.parse().expect("a valid version"),
+            build: "h0_0".parse().expect("a valid build string"),
+            reason,
+        }
+    }
 
+    fn newer_than_cutoff() -> rattler_solve::ExclusionReason {
+        rattler_solve::ExclusionReason::ExcludeNewer(
+            rattler_solve::TimestampExclusionReason::NewerThanCutoff {
+                cutoff: "2026-12-08T16:41:12Z".parse().expect("a valid timestamp"),
+            },
+        )
+    }
+
+    /// From a solve of pixi's own workspace: the python fix is only blocked
+    /// by the cutoff.
     #[test]
-    fn the_constraints_a_solve_names_are_left_out() {
+    fn a_fix_newer_than_the_cutoff_is_left_out_with_its_exemption() {
+        let python = ">=3.14.11,<3.15.0a1|>=3.15.0rc3,<3.15.0|>=3.15.3";
         let constraints = [
-            conda_constraint("python", ">=3.14.11,<3.15.0a1|>=3.15.0rc3,<3.15.0|>=3.15.3"),
+            conda_constraint("python", python),
             conda_constraint("openssl", ">=3.6.5"),
         ];
-        let not_fixed = unsatisfied_constraints(CUTOFF_AND_CONFLICT, &constraints, "env 'a'");
+        let conflict = rattler_solve::SolveConflict {
+            constraints: vec![spec(&format!("python {python}"))],
+            excluded: vec![
+                excluded("python", "3.14.11", newer_than_cutoff()),
+                excluded("python", "3.15.3", newer_than_cutoff()),
+            ],
+        };
+        let not_fixed = unsatisfied_conda_constraints(&conflict, &constraints, "env 'a'");
         assert_eq!(not_fixed.len(), 1);
         assert!(not_fixed[0].newer_than_cutoff);
         assert_eq!(
@@ -1456,16 +1509,28 @@ Cannot solve the request because of: The following packages are incompatible
         );
     }
 
+    /// From a solve of pixi's own workspace: libcurl conflicts with zstd, and
+    /// only a release that would not fix it is newer than the cutoff.
     #[test]
     fn a_conflict_is_not_mistaken_for_the_cutoff() {
-        // `libxml2-16` shares a prefix with `libxml2` but is not named.
         let constraints = [
             conda_constraint("libcurl", ">=8.24.0"),
             conda_constraint("libxml2", ">=2.15.4"),
             conda_constraint("libxml2-16", ">=2.15.4"),
             conda_constraint("zstd", ">=1.6.0"),
         ];
-        let not_fixed = unsatisfied_constraints(MIGRATION_CONFLICT, &constraints, "env 'a'");
+        let conflict = rattler_solve::SolveConflict {
+            constraints: vec![spec("libcurl >=8.24.0"), spec("libxml2 >=2.15.4")],
+            excluded: vec![
+                excluded("libcurl", "8.23.1", newer_than_cutoff()),
+                excluded(
+                    "libxml2",
+                    "2.15.4",
+                    rattler_solve::ExclusionReason::Other("strict channel priority".into()),
+                ),
+            ],
+        };
+        let not_fixed = unsatisfied_conda_constraints(&conflict, &constraints, "env 'a'");
         let names: Vec<String> = not_fixed
             .iter()
             .map(|n| constraint_package(&n.constraint).to_string())
@@ -1482,7 +1547,11 @@ Cannot solve the request because of: The following packages are incompatible
     #[test]
     fn an_unrelated_failure_names_no_constraint() {
         let constraints = [conda_constraint("openssl", ">=3.6.5")];
-        assert!(unsatisfied_constraints(MIGRATION_CONFLICT, &constraints, "env").is_empty());
+        let conflict = rattler_solve::SolveConflict {
+            constraints: vec![],
+            excluded: vec![excluded("openssl", "3.6.5", newer_than_cutoff())],
+        };
+        assert!(unsatisfied_conda_constraints(&conflict, &constraints, "env").is_empty());
     }
 
     #[test]
