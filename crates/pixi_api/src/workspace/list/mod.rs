@@ -9,7 +9,7 @@ use pixi_core::{
     host::HostProbeError,
     lock_file::{
         UpdateLockFileError, UvResolutionContext, UvResolutionContextError,
-        resolve_lock_platform_for,
+        resolve_environment_dev_dependencies, resolve_lock_platform_for,
     },
     workspace::{
         EnvironmentFromNameError,
@@ -94,7 +94,7 @@ pub async fn list(
     // have finished but are still rendered.
     let _clear_progress = pixi_reporters::TopLevelProgress::clear_when_done(progress);
 
-    let lock_file = workspace
+    let lock_file_data = workspace
         .update_lock_file(
             progress.cloned(),
             UpdateLockFileOptions {
@@ -105,8 +105,11 @@ pub async fn list(
             },
         )
         .await?
-        .0
-        .into_lock_file();
+        .0;
+    // The dispatcher that verified the lock file, which already queried the
+    // build backends for the `[dev]` dependencies.
+    let command_dispatcher = lock_file_data.command_dispatcher.clone();
+    let lock_file = lock_file_data.into_lock_file();
 
     // An explicit platform must be one of the environment's platforms.
     if platform.is_none() && environment.installed_resolved_platform().is_none() {
@@ -213,9 +216,29 @@ pub async fn list(
             }),
     );
 
+    // The `[dev]` entries that require each package.
+    let dev_sources: HashMap<String, Vec<String>> = match resolve_environment_dev_dependencies(
+        &environment,
+        platform,
+        &command_dispatcher,
+    )
+    .await
+    {
+        Ok(dev_sources) => dev_sources
+            .into_iter()
+            .map(|(name, sources)| (name.as_normalized().to_string(), sources))
+            .collect(),
+        Err(err) => {
+            tracing::warn!(
+                "could not determine which packages the `[dev]` dependencies require, listing the packages without `[dev]` information: {err}"
+            );
+            HashMap::new()
+        }
+    };
+
     let mut packages_to_output = locked_deps_ext
         .iter()
-        .map(|p| Package::new(p, &requested_specs, registry_index.as_mut()))
+        .map(|p| Package::new(p, &requested_specs, &dev_sources, registry_index.as_mut()))
         .collect::<Vec<Package>>();
 
     // Filter packages by regex if needed
@@ -227,11 +250,12 @@ pub async fn list(
             .collect::<Vec<_>>();
     }
 
-    // Filter packages by explicit if needed
+    // Filter packages by explicit if needed. Packages that `[dev]` entries
+    // require count too, because they are installed for those entries.
     if explicit {
         packages_to_output = packages_to_output
             .into_iter()
-            .filter(|p| p.is_explicit)
+            .filter(|p| p.is_explicit || !p.dev_sources.is_empty())
             .collect::<Vec<_>>();
     }
 

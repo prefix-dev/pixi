@@ -4,13 +4,19 @@ expression: render(&tree)
 ---
 ├── a 1.0 
 │   ├── b 1.0 
-│   │   └── c 1.0 
+│   │   └── c 1.0  (dev: mypkg, otherpkg)
 │   │       └── a 1.0  (*)
-│   ├── c 1.0  (*)
+│   ├── c 1.0  (dev: mypkg, otherpkg) (*)
 │   └── ghost  
 ├── b 1.0  (*)
-└── d 1.0 
-    └── c 1.0 (extra: x) (*)
+├── d 1.0 
+│   └── c 1.0 (extra: x) (dev: mypkg, otherpkg) (*)
+├── c 1.0  (dev: mypkg, otherpkg) (*)
+├── e 1.0  (dev: mypkg)
+│   └── f 1.0 
+└── g 1.0  (not required by any dependency)
+    └── h 1.0 
+        └── g 1.0  (*)
 
 [
   {
@@ -18,6 +24,7 @@ expression: render(&tree)
     "version": "1.0",
     "kind": "conda",
     "is_explicit": true,
+    "dev_sources": [],
     "via_extras": [],
     "is_deduplicated": false,
     "dependencies": [
@@ -26,6 +33,7 @@ expression: render(&tree)
         "version": "1.0",
         "kind": "conda",
         "is_explicit": true,
+        "dev_sources": [],
         "via_extras": [],
         "is_deduplicated": false,
         "dependencies": [
@@ -34,6 +42,10 @@ expression: render(&tree)
             "version": "1.0",
             "kind": "conda",
             "is_explicit": false,
+            "dev_sources": [
+              "mypkg",
+              "otherpkg"
+            ],
             "via_extras": [],
             "is_deduplicated": false,
             "dependencies": [
@@ -42,6 +54,7 @@ expression: render(&tree)
                 "version": "1.0",
                 "kind": "conda",
                 "is_explicit": true,
+                "dev_sources": [],
                 "via_extras": [],
                 "is_deduplicated": true,
                 "dependencies": []
@@ -55,6 +68,10 @@ expression: render(&tree)
         "version": "1.0",
         "kind": "conda",
         "is_explicit": false,
+        "dev_sources": [
+          "mypkg",
+          "otherpkg"
+        ],
         "via_extras": [],
         "is_deduplicated": true,
         "dependencies": []
@@ -64,6 +81,7 @@ expression: render(&tree)
         "version": null,
         "kind": null,
         "is_explicit": false,
+        "dev_sources": [],
         "via_extras": [],
         "is_deduplicated": false,
         "dependencies": []
@@ -75,6 +93,7 @@ expression: render(&tree)
     "version": "1.0",
     "kind": "conda",
     "is_explicit": true,
+    "dev_sources": [],
     "via_extras": [],
     "is_deduplicated": true,
     "dependencies": []
@@ -84,6 +103,7 @@ expression: render(&tree)
     "version": "1.0",
     "kind": "pypi",
     "is_explicit": true,
+    "dev_sources": [],
     "via_extras": [],
     "is_deduplicated": false,
     "dependencies": [
@@ -92,11 +112,83 @@ expression: render(&tree)
         "version": "1.0",
         "kind": "conda",
         "is_explicit": false,
+        "dev_sources": [
+          "mypkg",
+          "otherpkg"
+        ],
         "via_extras": [
           "x"
         ],
         "is_deduplicated": true,
         "dependencies": []
+      }
+    ]
+  },
+  {
+    "name": "c",
+    "version": "1.0",
+    "kind": "conda",
+    "is_explicit": false,
+    "dev_sources": [
+      "mypkg",
+      "otherpkg"
+    ],
+    "via_extras": [],
+    "is_deduplicated": true,
+    "dependencies": []
+  },
+  {
+    "name": "e",
+    "version": "1.0",
+    "kind": "conda",
+    "is_explicit": false,
+    "dev_sources": [
+      "mypkg"
+    ],
+    "via_extras": [],
+    "is_deduplicated": false,
+    "dependencies": [
+      {
+        "name": "f",
+        "version": "1.0",
+        "kind": "conda",
+        "is_explicit": false,
+        "dev_sources": [],
+        "via_extras": [],
+        "is_deduplicated": false,
+        "dependencies": []
+      }
+    ]
+  },
+  {
+    "name": "g",
+    "version": "1.0",
+    "kind": "conda",
+    "is_explicit": false,
+    "dev_sources": [],
+    "via_extras": [],
+    "is_deduplicated": false,
+    "dependencies": [
+      {
+        "name": "h",
+        "version": "1.0",
+        "kind": "conda",
+        "is_explicit": false,
+        "dev_sources": [],
+        "via_extras": [],
+        "is_deduplicated": false,
+        "dependencies": [
+          {
+            "name": "g",
+            "version": "1.0",
+            "kind": "conda",
+            "is_explicit": false,
+            "dev_sources": [],
+            "via_extras": [],
+            "is_deduplicated": true,
+            "dependencies": []
+          }
+        ]
       }
     ]
   }

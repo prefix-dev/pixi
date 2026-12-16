@@ -1,0 +1,32 @@
+---
+source: crates/pixi_cli/src/shared/tree.rs
+expression: render(&tree)
+---
+└── e 1.0  (dev: mypkg)
+    └── f 1.0 
+
+[
+  {
+    "name": "e",
+    "version": "1.0",
+    "kind": "conda",
+    "is_explicit": false,
+    "dev_sources": [
+      "mypkg"
+    ],
+    "via_extras": [],
+    "is_deduplicated": false,
+    "dependencies": [
+      {
+        "name": "f",
+        "version": "1.0",
+        "kind": "conda",
+        "is_explicit": false,
+        "dev_sources": [],
+        "via_extras": [],
+        "is_deduplicated": false,
+        "dependencies": []
+      }
+    ]
+  }
+]
