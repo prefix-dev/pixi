@@ -9686,7 +9686,8 @@
 </span><span id="__span-2-23"><a id="__codelineno-2-23" name="__codelineno-2-23" href="#__codelineno-2-23"></a><span class="w"> </span>xz<span class="w">                </span><span class="m">5</span>.2.6<span class="w">       </span>h166bdaf_0<span class="w">          </span><span class="m">408</span>.6<span class="w"> </span>KiB<span class="w">  </span>conda<span class="w">  </span>xz-5.2.6-h166bdaf_0.tar.bz2
 </span></code></pre></div>
 <p>Packages required by a source package in the <a href="../../../../build/dev/"><code>[dev]</code> table</a> are marked with the entries that require them, such as <code>cmake (dev: my-package)</code>, and are included in <code>--explicit</code>.
-In JSON, the <code>dev_sources</code> field lists these entries, while <code>is_explicit</code> stays <code>true</code> only for packages listed in the manifest.</p>
+In JSON, the <code>dev_sources</code> field lists these entries, while <code>is_explicit</code> stays <code>true</code> only for packages listed in the manifest.
+The <code>requested_spec</code> field joins the specs from the manifest and from these entries, such as <code>&gt;=1.3, &lt;2</code> for <code>zlib = "&gt;=1.3"</code> in <code>[dependencies]</code> and <code>zlib &lt;2</code> in a <code>[dev]</code> package.</p>
 
 
 
