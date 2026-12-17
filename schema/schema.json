@@ -4183,6 +4183,39 @@
           "type": "string",
           "pattern": "^[^\\\\]+$"
         },
+        "multichannels": {
+          "title": "Multichannels",
+          "description": "Named groups of channels, like conda's `defaults`. A name in `channels` that matches a multichannel refers to all of its channels, which share a single channel priority tier when solving.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "array",
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "minLength": 1
+                },
+                {
+                  "type": "string",
+                  "format": "uri",
+                  "minLength": 1
+                }
+              ]
+            },
+            "minItems": 1
+          },
+          "propertyNames": {
+            "minLength": 1
+          },
+          "examples": [
+            {
+              "defaults": [
+                "https://repo.anaconda.com/pkgs/main",
+                "https://repo.anaconda.com/pkgs/r"
+              ]
+            }
+          ]
+        },
         "name": {
           "title": "Name",
           "description": "The name of the project; we advise use of the name of the repository",

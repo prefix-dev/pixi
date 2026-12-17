@@ -1,6 +1,7 @@
 use pixi_spec::{BinarySpec, PixiSpec, SourceAnchor};
 use pixi_spec_containers::DependencyMap;
-use rattler_conda_types::ChannelUrl;
+use rattler_conda_types::ChannelOrMultiChannel;
+
 /// Describes how a backend should be instantiated.
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize))]
@@ -109,7 +110,11 @@ pub struct EnvironmentSpec {
     pub constraints: DependencyMap<rattler_conda_types::PackageName, BinarySpec>,
 
     /// The channels to use for solving
-    pub channels: Vec<ChannelUrl>,
+    #[cfg_attr(
+        feature = "serde",
+        serde(serialize_with = "crate::channel_serde::serialize")
+    )]
+    pub channels: Vec<ChannelOrMultiChannel>,
 
     /// The name of the command to invoke in the environment. If not specified,
     /// this should be derived from the name of the backend.
@@ -133,7 +138,7 @@ impl EnvironmentSpec {
 
 impl JsonRpcBackendSpec {
     /// Constructs a new default instance for spawning a recipe build backend.
-    pub fn default_rattler_build(channels: Vec<ChannelUrl>) -> Self {
+    pub fn default_rattler_build(channels: Vec<ChannelOrMultiChannel>) -> Self {
         const DEFAULT_BUILD_TOOL: &str = "pixi-build-rattler-build";
 
         Self {
@@ -149,7 +154,7 @@ impl JsonRpcBackendSpec {
     }
 
     /// Constructs a new default instance for spawning a ROS build backend.
-    pub fn default_ros_build(channels: Vec<ChannelUrl>) -> Self {
+    pub fn default_ros_build(channels: Vec<ChannelOrMultiChannel>) -> Self {
         const DEFAULT_BUILD_TOOL: &str = "pixi-build-ros";
 
         Self {

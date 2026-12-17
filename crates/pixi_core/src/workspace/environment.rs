@@ -1218,6 +1218,57 @@ mod tests {
     }
 
     #[test]
+    fn test_multichannel_channels() {
+        let manifest = Workspace::from_str(
+            Path::new("pixi.toml"),
+            r#"
+        [workspace]
+        name = "foobar"
+        channels = ["conda-forge", "r"]
+        platforms = ["linux-64"]
+
+        [workspace.multichannels]
+        defaults = ["https://repo.anaconda.com/pkgs/main", "https://repo.anaconda.com/pkgs/r"]
+
+        [feature.anaconda]
+        channels = [{ channel = "defaults", priority = 1 }]
+
+        [environments]
+        anaconda = ["anaconda"]
+        "#,
+        )
+        .unwrap();
+
+        let environment = manifest.environment("anaconda").unwrap();
+        let channel_config = manifest.channel_config();
+        // The multichannel takes the place of its name, with its priority,
+        // while `r` is not a multichannel and resolves like any channel name.
+        assert_eq!(
+            environment
+                .channel_urls(&channel_config)
+                .unwrap()
+                .iter()
+                .map(|url| url.to_string())
+                .collect_vec(),
+            vec![
+                "https://repo.anaconda.com/pkgs/main/",
+                "https://repo.anaconda.com/pkgs/r/",
+                "https://conda.anaconda.org/conda-forge/",
+                "https://conda.anaconda.org/r/",
+            ]
+        );
+        assert_eq!(
+            environment
+                .resolved_channels(&channel_config)
+                .unwrap()
+                .iter()
+                .map(|channel| channel.multi_channel_name())
+                .collect_vec(),
+            vec![Some("defaults"), None, None]
+        );
+    }
+
+    #[test]
     fn test_channel_specific_exclude_newer_across_multiple_features() {
         let workspace = Workspace::from_str(
             Path::new("pixi.toml"),

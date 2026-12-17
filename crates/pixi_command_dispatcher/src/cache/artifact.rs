@@ -42,7 +42,7 @@ use pixi_manifest::InlineContentHash;
 use pixi_path::{AbsPath, AbsPathBuf};
 use pixi_record::{UnresolvedPixiRecord, UnresolvedSourceRecord};
 use pixi_spec::PixiSpec;
-use rattler_conda_types::{ChannelUrl, PackageName, RepoDataRecord, Subdir};
+use rattler_conda_types::{ChannelOrMultiChannel, PackageName, RepoDataRecord, Subdir};
 use rattler_digest::Sha256Hash;
 use serde::{Deserialize, Serialize};
 use serde_with::serde_as;
@@ -102,7 +102,8 @@ pub(crate) struct ImmutableBackend {
     pub identifier: String,
     name: String,
     requirement: (PackageName, PixiSpec),
-    channels: Vec<ChannelUrl>,
+    #[serde(with = "pixi_build_discovery::channel_serde")]
+    channels: Vec<ChannelOrMultiChannel>,
 }
 
 impl ImmutableBackend {
@@ -1314,9 +1315,23 @@ mod tests {
             .insert(pkg("extra-tool"), PixiSpec::any());
         assert!(ImmutableBackend::new("ignored".to_string(), complex).is_none());
 
+        let channel = |name| {
+            rattler_conda_types::Channel::from_url(
+                url::Url::parse(&format!("https://example.com/{name}/")).unwrap(),
+            )
+        };
+        let mut restricted = channel("b");
+        restricted.platforms = Some(vec![Subdir::NoArch]);
         let backend = ImmutableBackend::new(
             "backend@1".to_string(),
-            JsonRpcBackendSpec::default_rattler_build(Vec::new()),
+            JsonRpcBackendSpec::default_rattler_build(vec![
+                channel("first").into(),
+                rattler_conda_types::MultiChannel {
+                    name: "tools".into(),
+                    channels: vec![channel("a"), restricted],
+                }
+                .into(),
+            ]),
         )
         .unwrap();
         let stored = f

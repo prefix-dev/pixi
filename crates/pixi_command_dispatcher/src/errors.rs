@@ -338,6 +338,9 @@ pub enum SolvePixiEnvironmentError {
     #[error(transparent)]
     QueryError(Arc<rattler_repodata_gateway::GatewayError>),
 
+    #[error(transparent)]
+    InvalidSource(rattler_repodata_gateway::MultiSourceError),
+
     #[error("failed to solve the environment")]
     SolveError(#[source] Arc<rattler_solve::SolveError>),
 
@@ -356,6 +359,14 @@ pub enum SolvePixiEnvironmentError {
     #[error(transparent)]
     #[diagnostic(transparent)]
     MissingChannel(Box<MissingChannelError>),
+
+    #[error("package '{package}' requests multichannel '{name}' as its channel")]
+    #[diagnostic(help("specify one of its member channels instead: {members}"))]
+    MultiChannelDependency {
+        package: String,
+        name: String,
+        members: String,
+    },
 
     #[error(transparent)]
     #[diagnostic(transparent)]

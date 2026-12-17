@@ -5,17 +5,17 @@ use indexmap::IndexSet;
 use itertools::Itertools;
 use pep508_rs::Requirement;
 use pixi_build_frontend::BackendOverride;
-use pixi_config::{Config, ConfigError};
+use pixi_config::{Config, ConfigError, GlobalConfigSource};
 use pixi_consts::consts;
 use pixi_core::DependencyType;
 use pixi_core::Workspace;
 use pixi_core::environment::LockFileUsage;
 use pixi_core::workspace::DiscoveryStart;
-use pixi_manifest::FeaturesExt;
-use pixi_manifest::{EnvironmentName, FeatureName, PixiPlatformName, SpecType};
+use pixi_manifest::{
+    EnvironmentName, FeatureName, FeaturesExt, HasWorkspaceManifest, PixiPlatformName, SpecType,
+};
 use pixi_spec::GitReference;
-use rattler_conda_types::ChannelConfig;
-use rattler_conda_types::{Channel, NamedChannelOrUrl, ParseChannelError};
+use rattler_conda_types::{Channel, ChannelOrMultiChannel, NamedChannelOrUrl};
 use std::{collections::HashMap, path::PathBuf};
 use url::Url;
 
@@ -135,7 +135,8 @@ pub struct ChannelsConfig {
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 pub(crate) enum ResolveChannelsError {
     #[error(transparent)]
-    Parse(#[from] ParseChannelError),
+    #[diagnostic(transparent)]
+    Channels(#[from] pixi_manifest::ResolveChannelsError),
 
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -147,47 +148,44 @@ impl ChannelsConfig {
     pub(crate) fn resolve_from_config(
         &self,
         config: &Config,
-    ) -> Result<IndexSet<Channel>, ParseChannelError> {
-        self.resolve(config.global_channel_config(), config.default_channels())
+    ) -> Result<Vec<ChannelOrMultiChannel>, pixi_manifest::ResolveChannelsError> {
+        let channels = if self.channels.is_empty() {
+            config.default_channels()
+        } else {
+            self.channels.clone()
+        };
+        pixi_manifest::resolve_channels(
+            channels,
+            &config.multichannels,
+            config.global_channel_config(),
+        )
     }
 
     /// Parses the channels, getting channel config and default channels from project
     pub(crate) fn resolve_from_project(
         &self,
         project: Option<&Workspace>,
+        config_source: &GlobalConfigSource,
     ) -> Result<IndexSet<Channel>, ResolveChannelsError> {
-        match project {
-            Some(project) => {
-                let channels = project
-                    .default_environment()
-                    .channels()
-                    .into_iter()
-                    .cloned()
-                    .collect_vec();
-                Ok(self.resolve(&project.channel_config(), channels)?)
-            }
-            None => {
-                let config = Config::try_load_global()?;
-                Ok(self.resolve_from_config(&config)?)
-            }
-        }
-    }
-
-    /// Parses the channels from specified channel config and default channels
-    fn resolve(
-        &self,
-        channel_config: &ChannelConfig,
-        default_channels: Vec<NamedChannelOrUrl>,
-    ) -> Result<IndexSet<Channel>, ParseChannelError> {
-        let channels = if self.channels.is_empty() {
-            default_channels
-        } else {
-            self.channels.clone()
+        let channels = match project {
+            Some(project) if self.channels.is_empty() => project
+                .default_environment()
+                .resolved_channels(&project.channel_config())?,
+            Some(project) => pixi_manifest::resolve_channels_from(
+                self.channels.clone(),
+                &[
+                    &project.workspace_manifest().workspace.multichannels,
+                    &project.config().multichannels,
+                ],
+                &project.channel_config(),
+            )?,
+            None => self.resolve_from_config(&Config::try_load_global_with(config_source)?)?,
         };
-        channels
-            .into_iter()
-            .map(|c| c.into_channel(channel_config))
-            .try_collect()
+        Ok(channels
+            .iter()
+            .flat_map(ChannelOrMultiChannel::channels)
+            .cloned()
+            .collect())
     }
 }
 

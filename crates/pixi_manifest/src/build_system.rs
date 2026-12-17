@@ -52,6 +52,19 @@ pub struct PackageBuild {
 }
 
 impl PackageBuild {
+    /// Explicit backend channels replace the workspace's priority-ordered list.
+    pub fn backend_channels<'a>(
+        &'a self,
+        workspace_channels: &'a indexmap::IndexSet<crate::PrioritizedChannel>,
+    ) -> impl Iterator<Item = &'a NamedChannelOrUrl> {
+        match &self.channels {
+            Some(channels) => itertools::Either::Left(channels.iter()),
+            None => itertools::Either::Right(crate::PrioritizedChannel::sort_channels_by_priority(
+                workspace_channels,
+            )),
+        }
+    }
+
     /// Constructs a new instance from just a backend and channels.
     pub fn new(backend: BuildBackend, channels: Vec<NamedChannelOrUrl>) -> Self {
         Self {

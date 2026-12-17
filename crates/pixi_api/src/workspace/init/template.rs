@@ -13,6 +13,14 @@ version = "{{ version }}"
 conda-pypi-map = {{ pypi_mapping }}
 {%- endif %}
 
+{%- if multichannels %}
+
+[workspace.multichannels]
+{%- for line in multichannels %}
+{{ line }}
+{%- endfor %}
+{%- endif %}
+
 {%- if index_url or extra_index_urls %}
 
 [pypi-options]
@@ -61,6 +69,13 @@ channels = {{ channels }}
 platforms = {{ platforms }}
 {%- if pypi_mapping %}
 conda-pypi-map = {{ pypi_mapping }}
+{%- endif %}
+{%- if multichannels %}
+
+[tool.pixi.workspace.multichannels]
+{%- for line in multichannels %}
+{{ line }}
+{%- endfor %}
 {%- endif %}
 
 [tool.pixi.pypi-dependencies]
@@ -123,6 +138,13 @@ channels = {{ channels }}
 platforms = {{ platforms }}
 {%- if pypi_mapping %}
 conda-pypi-map = {{ pypi_mapping }}
+{%- endif %}
+{%- if multichannels %}
+
+[tool.pixi.workspace.multichannels]
+{%- for line in multichannels %}
+{{ line }}
+{%- endfor %}
 {%- endif %}
 
 

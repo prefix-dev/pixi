@@ -463,7 +463,11 @@ impl CommandDispatcher {
         let ephemeral_spec = crate::EphemeralEnvSpec {
             dependencies,
             constraints,
-            channels: spec.channels.clone(),
+            channels: spec
+                .channels
+                .into_iter()
+                .map(|url| rattler_conda_types::Channel::from_url(url).into())
+                .collect(),
             exclude_newer: spec.exclude_newer.clone(),
             strategy: Default::default(),
             channel_priority: Default::default(),
