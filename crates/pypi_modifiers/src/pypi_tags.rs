@@ -406,6 +406,7 @@ pub fn get_tags_from_machine(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rattler_conda_types::ParseStrictness;
     use rattler_conda_types::{VersionWithSource, package::BuildString};
     use rattler_virtual_packages::{LibC, Osx};
     use std::str::FromStr;
@@ -622,7 +623,7 @@ mod tests {
         let platform = Subdir::Linux64;
         let python_record = PackageRecord::new(
             "python".parse().unwrap(),
-            VersionWithSource::from_str("3.13.3").unwrap(),
+            VersionWithSource::from_str("3.13.3", ParseStrictness::Strict).unwrap(),
             "h2334245_104_cp313".parse().unwrap(),
         );
         let res =
@@ -650,7 +651,7 @@ mod tests {
         let platform = Subdir::OsxArm64;
         let python_record = PackageRecord::new(
             "python".parse().unwrap(),
-            VersionWithSource::from_str("3.13.3").unwrap(),
+            VersionWithSource::from_str("3.13.3", ParseStrictness::Strict).unwrap(),
             "h2334245_104_cp313".parse().unwrap(),
         );
         let res =
@@ -676,7 +677,7 @@ mod tests {
         let platform = Subdir::Win64;
         let python_record = PackageRecord::new(
             "python".parse().unwrap(),
-            VersionWithSource::from_str("3.13.3").unwrap(),
+            VersionWithSource::from_str("3.13.3", ParseStrictness::Strict).unwrap(),
             "h2334245_104_cp313".parse().unwrap(),
         );
         let res =
@@ -710,7 +711,7 @@ mod tests {
     fn declared(name: &str, version: &str) -> GenericVirtualPackage {
         GenericVirtualPackage {
             name: PackageName::try_from(name).unwrap(),
-            version: Version::from_str(version).unwrap(),
+            version: Version::from_str(version, ParseStrictness::Strict).unwrap(),
             build_string: BuildString::new_unchecked("0"),
         }
     }

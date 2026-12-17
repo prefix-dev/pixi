@@ -1,3 +1,4 @@
+use rattler_conda_types::ParseStrictness;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
@@ -875,8 +876,9 @@ impl WorkspaceMut {
                     .iter()
                     .filter_map(|data| {
                         if data.name() == name.as_normalized() {
-                            data.version()
-                                .and_then(|v| Version::from_str(&v.to_string()).ok())
+                            data.version().and_then(|v| {
+                                Version::from_str(&v.to_string(), ParseStrictness::Lenient).ok()
+                            })
                         } else {
                             None
                         }

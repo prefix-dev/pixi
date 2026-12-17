@@ -25,7 +25,10 @@ pub use detector_decisions::{
     write_repository_detector_decision,
 };
 use rattler_networking::s3_middleware;
-use rattler_repodata_gateway::{Gateway, GatewayBuilder, SourceConfig, fetch::CacheAction};
+use rattler_repodata_gateway::{
+    Gateway, GatewayBuilder, SourceConfig,
+    fetch::{CacheAction, CacheFreshness},
+};
 use reqwest::{NoProxy, Proxy};
 use serde::{Deserialize, Serialize, de::IntoDeserializer};
 use url::Url;
@@ -1375,6 +1378,7 @@ fn repodata_channel_to_source(
         bz2_enabled: !value.disable_bzip2.unwrap_or(false),
         sharded_enabled: !value.disable_sharded.unwrap_or(false),
         cache_action,
+        cache_freshness: CacheFreshness::default(),
         missing_shards_are_empty,
     }
 }

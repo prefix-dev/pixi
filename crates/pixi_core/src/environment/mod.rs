@@ -1213,7 +1213,7 @@ mod tests {
     fn linux_platform_with_kernel(version: &str) -> PixiPlatform {
         let linux = GenericVirtualPackage {
             name: PackageName::from_str("__linux").unwrap(),
-            version: Version::from_str(version).unwrap(),
+            version: Version::from_str(version, ParseStrictness::Strict).unwrap(),
             build_string: BuildString::new_unchecked("0"),
         };
         PixiPlatform::new(
@@ -1255,7 +1255,7 @@ mod tests {
 
         let gvp = |name: &str, version: &str| GenericVirtualPackage {
             name: PackageName::from_str(name).unwrap(),
-            version: Version::from_str(version).unwrap(),
+            version: Version::from_str(version, ParseStrictness::Strict).unwrap(),
             build_string: BuildString::new_unchecked("0"),
         };
         let make = |packages: Vec<GenericVirtualPackage>| {
@@ -1298,7 +1298,7 @@ mod tests {
             vec![
                 GenericVirtualPackage {
                     name: "__cuda".parse().unwrap(),
-                    version: Version::from_str("12").unwrap(),
+                    version: Version::from_str("12", ParseStrictness::Strict).unwrap(),
                     build_string: BuildString::new_unchecked("0"),
                 },
                 GenericVirtualPackage {

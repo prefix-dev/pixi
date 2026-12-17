@@ -12,6 +12,7 @@ use std::str::FromStr;
 use toml_span::{DeserError, Span, Spanned, Value, de_helpers::TableHelper, value::ValueInner};
 use url::Url;
 
+use crate::toml::lenient_version::TomlLenientVersion;
 use crate::{
     ExcludeNewerConfig, KnownPreviewFlag, PixiPlatform, PrioritizedChannel, PypiExcludeNewerConfig,
     S3Options, TargetSelector, Targets, TomlError, WithWarnings, Workspace,
@@ -334,8 +335,8 @@ impl<'de> toml_span::Deserialize<'de> for TomlWorkspace {
 
         let name = th.optional("name");
         let version = th
-            .optional::<TomlFromStr<_>>("version")
-            .map(TomlFromStr::into_inner);
+            .optional::<TomlWith<_, TomlLenientVersion>>("version")
+            .map(TomlWith::into_inner);
         let description = th.optional("description");
         let authors = th.optional("authors");
         let channels = th

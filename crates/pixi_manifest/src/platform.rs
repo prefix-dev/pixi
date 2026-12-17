@@ -1,3 +1,4 @@
+use rattler_conda_types::ParseStrictness;
 use std::borrow::Cow;
 use std::fmt::{self, Display, Formatter};
 use std::hash::{Hash, Hasher};
@@ -1143,7 +1144,7 @@ pub fn parse_versioned_virtual_package(
     value: &str,
 ) -> Result<GenericVirtualPackage, String> {
     let (version_str, build_string) = value.split_once('=').unwrap_or((value, "0"));
-    let version = Version::from_str(version_str)
+    let version = Version::from_str(version_str, ParseStrictness::Lenient)
         .map_err(|e| format!("'{value}' is not a valid version and build string: {e}"))?;
     validate_virtual_package(&name, version_str, build_string)?;
     let build_string = BuildString::from_str(build_string)
@@ -1227,7 +1228,7 @@ pub fn parse_locked_virtual_package(raw: &str) -> Option<GenericVirtualPackage> 
         Some(build) => BuildString::new_unchecked(build),
     };
     let name = PackageName::try_from(name_str).ok()?;
-    let version = Version::from_str(version_str).ok()?;
+    let version = Version::from_str(version_str, ParseStrictness::Strict).ok()?;
     Some(GenericVirtualPackage {
         name,
         version,
@@ -1295,7 +1296,7 @@ impl fmt::Display for PixiPlatform {
 
 #[cfg(test)]
 mod tests {
-    use std::str::FromStr;
+    use rattler_conda_types::ParseStrictness;
 
     use rattler_conda_types::{PackageName, Version};
 
@@ -1313,7 +1314,7 @@ mod tests {
     fn gvp(name: &str, version: &str) -> GenericVirtualPackage {
         GenericVirtualPackage {
             name: PackageName::try_from(name).unwrap(),
-            version: Version::from_str(version).unwrap(),
+            version: Version::from_str(version, ParseStrictness::Strict).unwrap(),
             build_string: BuildString::new_unchecked("0"),
         }
     }
@@ -1393,7 +1394,7 @@ mod tests {
         for (name, version) in [("gfx90a", "9.0.10"), ("gfx1100", "11.0.0")] {
             assert_eq!(
                 amdgpu_arch_from_target_name(name).unwrap(),
-                Version::from_str(version).unwrap()
+                Version::from_str(version, ParseStrictness::Strict).unwrap()
             );
         }
     }
@@ -1469,12 +1470,12 @@ mod tests {
             vec![
                 GenericVirtualPackage {
                     name: PackageName::try_from("__conda_forge_openmpi").unwrap(),
-                    version: Version::from_str("5.0.10").unwrap(),
+                    version: Version::from_str("5.0.10", ParseStrictness::Strict).unwrap(),
                     build_string: BuildString::new_unchecked("0"),
                 },
                 GenericVirtualPackage {
                     name: PackageName::try_from("__site_service").unwrap(),
-                    version: Version::from_str("2").unwrap(),
+                    version: Version::from_str("2", ParseStrictness::Strict).unwrap(),
                     build_string: BuildString::new_unchecked("h1"),
                 },
             ],

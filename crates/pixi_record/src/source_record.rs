@@ -1020,6 +1020,7 @@ fn git_reference_from_shallow(spec: Option<GitShallowSpec>, rev: &str) -> GitRef
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rattler_conda_types::ParseStrictness;
     use std::{path::Path, str::FromStr};
 
     use rattler_conda_types::{
@@ -1040,7 +1041,7 @@ mod tests {
         let binary_record = |name: &str| {
             let package_record = PackageRecord::new(
                 PackageName::from_str(name).expect("valid name"),
-                VersionWithSource::from_str("1.0").expect("valid version"),
+                VersionWithSource::from_str("1.0", ParseStrictness::Strict).expect("valid version"),
                 "h0".parse().unwrap(),
             );
             let file_name = format!("{name}-1.0-h0.conda");

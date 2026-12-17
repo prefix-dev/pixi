@@ -22,6 +22,7 @@ use pyproject_toml::PyProjectToml;
 use rattler_build_recipe::stage0::{
     ConditionalList, Item, PythonBuild, Script, SerializableMatchSpec, SingleOutputRecipe, Value,
 };
+use rattler_conda_types::ParseStrictness;
 use rattler_conda_types::{
     ChannelUrl, NoArchType, PackageName, Subdir, Version, package::EntryPoint,
 };
@@ -59,11 +60,13 @@ fn python_abi3_spec_from_requires_python(requires_python: Option<&str>) -> miett
                 .find(|spec| *spec.operator() == pep440_rs::Operator::GreaterThanEqual)
                 .map(|spec| {
                     let pep_version = spec.version();
-                    Version::from_str(&pep_version.to_string())
+                    Version::from_str(&pep_version.to_string(), ParseStrictness::Lenient)
                         .expect("pep440 version should be a valid conda version")
                 })
         })
-        .unwrap_or_else(|| Version::from_str("3.9").expect("valid version"));
+        .unwrap_or_else(|| {
+            Version::from_str("3.9", ParseStrictness::Strict).expect("valid version")
+        });
 
     let segment_count = std::cmp::min(lower_bound.segment_count(), 2);
     let major_minor = lower_bound
