@@ -201,6 +201,7 @@ pub async fn get_build_output(
                 .build()
                 .into_diagnostic()?,
                 channels,
+                multichannels: vec![],
                 channel_priority: tool_config.channel_priority,
                 timestamp,
                 subpackages: subpackages.clone(),
