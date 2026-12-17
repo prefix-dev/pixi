@@ -1,14 +1,13 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use itertools::Itertools;
 use miette::Diagnostic;
 use pixi_core::{
     UpdateLockFileOptions, Workspace,
     environment::LockFileUsage,
     host::HostProbeError,
     lock_file::{
-        UpdateLockFileError, UvResolutionContext, UvResolutionContextError,
+        DevRequirement, UpdateLockFileError, UvResolutionContext, UvResolutionContextError,
         resolve_environment_dev_dependencies, resolve_lock_platform_for,
     },
     workspace::{
@@ -195,12 +194,12 @@ pub async fn list(
     };
 
     // Get the explicit project dependencies with their requested specs
-    let mut requested_specs: HashMap<String, String> = environment
+    let mut requested_specs: HashMap<String, Vec<String>> = environment
         .combined_dependencies(Some(platform))
         .iter()
         .map(|(name, specs)| {
-            let spec_str = specs.iter().map(|s| s.to_string()).join(", ");
-            (name.as_source().to_string(), spec_str)
+            let specs = specs.iter().map(|s| s.to_string()).collect();
+            (name.as_source().to_string(), specs)
         })
         .collect();
     requested_specs.extend(
@@ -212,33 +211,40 @@ pub async fn list(
                     .first()
                     .map(|r| r.to_string())
                     .unwrap_or_else(|| "*".to_string());
-                (name.as_normalized().as_dist_info_name().into_owned(), spec)
+                (
+                    name.as_normalized().as_dist_info_name().into_owned(),
+                    vec![spec],
+                )
             }),
     );
 
-    // The `[dev]` entries that require each package.
-    let dev_sources: HashMap<String, Vec<String>> = match resolve_environment_dev_dependencies(
-        &environment,
-        platform,
-        &command_dispatcher,
-    )
-    .await
-    {
-        Ok(dev_sources) => dev_sources
-            .into_iter()
-            .map(|(name, sources)| (name.as_normalized().to_string(), sources))
-            .collect(),
-        Err(err) => {
-            tracing::warn!(
-                "could not determine which packages the `[dev]` dependencies require, listing the packages without `[dev]` information: {err}"
-            );
-            HashMap::new()
-        }
-    };
+    // The `[dev]` entries that require each package, and their specs.
+    let dev_requirements: HashMap<String, DevRequirement> =
+        match resolve_environment_dev_dependencies(&environment, platform, &command_dispatcher)
+            .await
+        {
+            Ok(dev_requirements) => dev_requirements
+                .into_iter()
+                .map(|(name, requirement)| (name.as_normalized().to_string(), requirement))
+                .collect(),
+            Err(err) => {
+                tracing::warn!(
+                    "could not determine which packages the `[dev]` dependencies require, listing the packages without `[dev]` information: {err}"
+                );
+                HashMap::new()
+            }
+        };
 
     let mut packages_to_output = locked_deps_ext
         .iter()
-        .map(|p| Package::new(p, &requested_specs, &dev_sources, registry_index.as_mut()))
+        .map(|p| {
+            Package::new(
+                p,
+                &requested_specs,
+                &dev_requirements,
+                registry_index.as_mut(),
+            )
+        })
         .collect::<Vec<Package>>();
 
     // Filter packages by regex if needed

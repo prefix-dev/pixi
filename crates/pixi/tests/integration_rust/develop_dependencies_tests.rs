@@ -12,7 +12,9 @@ use pixi_build_frontend::{
         },
     },
 };
+use pixi_cli::cli_interface::CliInterface;
 use pixi_consts::consts;
+use pixi_core::environment::LockFileUsage;
 use rattler_conda_types::Subdir;
 
 use crate::{
@@ -1020,4 +1022,88 @@ foo-python = {{ path = "./libfoo" }}
     }
 
     pixi.lock().with_check(true).await.unwrap();
+}
+
+/// Test that `pixi list` reports, as the requested spec of a package, the
+/// specs from both the manifest and the `[dev]` entries that require it.
+#[tokio::test]
+async fn test_list_requested_specs_of_dev_dependencies() {
+    setup_tracing();
+
+    let channel = create_test_package_database().into_channel().await.unwrap();
+    let backend_override = BackendOverride::from_memory(PassthroughBackend::instantiator());
+    let pixi = PixiControl::new()
+        .unwrap()
+        .with_backend_override(backend_override);
+
+    create_source_package(
+        pixi.workspace_path(),
+        "package-a",
+        "1.0.0",
+        r#"
+[package.build-dependencies]
+cmake = ">=3.0"
+
+[package.host-dependencies]
+zlib = ">=1.2"
+
+[package.run-dependencies]
+zlib = "*"
+python = ">=3.8"
+"#,
+    );
+    create_source_package(
+        pixi.workspace_path(),
+        "package-b",
+        "1.0.0",
+        r#"
+[package.host-dependencies]
+zlib = "<1.3"
+
+[package.run-dependencies]
+python = "<3.12"
+"#,
+    );
+
+    let manifest_content = format!(
+        r#"
+[workspace]
+channels = ["{}"]
+platforms = ["{}"]
+preview = ["pixi-build"]
+
+[dev]
+package-b = {{ path = "./package-b" }}
+package-a = {{ path = "./package-a" }}
+
+[dependencies]
+zlib = ">=1.0"
+openssl = ">=3.0"
+"#,
+        channel.url(),
+        Subdir::current().unwrap_or(Subdir::NoArch)
+    );
+    fs::write(pixi.manifest_path(), manifest_content).unwrap();
+
+    let (packages, _) = pixi_api::WorkspaceContext::new(CliInterface {}, pixi.workspace().unwrap())
+        .list_packages(None, None, None, false, true, LockFileUsage::Update)
+        .await
+        .unwrap();
+    let mut rendered = packages
+        .iter()
+        .map(|package| {
+            format!(
+                "{} explicit={} dev={:?} requested={:?}",
+                package.name, package.is_explicit, package.dev_sources, package.requested_spec
+            )
+        })
+        .collect::<Vec<_>>();
+    rendered.sort();
+
+    insta::assert_snapshot!(rendered.join("\n"), @r#"
+    cmake explicit=false dev=["package-a"] requested=Some(">=3.0")
+    openssl explicit=true dev=[] requested=Some(">=3.0")
+    python explicit=false dev=["package-a", "package-b"] requested=Some(">=3.8, <3.12")
+    zlib explicit=true dev=["package-a", "package-b"] requested=Some(">=1.0, >=1.2, <1.3")
+    "#);
 }

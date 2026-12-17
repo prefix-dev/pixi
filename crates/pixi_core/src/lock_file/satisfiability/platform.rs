@@ -33,8 +33,8 @@ use pixi_uv_conversions::{
 };
 use pypi_modifiers::pypi_marker_env::determine_marker_environment;
 use rattler_conda_types::{
-    GenericVirtualPackage, MatchSpec, MatchSpecCondition, Matches, PackageName, ParseChannelError,
-    ParseMatchSpecError, ParseMatchSpecOptions, RepodataRevision,
+    GenericVirtualPackage, MatchSpec, MatchSpecCondition, Matches, NamelessMatchSpec, PackageName,
+    ParseChannelError, ParseMatchSpecError, ParseMatchSpecOptions, RepodataRevision,
 };
 use rattler_lock::{LockedPackage, UrlOrPath};
 use url::Url;
@@ -528,9 +528,19 @@ pub async fn resolve_dev_dependencies(
         .collect())
 }
 
+/// The `[dev]` entries that require a conda package, and the specs they
+/// require it with.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+pub struct DevRequirement {
+    /// The sorted names of the `[dev]` entries.
+    pub sources: Vec<String>,
+    /// The distinct specs, without the package name, ordered by the `[dev]`
+    /// entry that declares them.
+    pub specs: Vec<String>,
+}
+
 /// Resolves the `[dev]` entries of `environment` on `platform` to the conda
-/// packages they add, each with the sorted names of the `[dev]` entries that
-/// require it.
+/// packages they add, each with the `[dev]` entries that require it.
 ///
 /// It uses the same workspace environment as lock file verification, so with
 /// the dispatcher that verified the lock file it reuses the metadata that
@@ -539,7 +549,7 @@ pub async fn resolve_environment_dev_dependencies(
     environment: &crate::workspace::Environment<'_>,
     platform: &PixiPlatform,
     command_dispatcher: &CommandDispatcher,
-) -> Result<HashMap<PackageName, Vec<String>>, CommandDispatcherError<Box<PlatformUnsat>>> {
+) -> Result<HashMap<PackageName, DevRequirement>, CommandDispatcherError<Box<PlatformUnsat>>> {
     use crate::lock_file::platform_setup::{PlatformSetupError, build_platform_setup};
 
     let dev_dependencies = environment
@@ -567,27 +577,33 @@ pub async fn resolve_environment_dev_dependencies(
         setup.workspace_env_ref,
     )
     .await?;
-    let mut dev_sources: HashMap<PackageName, Vec<String>> = HashMap::new();
+    let mut requirements = Vec::new();
     for dependency in dependencies {
         let Some(name) = dependency.conda_package_name() else {
             continue;
         };
-        let origin = match dependency {
-            Dependency::Input(_, _, origin)
-            | Dependency::Conda(_, origin)
-            | Dependency::CondaSource(_, _, origin) => origin,
+        let (spec, origin) = match dependency {
+            Dependency::Input(_, spec, origin) => (spec.to_string(), origin),
+            Dependency::Conda(spec, origin) => (NamelessMatchSpec::from(spec).to_string(), origin),
+            Dependency::CondaSource(_, spec, origin) => (spec.to_string(), origin),
             Dependency::PyPi(..) => continue,
         };
-        dev_sources
-            .entry(name)
-            .or_default()
-            .push(origin.into_owned());
+        requirements.push((name, origin, spec));
     }
-    for sources in dev_sources.values_mut() {
-        sources.sort();
-        sources.dedup();
+    // The `[dev]` entries resolve concurrently, so their dependencies arrive in
+    // any order. The stable sort keeps each entry's specs in declaration order.
+    requirements.sort_by(|(_, a, _), (_, b, _)| a.cmp(b));
+    let mut dev_requirements: HashMap<PackageName, DevRequirement> = HashMap::new();
+    for (name, origin, spec) in requirements {
+        let requirement = dev_requirements.entry(name).or_default();
+        if requirement.sources.last().map(String::as_str) != Some(origin.as_ref()) {
+            requirement.sources.push(origin.into_owned());
+        }
+        if !requirement.specs.contains(&spec) {
+            requirement.specs.push(spec);
+        }
     }
-    Ok(dev_sources)
+    Ok(dev_requirements)
 }
 
 /// Resolves the names a single dev dependency provides and all of its
