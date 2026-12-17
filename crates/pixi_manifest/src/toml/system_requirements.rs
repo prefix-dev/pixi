@@ -1,3 +1,4 @@
+use pixi_toml::TomlWith;
 use rattler_conda_types::{ParseStrictness, Version};
 use toml_span::{
     DeserError, Error, ErrorKind, Value,
@@ -5,44 +6,24 @@ use toml_span::{
     value::ValueInner,
 };
 
-use crate::{LibCSystemRequirement, SystemRequirements, system_requirements::LibCFamilyAndVersion};
-
-/// A [`Version`] parsed leniently, so `-` reads as `_`.
-///
-/// System requirements describe the host system and are only compared against
-/// detected virtual packages, so they never end up in a package filename.
-struct LenientVersion(Version);
-
-impl<'de> toml_span::Deserialize<'de> for LenientVersion {
-    fn deserialize(value: &mut Value<'de>) -> Result<Self, DeserError> {
-        let span = value.span;
-        let str = value.take_string("a string".into())?;
-        Version::from_str(&str, ParseStrictness::Lenient)
-            .map(Self)
-            .map_err(|e| {
-                Error {
-                    kind: ErrorKind::Custom(e.to_string().into()),
-                    span,
-                    line_info: None,
-                }
-                .into()
-            })
-    }
-}
+use crate::{
+    LibCSystemRequirement, SystemRequirements, system_requirements::LibCFamilyAndVersion,
+    toml::lenient_version::TomlLenientVersion,
+};
 
 impl<'de> toml_span::Deserialize<'de> for SystemRequirements {
     fn deserialize(value: &mut Value<'de>) -> Result<Self, DeserError> {
         let mut th = TableHelper::new(value)?;
 
         let macos = th
-            .optional::<LenientVersion>("macos")
-            .map(|version| version.0);
+            .optional::<TomlWith<_, TomlLenientVersion>>("macos")
+            .map(TomlWith::into_inner);
         let linux = th
-            .optional::<LenientVersion>("linux")
-            .map(|version| version.0);
+            .optional::<TomlWith<_, TomlLenientVersion>>("linux")
+            .map(TomlWith::into_inner);
         let cuda = th
-            .optional::<LenientVersion>("cuda")
-            .map(|version| version.0);
+            .optional::<TomlWith<_, TomlLenientVersion>>("cuda")
+            .map(TomlWith::into_inner);
         let libc = th.optional("libc");
         let archspec = th.optional("archspec");
 
@@ -74,7 +55,9 @@ impl<'de> toml_span::Deserialize<'de> for LibCSystemRequirement {
                 let mut th = TableHelper::from((table, value.span));
 
                 let family = th.optional("family");
-                let LenientVersion(version) = th.required("version")?;
+                let version = th
+                    .required::<TomlWith<_, TomlLenientVersion>>("version")?
+                    .into_inner();
 
                 th.finalize(None)?;
                 Ok(LibCSystemRequirement::OtherFamily(LibCFamilyAndVersion {

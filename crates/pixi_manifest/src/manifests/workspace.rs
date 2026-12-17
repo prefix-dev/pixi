@@ -2107,7 +2107,7 @@ impl WorkspaceManifestMut<'_> {
     pub fn set_version(&mut self, version: &str) -> Result<(), InvalidVersionError> {
         // Update in both the manifest and the toml
         self.workspace.workspace.version = Some(
-            VersionWithSource::from_str(version, ParseStrictness::Strict)
+            VersionWithSource::from_str(version, ParseStrictness::Lenient)
                 .map_err(InvalidVersionError)?,
         );
         self.document.set_version(version);
@@ -3832,6 +3832,15 @@ feature_target_dep = "*"
                 .clone(),
             Version::from_str("1.2.3", ParseStrictness::Strict).unwrap()
         );
+
+        // A `-` reads as `_`, both when set and when read from the manifest.
+        manifest.set_version("1.2.3-rc.1").unwrap();
+        let version = manifest.workspace.workspace.version.as_ref().unwrap();
+        assert_eq!(version.as_str(), "1.2.3_rc.1");
+
+        let manifest = parse_pixi_toml(&file_contents.replace("0.1.0", "0.11.0-dev.19"));
+        let version = manifest.manifest.workspace.version.as_ref().unwrap();
+        assert_eq!(version.as_str(), "0.11.0_dev.19");
     }
 
     #[test]

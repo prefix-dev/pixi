@@ -6,6 +6,7 @@ mod document;
 mod environment;
 mod exclude_newer;
 mod feature;
+mod lenient_version;
 mod manifest;
 mod package;
 mod package_target;
