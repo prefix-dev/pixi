@@ -48,8 +48,8 @@ fn unique_channel() -> String {
     )
 }
 const CRITICAL: &str = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H";
-/// A well-formed Basilisk token: `bsk_` and 40 alphanumerics.
-const TOKEN: &str = "bsk_ABCDEFGH0123456789abcdefghijklmnopqrstuv";
+/// A saved prefix.dev token, which no test server may receive.
+const TOKEN: &str = "pfx_fixture";
 
 // ---------------------------------------------------------------------------
 // Servers
@@ -412,7 +412,6 @@ impl Endpoints {
 async fn audit_as(
     pixi: &PixiControl,
     endpoints: &Endpoints,
-    token: Option<&str>,
     args: &[&str],
 ) -> miette::Result<std::process::ExitCode> {
     let mut argv = vec![
@@ -424,6 +423,18 @@ async fn audit_as(
     let mut args = pixi_cli::audit::Args::try_parse_from(argv).expect("valid arguments");
     args.config_source = isolated_config_source();
     args.config.offline = pixi.config_cli().offline;
+    let auth_file = pixi.workspace_path().join("credentials.json");
+    fs_err::write(
+        &auth_file,
+        serde_json::json!({
+            "prefix.dev": {"BearerToken": TOKEN},
+            "*.prefix.dev": {"BearerToken": TOKEN},
+            "127.0.0.1": {"BearerToken": TOKEN},
+            "localhost": {"BearerToken": TOKEN},
+        })
+        .to_string(),
+    )
+    .expect("write the credentials");
     let cache = pixi.workspace_path().join("audit-cache");
     let others = endpoints.others.as_str().to_string();
     temp_env::async_with_vars(
@@ -435,8 +446,8 @@ async fn audit_as(
             ("PIXI_AUDIT_OSV_URL", Some(others.clone())),
             ("PIXI_AUDIT_EPSS_BASE_URL", Some(others.clone())),
             ("PIXI_AUDIT_KEV_URL", Some(format!("{others}kev.json"))),
-            ("PIXI_AUDIT_TOKEN", token.map(str::to_string)),
             ("PIXI_CACHE_AUDIT_DIR", Some(cache.display().to_string())),
+            ("RATTLER_AUTH_FILE", Some(auth_file.display().to_string())),
         ],
         pixi_cli::audit::execute(args),
     )
@@ -448,7 +459,7 @@ async fn audit(
     services: &Url,
     args: &[&str],
 ) -> miette::Result<std::process::ExitCode> {
-    audit_as(pixi, &Endpoints::single(services), None, args).await
+    audit_as(pixi, &Endpoints::single(services), args).await
 }
 
 /// The bytes of the manifest and lock file.
@@ -1047,7 +1058,7 @@ async fn failing_vulnerability_lookups_fail_the_audit_and_the_fix() {
 
 #[tokio::test]
 #[cfg_attr(not(feature = "online_tests"), ignore)]
-async fn the_token_is_sent_only_to_the_basilisk_origin() {
+async fn custom_endpoints_receive_no_credentials() {
     let workspace = workspace("[dependencies]\nopenssl = \"*\"\n", &["openssl=3.1.0"]).await;
     lock_with(&workspace, &[]).await;
     let mut document = fixed_in("BSLK-SSL", "openssl", None);
@@ -1070,7 +1081,6 @@ async fn the_token_is_sent_only_to_the_basilisk_origin() {
     let err = audit_as(
         &workspace.pixi,
         &Endpoints { basilisk, others },
-        Some(TOKEN),
         &["--json"],
     )
     .await
@@ -1084,9 +1094,8 @@ async fn the_token_is_sent_only_to_the_basilisk_origin() {
         .map(|seen| seen.path.as_str())
         .collect();
     assert_eq!(paths, ["/v1/querybatch", "/v1/vulns/BSLK-SSL"]);
-    let expected = format!("Bearer {TOKEN}");
     for request in &basilisk_requests {
-        assert_eq!(request.authorization.as_deref(), Some(expected.as_str()));
+        assert_eq!(request.authorization, None, "{request:?}");
     }
 
     let others_requests = others_log.lock().unwrap().clone();
@@ -1149,7 +1158,6 @@ async fn basilisk_redirects_are_not_followed() {
             basilisk: redirecting,
             others: feeds.clone(),
         },
-        Some(TOKEN),
         &[],
     )
     .await
@@ -1182,7 +1190,6 @@ async fn basilisk_redirects_are_not_followed() {
                 basilisk: detail_redirect.clone(),
                 others: feeds.clone(),
             },
-            Some(TOKEN),
             args,
         )
         .await

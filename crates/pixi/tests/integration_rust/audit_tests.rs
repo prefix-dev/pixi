@@ -234,7 +234,6 @@ async fn audit(
             ("PIXI_AUDIT_OSV_URL", Some(url.clone())),
             ("PIXI_AUDIT_EPSS_BASE_URL", Some(url.clone())),
             ("PIXI_AUDIT_KEV_URL", Some(format!("{url}kev.json"))),
-            ("PIXI_AUDIT_TOKEN", None),
             ("PIXI_CACHE_AUDIT_DIR", Some(cache.display().to_string())),
         ],
         pixi_cli::audit::execute(args),

@@ -4,9 +4,7 @@ use std::{path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use itertools::Itertools;
-use pixi_audit::{
-    AuditReport, LockFileAuditError, PackageEcosystem, Percentile, Policy, ThreatSourceStatus,
-};
+use pixi_audit::{AuditReport, PackageEcosystem, Percentile, Policy, ThreatSourceStatus};
 use pixi_core::{Workspace, WorkspaceLocator};
 use rattler_lock::{LockFile, ParseCondaLockError};
 
@@ -221,7 +219,7 @@ impl Auditor<'_> {
         clients: &clients::AuditClients,
         lock_file: &LockFile,
         message: &str,
-    ) -> Result<AuditReport, LockFileAuditError> {
+    ) -> Result<AuditReport, AuditCommandError> {
         let message = format!(
             "{message} against {} and {}",
             clients.basilisk_url, clients.osv_url
@@ -386,8 +384,7 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
                     &session.lock_file,
                     "Auditing the lock file",
                 )
-                .await
-                .map_err(AuditCommandError::from)?;
+                .await?;
             let output = Output {
                 args: &args.output,
                 lock_file_path: &session.lock_file_path,

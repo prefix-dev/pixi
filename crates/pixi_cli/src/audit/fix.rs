@@ -13,8 +13,8 @@ use clap::Parser;
 use itertools::Itertools;
 use miette::Diagnostic;
 use pixi_audit::{
-    AuditReport, Coverage, CoverageRegression, EpssScore, LockFileAuditError, ManifestRequirement,
-    Match, PackageEcosystem, PackageId, PackageName, Percentile, PlanBlocker, Selection,
+    AuditReport, Coverage, CoverageRegression, EpssScore, ManifestRequirement, Match,
+    PackageEcosystem, PackageId, PackageName, Percentile, PlanBlocker, Selection,
     TemporaryConstraint, ThreatSourceStatus, VulnerabilityId,
 };
 use pixi_core::{
@@ -163,7 +163,11 @@ pub(super) enum FixRejected {
     ),
 
     #[error("auditing the updated lock file failed")]
-    CandidateAudit(#[source] LockFileAuditError),
+    CandidateAudit(
+        #[source]
+        #[diagnostic_source]
+        Box<AuditCommandError>,
+    ),
 
     #[error(
         "{} could not be loaded while auditing the updated lock file, so it cannot be verified",
@@ -966,7 +970,11 @@ async fn run(
         .await
     {
         Ok(report) => report,
-        Err(err) => return Ok(FixOutcome::Rejected(FixRejected::CandidateAudit(err))),
+        Err(err) => {
+            return Ok(FixOutcome::Rejected(FixRejected::CandidateAudit(Box::new(
+                err,
+            ))));
+        }
     };
     let missing = threat_data_missing(&candidate_report);
     if !missing.is_empty() {
@@ -1238,8 +1246,7 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
             &session.lock_file,
             "Auditing the lock file",
         )
-        .await
-        .map_err(super::error::AuditCommandError::from)?;
+        .await?;
     let selection = args
         .min_percentile
         .map_or(Selection::All, Selection::MinPercentile);

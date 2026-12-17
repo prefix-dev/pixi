@@ -93,8 +93,7 @@ pub(super) async fn execute(args: Args, locator: WorkspaceLocator) -> miette::Re
             &session.lock_file,
             "Reviewing audit findings",
         )
-        .await
-        .map_err(AuditCommandError::from)?;
+        .await?;
     if !auditor
         .policy
         .policy

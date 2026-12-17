@@ -1,7 +1,7 @@
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use rattler_networking::authentication_storage::backends::file::FileStorage;
-use reqwest::StatusCode;
+use reqwest::{StatusCode, header::AUTHORIZATION};
 
 use super::*;
 
@@ -23,10 +23,6 @@ impl Middleware for Capture {
             .expect("valid response")
             .into())
     }
-}
-
-fn token_value() -> String {
-    format!("bsk_{}", "A".repeat(40))
 }
 
 fn storage_with(entries: &[(&str, Authentication)]) -> (tempfile::TempDir, AuthenticationStorage) {
@@ -60,20 +56,15 @@ fn shared_login(audience: Option<&str>) -> Authentication {
 /// for `base`.
 async fn authorization_sent(
     base: &str,
-    storage: Option<AuthenticationStorage>,
-    token: Option<BasiliskToken>,
+    entries: &[(&str, Authentication)],
     urls: &[&str],
 ) -> Vec<Option<String>> {
+    let (_dir, storage) = storage_with(entries);
     let base = Url::parse(base).expect("valid URL");
     let captured = Arc::new(Mutex::new(Vec::new()));
-    let client = basilisk_middleware(
-        ClientBuilder::new(reqwest::Client::new()),
-        &base,
-        storage,
-        token,
-    )
-    .with(Capture(captured.clone()))
-    .build();
+    let client = basilisk_middleware(ClientBuilder::new(reqwest::Client::new()), &base, storage)
+        .with(Capture(captured.clone()))
+        .build();
     for url in urls {
         client.post(*url).send().await.expect("captured response");
     }
@@ -89,124 +80,97 @@ async fn authorization_sent(
         .collect()
 }
 
-#[tokio::test]
-async fn api_token_is_sent_only_to_the_exact_origin() {
-    let base = "https://audit.example";
-    let (token, source) =
-        resolve_basilisk_token(Some(token_value()), None, &Url::parse(base).expect("url"))
-            .expect("valid token")
-            .expect("token");
-    assert_eq!(source, TokenSource::Environment);
-    let sent = authorization_sent(
-        base,
-        None,
-        Some(token),
-        &[
-            "https://audit.example/v1/querybatch",
-            "https://audit.example:8443/v1/querybatch",
-            "http://audit.example/v1/querybatch",
-            "https://audit.example.evil.example/v1/querybatch",
-            "https://api.osv.dev/v1/querybatch",
-        ],
-    )
-    .await;
-    assert_eq!(
-        sent,
-        vec![
-            Some(format!("Bearer {}", token_value())),
-            None,
-            None,
-            None,
-            None
-        ]
-    );
+fn token(value: &str) -> Authentication {
+    Authentication::BearerToken(value.to_string())
 }
 
 #[tokio::test]
-async fn saved_login_is_borrowed_only_for_production_with_a_basilisk_audience() {
-    let (_dir, storage) =
-        storage_with(&[(SHARED_LOGIN_KEY, shared_login(Some(DEFAULT_BASILISK_URL)))]);
-    let sent = authorization_sent(
-        DEFAULT_BASILISK_URL,
-        Some(storage.clone()),
-        None,
-        &[
-            "https://api.basilisk.prefix.dev/v1/querybatch",
-            "https://prefix.dev/api",
-        ],
-    )
-    .await;
-    assert_eq!(
-        sent,
-        vec![Some("Bearer fixture-pixi-access-token".to_string()), None]
-    );
-
-    // A custom deployment never borrows the shared login.
-    let sent = authorization_sent(
-        "https://audit.example",
-        Some(storage),
-        None,
-        &["https://audit.example/v1/querybatch"],
-    )
-    .await;
-    assert_eq!(sent, vec![None]);
-
-    for audience in [None, Some("https://prefix.dev")] {
-        let (_dir, storage) = storage_with(&[(SHARED_LOGIN_KEY, shared_login(audience))]);
+async fn saved_logins_are_sent_to_production_only() {
+    for (key, login, expected) in [
+        (
+            "prefix.dev",
+            shared_login(Some(DEFAULT_BASILISK_URL)),
+            "Bearer fixture-pixi-access-token",
+        ),
+        ("*.prefix.dev", token("pfx_fixture"), "Bearer pfx_fixture"),
+        ("prefix.dev", token("pfx_fixture"), "Bearer pfx_fixture"),
+    ] {
+        let entries = [(key, login)];
         let sent = authorization_sent(
             DEFAULT_BASILISK_URL,
-            Some(storage),
-            None,
-            &["https://api.basilisk.prefix.dev/v1/querybatch"],
+            &entries,
+            &[
+                "https://api.basilisk.prefix.dev/v1/querybatch",
+                "https://api.basilisk.prefix.dev:8443/v1/querybatch",
+                "http://api.basilisk.prefix.dev/v1/querybatch",
+                "https://api.basilisk.prefix.dev.evil.example/v1/querybatch",
+                "https://prefix.dev/api",
+                "https://api.osv.dev/v1/querybatch",
+            ],
         )
         .await;
-        assert_eq!(sent, vec![None], "audience {audience:?}");
+        assert_eq!(
+            sent,
+            [Some(expected.to_string()), None, None, None, None, None],
+            "{key}"
+        );
+
+        // A custom deployment never receives the login.
+        let sent = authorization_sent(
+            "https://audit.example",
+            &entries,
+            &["https://audit.example/v1/querybatch"],
+        )
+        .await;
+        assert_eq!(sent, [None], "{key}");
     }
 }
 
-#[test]
-fn stored_tokens_are_looked_up_for_the_audit_host_over_a_safe_transport() {
-    let (_dir, storage) = storage_with(&[
-        ("audit.example", Authentication::BearerToken(token_value())),
-        ("localhost", Authentication::BearerToken(token_value())),
-        ("plain.example", Authentication::BearerToken(token_value())),
-    ]);
-    let resolve = |url: &str| {
-        resolve_basilisk_token(None, Some(&storage), &Url::parse(url).expect("url"))
-            .expect("resolves")
-            .map(|(_, source)| source)
-    };
-    assert_eq!(
-        resolve("https://audit.example"),
-        Some(TokenSource::AuthStore)
-    );
-    assert_eq!(
-        resolve("http://localhost:8080"),
-        Some(TokenSource::AuthStore)
-    );
-    assert_eq!(resolve("http://plain.example"), None);
-    assert_eq!(resolve("https://other.example"), None);
+#[tokio::test]
+async fn the_oauth_login_for_basilisk_is_preferred_over_a_token() {
+    for (audience, expected) in [
+        (
+            Some(DEFAULT_BASILISK_URL),
+            "Bearer fixture-pixi-access-token",
+        ),
+        // Logins for another audience are skipped.
+        (None, "Bearer pfx_fixture"),
+        (Some("https://prefix.dev"), "Bearer pfx_fixture"),
+    ] {
+        let sent = authorization_sent(
+            DEFAULT_BASILISK_URL,
+            &[
+                ("prefix.dev", shared_login(audience)),
+                ("*.prefix.dev", token("pfx_fixture")),
+            ],
+            &["https://api.basilisk.prefix.dev/v1/querybatch"],
+        )
+        .await;
+        assert_eq!(sent, [Some(expected.to_string())], "audience {audience:?}");
+    }
 }
 
-#[test]
-fn environment_tokens_are_validated_and_never_sent_over_plain_http() {
-    let url = Url::parse("http://audit.example").expect("url");
-    let err = resolve_basilisk_token(Some(token_value()), None, &url).unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        "PIXI_AUDIT_TOKEN is set but the audit API URL is neither HTTPS nor local HTTP, so the token is not sent"
-    );
-    let url = Url::parse("https://audit.example").expect("url");
-    let err = resolve_basilisk_token(Some("not-a-token".to_string()), None, &url).unwrap_err();
-    assert_eq!(
-        err.to_string(),
-        "invalid Basilisk API token (expected `bsk_` followed by 40 alphanumeric characters)"
-    );
-    assert!(
-        resolve_basilisk_token(Some("  ".to_string()), None, &url)
-            .expect("empty is unset")
-            .is_none()
-    );
+#[tokio::test]
+async fn unusable_logins_are_not_sent() {
+    for (key, login) in [
+        ("prefix.dev", shared_login(None)),
+        ("prefix.dev", shared_login(Some("https://prefix.dev"))),
+        ("*.prefix.dev", token("")),
+        ("*.prefix.dev", token("line\nbreak")),
+        (
+            "*.prefix.dev",
+            Authentication::CondaToken("fixture".to_string()),
+        ),
+        ("other.example", token("fixture")),
+    ] {
+        let sent = authorization_sent(
+            DEFAULT_BASILISK_URL,
+            &[(key, login.clone())],
+            &["https://api.basilisk.prefix.dev/v1/querybatch"],
+        )
+        .await;
+        assert_eq!(sent, [None], "{key} {login:?}");
+    }
 }
 
 #[test]

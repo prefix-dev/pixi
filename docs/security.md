@@ -378,8 +378,14 @@ When no fix exists, mitigate the vulnerability, remove or replace the package, o
 
 ### Authentication and endpoints
 
-Basilisk accepts an API token from `PIXI_AUDIT_TOKEN` or stored for its host in the authentication store, or, for `api.basilisk.prefix.dev`, your `pixi auth login` session.
-Credentials are only sent to the exact Basilisk origin over HTTPS (or plain HTTP to localhost), redirects are not followed, and OSV and the threat feeds never receive them.
+`pixi audit` authenticates with Basilisk through your saved prefix.dev login. If it reports that you are not authorized, log in with:
+
+```shell
+pixi auth login prefix.dev
+```
+
+Tokens saved with `--token` or `--workload-identity` are sent as well, and Basilisk decides whether it accepts them.
+The login is only sent to `https://api.basilisk.prefix.dev`. Redirects are not followed, and a custom `PIXI_AUDIT_BASILISK_URL`, OSV, and the threat feeds never receive it.
 
 | Variable | Default |
 | --- | --- |
