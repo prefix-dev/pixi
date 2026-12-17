@@ -1230,6 +1230,8 @@
       
       
       
+        
+      
       
         <label class="md-nav__link md-nav__link--active" for="__toc">
           
@@ -1271,6 +1273,8 @@
   
   
   
+    
+  
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
@@ -1279,10 +1283,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#what-is-a-lock-file" class="md-nav__link">
+  <a href="#differences-between-the-manifest-and-the-lock-file" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        What is a lock file?
+        Differences between the manifest and the lock file
       </span>
     </span>
   </a>
@@ -1308,6 +1312,34 @@
       </span>
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Lock file changes">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#manual-lock-file-updates" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Manual lock file updates
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#automatic-lock-file-updates" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Automatic lock file updates
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -9401,6 +9433,8 @@
   
   
   
+    
+  
   
     <label class="md-nav__title" for="__toc">
       <span class="md-nav__icon md-icon"></span>
@@ -9409,10 +9443,10 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
-  <a href="#what-is-a-lock-file" class="md-nav__link">
+  <a href="#differences-between-the-manifest-and-the-lock-file" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        What is a lock file?
+        Differences between the manifest and the lock file
       </span>
     </span>
   </a>
@@ -9438,6 +9472,34 @@
       </span>
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Lock file changes">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#manual-lock-file-updates" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Manual lock file updates
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#automatic-lock-file-updates" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Automatic lock file updates
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -9527,51 +9589,86 @@
   
 
 
-  <h1>Lock File</h1>
-
-<blockquote>
-<p>A lock file is the protector of the environments, and Pixi is the key to unlock it.</p>
-</blockquote>
-<h2 id="what-is-a-lock-file">What is a lock file?<a class="headerlink" href="#what-is-a-lock-file" title="Permanent link">#</a></h2>
-<p>To answer this question, we first need to highlight the difference between the manifest and the lock file.</p>
-<p>The manifest lists the direct dependencies of your project.
-When you install your environment, this manifest goes through "dependency resolution": all the dependencies of your requested dependencies are found, et cetera all the way down.
-During the resolution process, it is ensured that resolved versions are compatible with each other.</p>
-<p>A lock file lists the exact dependencies that were resolved during this resolution process - the packages, their versions, and other metadata useful for package management.</p>
-<p>A lock file improves reproducibility through a relatively small file.
-Installers can create exactly the same environment without needing to manage the actual package contents itself. </p>
-<div class="admonition warning">
-<p class="admonition-title">Do not edit the lock file</p>
-<p>A lock file is built for machines, and made human readable for easy inspection. It's not meant to be edited by hand.</p>
-</div>
+<h1 id="lock-file">Lock file<a class="headerlink" href="#lock-file" title="Permanent link">#</a></h1>
+<p>A <em>lock file</em> records the exact state of an environment, in particular all installed packages, their versions, and other relevant metadata.</p>
+<p>An environment can be recreated exactly from the lock file, improving reproducibility and ensuring consistency across different setups. For a lot of cases, sharing a lock file can replace the need to share a Docker container!</p>
+<h2 id="differences-between-the-manifest-and-the-lock-file">Differences between the manifest and the lock file<a class="headerlink" href="#differences-between-the-manifest-and-the-lock-file" title="Permanent link">#</a></h2>
+<p>The manifest and the lock file serve different purposes in managing your project's dependencies.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Manifest</th>
+<th>Lock file</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><em>Purpose</em></td>
+<td>Declares the project's explicit dependencies and configuration</td>
+<td>Records the full resolved environments for reproducible installations</td>
+</tr>
+<tr>
+<td><em>Author</em></td>
+<td>Written by the user</td>
+<td>Automatically generated from the manifest through dependency resolution</td>
+</tr>
+<tr>
+<td><em>Dependencies</em></td>
+<td>Defines direct dependencies</td>
+<td>Lists resolved direct and transitive dependencies</td>
+</tr>
+<tr>
+<td><em>Versions</em></td>
+<td>Specifies version requirements</td>
+<td>Records exact package versions</td>
+</tr>
+<tr>
+<td><em>Platforms and environments</em></td>
+<td>Declares the platforms and environments to configure</td>
+<td>Stores the resolved packages for those platforms and environments</td>
+</tr>
+</tbody>
+</table>
 <h2 id="lock-files-in-pixi">Lock files in Pixi<a class="headerlink" href="#lock-files-in-pixi" title="Permanent link">#</a></h2>
-<p>Pixi - like many other modern package managers - has native support for lock files. This file is named <code>pixi.lock</code> .</p>
-<p>During the creation of the lock file, Pixi resolves the packages - for all environments and platforms listed in the manifest.
-This greatly increases the reproducibility of your project making it easy to use on different OSs or CPU architectures - in fact, for a lot of cases, sharing a lock file can be done instead of sharing a Docker container!
-This make recreating your local development environment in CI very easy.</p>
-<p>The Pixi lock file is also human readable, so you can take a look at which packages are listed without extra tools - as well as easily track changes to the file (don't make edits to it - you did read the warning block above right?). </p>
+<p>Lock files are an integral part of Pixi's dependency management system. As environment specifications, they sit between the manifest,
+which declares the desired dependencies, and the installed environment, which contains the actual resolved packages.</p>
+<pre class="mermaid"><code>flowchart LR
+    A[Manifest] --&gt;|Dependency&lt;br/&gt;resolution| B[Lock file /&lt;br/&gt;env spec]
+    B --&gt;|Install| C[Installed environment]</code></pre>
+<p>The lock file is named <code>pixi.lock</code> and placed next to the manifest file. It contains the full environment specification for all environments and platforms listed in the manifest.</p>
+<p>Pixi automatically updates the lock file when needed to reflect changes to the manifest, so you don’t have to manage it manually.</p>
 <h2 id="lock-file-changes">Lock file changes<a class="headerlink" href="#lock-file-changes" title="Permanent link">#</a></h2>
-<p>Many Pixi commands will create a lock file if one doesn't already exist, or update it if needed. For example, when you install a package, Pixi goes through the following process:</p>
-<ol>
-<li>User requests a package to be installed</li>
-<li>Dependency resolution</li>
-<li>Generating and writing of lock file</li>
-<li>Install resulting packages</li>
-</ol>
-<p>Pixi checks whether the lock file is up to date with the manifest before installing.
-If it is not, Pixi updates it unless the selected lock-file mode prevents this. See <a href="#lock-file-satisfiability">Lock file satisfiability</a>.</p>
-<p>The following commands will check and automatically update the lock file if needed:</p>
+<h3 id="manual-lock-file-updates">Manual lock file updates<a class="headerlink" href="#manual-lock-file-updates" title="Permanent link">#</a></h3>
+<p>The following commands can be used to explicitly create or update the lock file:</p>
+<dl>
+<dt><a href="../../reference/cli/pixi/lock/"><code>pixi lock</code></a></dt>
+<dd>Make the lock file consistent with the manifest. No changes will be made if the lock file already <a href="#lock-file-satisfiability">satisfies the manifest</a>.
+  Otherwise, dependency resolution will be performed and the lock file will be updated accordingly. This will only update the
+  lock file if it is out of sync with the manifest, typically because the manifest has changed.</dd>
+<dt><a href="../../reference/cli/pixi/update/"><code>pixi update</code></a></dt>
+<dd>Re-resolve dependencies and update the lock file accordingly. This will update the lock file
+  to newer versions compatible with the manifest, i.e., pick up new package releases.</dd>
+</dl>
+<div class="admonition warning">
+<p class="admonition-title">Do not edit the lock file by hand</p>
+<p>Let Pixi create and update it. A lock file is built by and for machines. It's human-readable only for easy inspection.</p>
+</div>
+<p>If you want to remove the lock file, you can simply delete it.</p>
+<h3 id="automatic-lock-file-updates">Automatic lock file updates<a class="headerlink" href="#automatic-lock-file-updates" title="Permanent link">#</a></h3>
+<p>By default, when you run Pixi commands, Pixi ensures that the lock file is consistent with the manifest.</p>
+<p>Commands that modify or operate on environments will internally perform a <code>pixi lock</code> to ensure a consistent lock file,
+including the following:</p>
 <ul>
-<li><a href="../../reference/cli/pixi/install/"><code>pixi install</code></a></li>
-<li><a href="../../reference/cli/pixi/run/"><code>pixi run</code></a></li>
-<li><a href="../../reference/cli/pixi/shell/"><code>pixi shell</code></a></li>
-<li><a href="../../reference/cli/pixi/shell-hook/"><code>pixi shell-hook</code></a></li>
-<li><a href="../../reference/cli/pixi/tree/"><code>pixi tree</code></a></li>
-<li><a href="../../reference/cli/pixi/list/"><code>pixi list</code></a></li>
-<li><a href="../../reference/cli/pixi/add/"><code>pixi add</code></a></li>
-<li><a href="../../reference/cli/pixi/remove/"><code>pixi remove</code></a></li>
+<li><a href="../../reference/cli/pixi/add/"><code>pixi add</code></a> - add a package to the environment</li>
+<li><a href="../../reference/cli/pixi/remove/"><code>pixi remove</code></a> - remove a package from the environment</li>
+<li><a href="../../reference/cli/pixi/install/"><code>pixi install</code></a> - install the environment</li>
+<li><a href="../../reference/cli/pixi/run/"><code>pixi run</code></a> - run a command or task within the environment</li>
+<li><a href="../../reference/cli/pixi/shell/"><code>pixi shell</code></a> - start a shell within the environment</li>
+<li><a href="../../reference/cli/pixi/shell-hook/"><code>pixi shell-hook</code></a> - print a Pixi environment activation script</li>
+<li><a href="../../reference/cli/pixi/tree/"><code>pixi tree</code></a> - display the dependency tree of the environment</li>
+<li><a href="../../reference/cli/pixi/list/"><code>pixi list</code></a> - list the packages in the environment</li>
 </ul>
-<p>If you want to remove the lock file, you can simply delete it - ready for it to be generated again with the latest package versions when one of the above commands are run.</p>
 <p>You may want to have more control over the interplay between the manifest, the lock file, and the created environment. There are additional command line options to help with this:</p>
 <ul>
 <li><code>--frozen</code>: use the lock file without checking whether it is up to date with the <a href="../../reference/pixi_manifest/">manifest file</a>, and do not update it. It can also be controlled by the <code>PIXI_FROZEN</code> environment variable (example: <code>PIXI_FROZEN=true</code>).</li>
@@ -9583,7 +9680,7 @@ See <a href="../multi_platform_configuration/#which-platform-gets-installed">Whi
 The installed prefix is separate state: a fresh lock file does not mean that its packages are already installed.</p>
 <h2 id="committing-your-lock-file">Committing your lock file<a class="headerlink" href="#committing-your-lock-file" title="Permanent link">#</a></h2>
 <p>Reproducibility is very important in a range of projects (e.g., deploying software services, working on research projects, data analysis).
-Reproducibility of environments helps with reproducibility of results - it ensures your developers, and deployment machines are all using the same packages.</p>
+Reproducibility of environments helps with reproducibility of results - it ensures your developer and deployment machines are all using the same packages.</p>
 <p>Hesitant to commit the lock file? Consider this:</p>
 <ul>
 <li>Docker images for reproducible environments are <strong>always larger</strong>.</li>
