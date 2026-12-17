@@ -34,6 +34,8 @@ pub struct Package {
     pub dependencies: Vec<Dependency>,
     pub needed_by: Vec<String>,
     pub source: PackageSource,
+    /// The `[dev]` entries whose source packages require this package.
+    pub dev_sources: Vec<String>,
 }
 
 /// A node of a rendered dependency tree.
@@ -50,6 +52,8 @@ pub struct TreeNode {
     pub kind: Option<PackageSource>,
     /// Whether the package is directly specified in the manifest.
     pub is_explicit: bool,
+    /// The `[dev]` entries whose source packages require this package.
+    pub dev_sources: Vec<String>,
     pub via_extras: Vec<String>,
     pub is_deduplicated: bool,
     #[serde(flatten)]
@@ -151,14 +155,33 @@ pub fn print_requested_tree(
 /// Builds a tree with the direct dependencies as roots and their transitive
 /// dependencies below them.
 ///
-/// If a regex is given, only roots matching it are kept. If no direct
-/// dependency matches, the matching transitive dependencies become the roots.
+/// Packages required by a `[dev]` entry, and packages that no other package
+/// depends on, are roots too, listed after the direct dependencies. Without a regex, so are packages left unreached in a cycle,
+/// so that every package appears in the tree.
+///
+/// If a regex is given, only roots matching it are kept. If no root matches,
+/// the matching transitive dependencies become the roots.
 pub fn build_dependency_tree(
     dep_map: &HashMap<String, Package>,
     direct_deps: &HashSet<String>,
     regex: Option<&str>,
 ) -> Result<Tree, TreeError> {
-    let mut root_names = direct_deps.clone();
+    let required: HashSet<&str> = dep_map
+        .values()
+        .flat_map(|p| p.dependencies.iter().map(|d| d.name.as_str()))
+        .collect();
+    let mut direct_roots: Vec<String> = direct_deps.iter().cloned().collect();
+    direct_roots.sort();
+    let mut other_roots: Vec<String> = dep_map
+        .values()
+        .filter(|p| {
+            !direct_deps.contains(&p.name)
+                && (!p.dev_sources.is_empty() || !required.contains(p.name.as_str()))
+        })
+        .map(|p| p.name.clone())
+        .collect();
+    other_roots.sort();
+    let mut root_names: Vec<String> = direct_roots.into_iter().chain(other_roots).collect();
     let mut transitive_roots = false;
 
     if let Some(pattern) = regex {
@@ -172,6 +195,7 @@ pub fn build_dependency_tree(
                 .filter(|p| regex.is_match(p))
                 .cloned()
                 .collect();
+            root_names.sort();
 
             if root_names.is_empty() {
                 return Err(TreeError::NoMatch(pattern.to_string()));
@@ -183,9 +207,6 @@ pub fn build_dependency_tree(
             transitive_roots = true;
         }
     }
-
-    let mut root_names: Vec<String> = root_names.into_iter().collect();
-    root_names.sort();
 
     let mut visited = HashSet::new();
     let mut roots = Vec::new();
@@ -208,6 +229,26 @@ pub fn build_dependency_tree(
             is_deduplicated,
             Children::Dependencies(children),
         ));
+    }
+
+    if regex.is_none() {
+        // Packages in a cycle that nothing outside the cycle depends on.
+        let mut names: Vec<&String> = dep_map.keys().collect();
+        names.sort();
+        for name in names {
+            if !visited.insert(name.clone()) {
+                continue;
+            }
+            let package = &dep_map[name];
+            let children = dependency_nodes(package, dep_map, direct_deps, &mut visited);
+            roots.push(package_node(
+                package,
+                direct_deps,
+                Vec::new(),
+                false,
+                Children::Dependencies(children),
+            ));
+        }
     }
 
     Ok(Tree::Dependencies {
@@ -245,6 +286,7 @@ fn dependency_nodes(
                 version: None,
                 kind: None,
                 is_explicit: false,
+                dev_sources: Vec::new(),
                 via_extras: edge.via_extras.clone(),
                 is_deduplicated,
                 children: Children::Dependencies(Vec::new()),
@@ -340,6 +382,7 @@ fn package_node(
         version: package.version.clone(),
         kind: Some(package.source),
         is_explicit: direct_deps.contains(&package.name),
+        dev_sources: package.dev_sources.clone(),
         via_extras,
         is_deduplicated,
         children,
@@ -360,7 +403,14 @@ pub fn print_tree(handle: &mut impl Write, tree: &Tree) -> std::io::Result<()> {
                     (false, true) => UTF8_SYMBOLS.ell,
                     (false, false) => UTF8_SYMBOLS.tee,
                 };
-                print_node(handle, &format!("{symbol} "), root)?;
+                // Without a manifest dependency above it, a root needs a reason.
+                let note = if !transitive_roots && !root.is_explicit && root.dev_sources.is_empty()
+                {
+                    " (not required by any dependency)"
+                } else {
+                    ""
+                };
+                print_node(handle, &format!("{symbol} "), root, note)?;
                 let prefix = if last {
                     UTF8_SYMBOLS.empty
                 } else {
@@ -371,7 +421,7 @@ pub fn print_tree(handle: &mut impl Write, tree: &Tree) -> std::io::Result<()> {
         }
         Tree::Inverted { roots } => {
             for root in roots {
-                print_node(handle, "\n", root)?;
+                print_node(handle, "\n", root, "")?;
                 print_children(handle, "", root)?;
             }
         }
@@ -388,17 +438,27 @@ fn print_children(handle: &mut impl Write, prefix: &str, node: &TreeNode) -> std
         } else {
             (UTF8_SYMBOLS.tee, UTF8_SYMBOLS.down)
         };
-        print_node(handle, &format!("{prefix}{symbol} "), child)?;
+        print_node(handle, &format!("{prefix}{symbol} "), child, "")?;
         print_children(handle, &format!("{prefix}{continuation} "), child)?;
     }
     Ok(())
 }
 
-fn print_node(handle: &mut impl Write, prefix: &str, node: &TreeNode) -> std::io::Result<()> {
+fn print_node(
+    handle: &mut impl Write,
+    prefix: &str,
+    node: &TreeNode,
+    note: &str,
+) -> std::io::Result<()> {
     let extras_label = if node.via_extras.is_empty() {
         String::new()
     } else {
         format!("(extra: {})", node.via_extras.join(", "))
+    };
+    let dev_label = if node.dev_sources.is_empty() {
+        String::new()
+    } else {
+        format!(" (dev: {})", node.dev_sources.join(", "))
     };
     let name = if node.is_explicit {
         console::style(node.name.as_str()).fg(Color::Green).bold()
@@ -416,12 +476,14 @@ fn print_node(handle: &mut impl Write, prefix: &str, node: &TreeNode) -> std::io
     });
     write_or_exit(writeln!(
         handle,
-        "{}{} {} {}{}",
+        "{}{} {} {}{}{}{}",
         prefix,
         name,
         version,
         console::style(extras_label).fg(Color::Cyan),
-        if node.is_deduplicated { " (*)" } else { "" }
+        console::style(dev_label).fg(Color::Magenta),
+        if node.is_deduplicated { " (*)" } else { "" },
+        console::style(note).dim()
     ))
 }
 
@@ -480,11 +542,14 @@ mod tests {
                 .collect(),
             needed_by: Vec::new(),
             source,
+            dev_sources: Vec::new(),
         }
     }
 
     /// `a -> b -> c -> a` is a cycle, `d` reaches `c` through an extra and
-    /// `a` depends on `ghost`, which isn't locked.
+    /// `a` depends on `ghost`, which isn't locked. Nothing direct reaches
+    /// `e -> f` or the cycle `g -> h -> g`. The `[dev]` entry `mypkg` requires
+    /// `c` and `e`, and `otherpkg` requires `c`.
     fn graph() -> (HashMap<String, Package>, HashSet<String>) {
         let packages = [
             package(
@@ -495,8 +560,15 @@ mod tests {
             package("b", PackageSource::Conda, &[("c", &[])]),
             package("c", PackageSource::Conda, &[("a", &[])]),
             package("d", PackageSource::Pypi, &[("c", &["x"])]),
+            package("e", PackageSource::Conda, &[("f", &[])]),
+            package("f", PackageSource::Conda, &[]),
+            package("g", PackageSource::Conda, &[("h", &[])]),
+            package("h", PackageSource::Conda, &[("g", &[])]),
         ];
-        let dep_map = packages.into_iter().map(|p| (p.name.clone(), p)).collect();
+        let mut dep_map: HashMap<String, Package> =
+            packages.into_iter().map(|p| (p.name.clone(), p)).collect();
+        dep_map.get_mut("c").unwrap().dev_sources = vec!["mypkg".into(), "otherpkg".into()];
+        dep_map.get_mut("e").unwrap().dev_sources = vec!["mypkg".into()];
         let direct_deps = ["a", "b", "d"].into_iter().map(String::from).collect();
         (dep_map, direct_deps)
     }
@@ -525,6 +597,13 @@ mod tests {
     fn regex_matching_direct_dependency() {
         let (dep_map, direct_deps) = graph();
         let tree = build_dependency_tree(&dep_map, &direct_deps, Some("^d$")).unwrap();
+        insta::assert_snapshot!(render(&tree));
+    }
+
+    #[test]
+    fn regex_matching_non_direct_root() {
+        let (dep_map, direct_deps) = graph();
+        let tree = build_dependency_tree(&dep_map, &direct_deps, Some("^e$")).unwrap();
         insta::assert_snapshot!(render(&tree));
     }
 

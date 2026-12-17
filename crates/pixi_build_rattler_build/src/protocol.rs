@@ -510,6 +510,7 @@ impl Protocol for RattlerBuildBackend {
                 // once pixi pre-solves and locks staging environments too.
                 // See https://github.com/prefix-dev/pixi/issues/7553.
                 channels: params.channels,
+                multichannels: vec![],
                 channel_priority: Default::default(),
                 solve_strategy: Default::default(),
                 timestamp: jiff::Timestamp::now(),

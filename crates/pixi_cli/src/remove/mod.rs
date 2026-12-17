@@ -4,16 +4,57 @@ use clap::Parser;
 use indexmap::IndexMap;
 use pixi_api::workspace::{DependencyOptions, RemoveError};
 use pixi_config::ConfigCli;
-use pixi_core::{DependencyType, environment::LockFileUsage};
+use pixi_core::{DependencyType, WorkspaceLocatorError, environment::LockFileUsage};
 use pixi_manifest::HasWorkspaceManifest;
 
-use crate::{cli_config::LockFileUpdateConfig, has_specs::HasSpecs};
+use crate::has_specs::{HasSpecs, SpecsError};
 use crate::{
-    cli_config::{DependencyConfig, NoInstallConfig, ScriptWorkspaceConfig},
+    cli_config::{
+        CondaScriptPlatformError, DependencyConfig, DeprecatedNoLockFileUpdateError,
+        LockFileUpdateConfig, NoInstallConfig, ScriptWorkspaceConfig,
+    },
     cli_interface::cli_workspace_context,
 };
 
 use error::DependencyRemovalError;
+
+/// An error from `pixi remove`.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum RemoveCommandError {
+    #[error("`pixi remove --script` does not support {0}")]
+    #[diagnostic(help("A script has one implicit default run environment."))]
+    ScriptOptions(String),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    CondaScriptPlatform(#[from] CondaScriptPlatformError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Locate(#[from] WorkspaceLocatorError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Specs(#[from] SpecsError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    DeprecatedNoLockFileUpdate(#[from] DeprecatedNoLockFileUpdateError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    NotFound(#[from] DependencyRemovalError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Remove(Box<RemoveError>),
+}
+
+impl From<RemoveError> for RemoveCommandError {
+    fn from(error: RemoveError) -> Self {
+        Self::Remove(Box::new(error))
+    }
+}
 
 /// Remove dependencies from a workspace.
 ///
@@ -47,7 +88,7 @@ pub struct Args {
 }
 
 impl Args {
-    fn validate_script_options(&self) -> miette::Result<()> {
+    fn validate_script_options(&self) -> Result<(), RemoveCommandError> {
         if self.workspace_config.script.is_none() {
             return Ok(());
         }
@@ -69,16 +110,16 @@ impl Args {
         if unsupported.is_empty() {
             Ok(())
         } else {
-            Err(miette::miette!(
-                help = "A script has one implicit default run environment.",
-                "`pixi remove --script` does not support {}",
-                unsupported.join(", ")
-            ))
+            Err(RemoveCommandError::ScriptOptions(unsupported.join(", ")))
         }
     }
 }
 
 pub async fn execute(args: Args) -> miette::Result<()> {
+    Box::pin(remove(args)).await.map_err(miette::Report::new)
+}
+
+async fn remove(args: Args) -> Result<(), RemoveCommandError> {
     args.validate_script_options()?;
     args.dependency_config.warn_deprecated_subdir();
 
@@ -90,10 +131,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         .await?;
 
     if workspace.is_conda_script() && !args.dependency_config.platforms.is_empty() {
-        return Err(miette::miette!(
-            help = "restrict the dependency with a `when` condition in `[dependencies]`, or write `[tool.pixi.target.<platform>.dependencies]` by hand",
-            "`--platform` cannot edit a conda-script block"
-        ));
+        return Err(CondaScriptPlatformError.into());
     }
 
     let dependency_options = DependencyOptions {
@@ -159,15 +197,16 @@ pub async fn execute(args: Args) -> miette::Result<()> {
                 .find(|n| n.eq_ignore_ascii_case(&missing))
                 .cloned()
                 .unwrap_or(missing);
-            Err(miette::Report::new(DependencyRemovalError::new(
+            Err(DependencyRemovalError::new(
                 name,
                 (&workspace).workspace_manifest(),
                 dependency_type,
                 &feature,
                 &platforms,
-            )))
+            )
+            .into())
         }
-        (Err(other), _) => Err(miette::Report::new(other)),
+        (Err(other), _) => Err(other.into()),
     }
 }
 

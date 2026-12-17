@@ -1,15 +1,14 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use itertools::Itertools;
 use miette::Diagnostic;
 use pixi_core::{
     UpdateLockFileOptions, Workspace,
     environment::LockFileUsage,
     host::HostProbeError,
     lock_file::{
-        UpdateLockFileError, UvResolutionContext, UvResolutionContextError,
-        resolve_lock_platform_for,
+        DevRequirement, UpdateLockFileError, UvResolutionContext, UvResolutionContextError,
+        resolve_environment_dev_dependencies, resolve_lock_platform_for,
     },
     workspace::{
         EnvironmentFromNameError,
@@ -94,7 +93,7 @@ pub async fn list(
     // have finished but are still rendered.
     let _clear_progress = pixi_reporters::TopLevelProgress::clear_when_done(progress);
 
-    let lock_file = workspace
+    let lock_file_data = workspace
         .update_lock_file(
             progress.cloned(),
             UpdateLockFileOptions {
@@ -105,8 +104,11 @@ pub async fn list(
             },
         )
         .await?
-        .0
-        .into_lock_file();
+        .0;
+    // The dispatcher that verified the lock file, which already queried the
+    // build backends for the `[dev]` dependencies.
+    let command_dispatcher = lock_file_data.command_dispatcher.clone();
+    let lock_file = lock_file_data.into_lock_file();
 
     // An explicit platform must be one of the environment's platforms.
     if platform.is_none() && environment.installed_resolved_platform().is_none() {
@@ -192,12 +194,12 @@ pub async fn list(
     };
 
     // Get the explicit project dependencies with their requested specs
-    let mut requested_specs: HashMap<String, String> = environment
+    let mut requested_specs: HashMap<String, Vec<String>> = environment
         .combined_dependencies(Some(platform))
         .iter()
         .map(|(name, specs)| {
-            let spec_str = specs.iter().map(|s| s.to_string()).join(", ");
-            (name.as_source().to_string(), spec_str)
+            let specs = specs.iter().map(|s| s.to_string()).collect();
+            (name.as_source().to_string(), specs)
         })
         .collect();
     requested_specs.extend(
@@ -209,13 +211,40 @@ pub async fn list(
                     .first()
                     .map(|r| r.to_string())
                     .unwrap_or_else(|| "*".to_string());
-                (name.as_normalized().as_dist_info_name().into_owned(), spec)
+                (
+                    name.as_normalized().as_dist_info_name().into_owned(),
+                    vec![spec],
+                )
             }),
     );
 
+    // The `[dev]` entries that require each package, and their specs.
+    let dev_requirements: HashMap<String, DevRequirement> =
+        match resolve_environment_dev_dependencies(&environment, platform, &command_dispatcher)
+            .await
+        {
+            Ok(dev_requirements) => dev_requirements
+                .into_iter()
+                .map(|(name, requirement)| (name.as_normalized().to_string(), requirement))
+                .collect(),
+            Err(err) => {
+                tracing::warn!(
+                    "could not determine which packages the `[dev]` dependencies require, listing the packages without `[dev]` information: {err}"
+                );
+                HashMap::new()
+            }
+        };
+
     let mut packages_to_output = locked_deps_ext
         .iter()
-        .map(|p| Package::new(p, &requested_specs, registry_index.as_mut()))
+        .map(|p| {
+            Package::new(
+                p,
+                &requested_specs,
+                &dev_requirements,
+                registry_index.as_mut(),
+            )
+        })
         .collect::<Vec<Package>>();
 
     // Filter packages by regex if needed
@@ -227,11 +256,12 @@ pub async fn list(
             .collect::<Vec<_>>();
     }
 
-    // Filter packages by explicit if needed
+    // Filter packages by explicit if needed. Packages that `[dev]` entries
+    // require count too, because they are installed for those entries.
     if explicit {
         packages_to_output = packages_to_output
             .into_iter()
-            .filter(|p| p.is_explicit)
+            .filter(|p| p.is_explicit || !p.dev_sources.is_empty())
             .collect::<Vec<_>>();
     }
 

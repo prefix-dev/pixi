@@ -5,7 +5,7 @@
 
 use pixi_api::workspace::platforms::resolve_platforms;
 use pixi_core::Workspace;
-use pixi_manifest::{HasWorkspaceManifest, PixiPlatformName};
+use pixi_manifest::{HasWorkspaceManifest, PixiPlatformName, PlatformEditError};
 
 /// Resolve `--platform` to its canonical workspace platform name. Returns
 /// `Ok(None)` when the flag was unset; the caller threads the result down
@@ -13,7 +13,7 @@ use pixi_manifest::{HasWorkspaceManifest, PixiPlatformName};
 pub(crate) fn resolve_install_platform(
     workspace: &Workspace,
     platform: Option<&PixiPlatformName>,
-) -> miette::Result<Option<PixiPlatformName>> {
+) -> Result<Option<PixiPlatformName>, PlatformEditError> {
     let Some(name) = platform else {
         return Ok(None);
     };

@@ -64,8 +64,7 @@ async fn pypi_dependency_index_preserved_on_upgrade() {
     let feature = workspace_value.default_feature();
     let mut workspace = workspace.modify().unwrap();
 
-    let (match_specs, pypi_deps) =
-        parse_specs_for_platform(feature, &args, &workspace, None).unwrap();
+    let (match_specs, pypi_deps) = parse_specs_for_platform(feature, &args, &workspace, None);
 
     let _ = workspace
         .update_dependencies(

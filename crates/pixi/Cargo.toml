@@ -50,6 +50,7 @@ insta = { workspace = true, features = [
 pathdiff = { workspace = true }
 pep508_rs = { workspace = true }
 percent-encoding = { workspace = true }
+pixi_api = { workspace = true }
 pixi_build_backend_passthrough = { workspace = true }
 pixi_build_frontend = { workspace = true }
 pixi_config = { workspace = true }

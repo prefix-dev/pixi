@@ -49,6 +49,13 @@
       "matchSourceUrls": ["https://github.com/astral-sh/uv{/,}**"],
       "groupName": "uv",
       "addLabels": ["uv"]
+    },
+    {
+      "description": "jiff_uv must match the jiff major version in uv's public API, so bump it by hand when uv does",
+      "matchDepNames": ["jiff_uv"],
+      "matchManagers": ["cargo"],
+      "matchUpdateTypes": ["major"],
+      "enabled": false
     }
   ]
 }

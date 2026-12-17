@@ -1,32 +1,141 @@
-use std::{collections::HashMap, ffi::OsString, path::Path};
+use std::{collections::HashMap, ffi::OsString};
 
 use deno_task_shell::KillSignal;
-use miette::{IntoDiagnostic, NamedSource, Report};
+use miette::{NamedSource, SourceSpan};
 use pixi_api::workspace::run_future_forwarding_signals;
 use pixi_core::{
     Workspace,
-    environment::sanity_check_workspace,
-    lock_file::{ReinstallPackages, UpdateLockFileOptions, UpdateMode},
-    workspace::platform_selection::{PrefixPolicy, ResolvedPlatform},
+    activation::ActivationError,
+    environment::{SanityCheckError, sanity_check_workspace},
+    lock_file::{
+        ReinstallPackages, UpdateLockFileError, UpdateLockFileOptions, UpdateMode,
+        UpdatePrefixError,
+    },
+    workspace::{
+        platform_selection::{PrefixPolicy, ResolvedPlatform},
+        virtual_packages::RunPlatformUnsupportedError,
+    },
 };
-use pixi_manifest::WithWarnings;
 use pixi_manifest::script::conda::{CondaScriptManifest, Entrypoint};
-use pixi_script_shell::{ShellContext, execute_sequence, parse_sequence};
+use pixi_manifest::{PlatformEditError, WithWarnings};
+use pixi_script_shell::{
+    ShellContext, ShellExecutionError, ShellParseError, ShellParseErrorKind, execute_sequence,
+    parse_sequence,
+};
 use pixi_task::get_task_env;
+use rattler_conda_types::Subdir;
 use tracing::Level;
 
-use crate::{run::Args, shared::install_platform::resolve_install_platform};
+use crate::{
+    cli_config::DeprecatedNoLockFileUpdateError, run::Args,
+    shared::install_platform::resolve_install_platform,
+};
 
-/// Reads the `conda-script` block of a local `--script` file.
-///
-/// See [`CondaScriptManifest::detect_with_fallback`] for the fallback
-/// behavior; `surface_errors` is set when the caller passed
-/// `--experimental`.
-pub(crate) fn detect_with_fallback(
-    path: &Path,
-    surface_errors: bool,
-) -> miette::Result<Option<CondaScriptManifest>> {
-    CondaScriptManifest::detect_with_fallback(path, surface_errors).map_err(Report::new)
+/// A conda-script was run without opting in to the experimental format.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[error("'{source_name}' contains a conda-script block")]
+#[diagnostic(help(
+    "conda-script support is experimental; opt in with `pixi config set experimental.conda-script true --global`, or add `--experimental` to this run"
+))]
+pub(crate) struct CondaScriptNotEnabledError {
+    source_name: String,
+}
+
+/// The entrypoint of a conda-script could not be parsed.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[error("{kind}")]
+pub(crate) struct EntrypointParseError {
+    kind: ShellParseErrorKind,
+    #[label("{kind}")]
+    span: SourceSpan,
+    #[source_code]
+    command: NamedSource<String>,
+}
+
+/// Running a conda-script failed.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum CondaScriptRunError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    SanityCheck(#[from] SanityCheckError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Platform(#[from] PlatformEditError),
+
+    #[error("the entrypoint has no command for platform '{0}'")]
+    #[diagnostic(help(
+        "add a matching key to the `entrypoint` table, for example `unix`, `win` or the exact platform"
+    ))]
+    NoEntrypointCommand(Subdir),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    ParseEntrypoint(#[from] EntrypointParseError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    DeprecatedNoLockFileUpdate(#[from] DeprecatedNoLockFileUpdateError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    UpdateLockFile(Box<UpdateLockFileError>),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    UpdatePrefix(Box<UpdatePrefixError>),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    RunPlatformUnsupported(Box<RunPlatformUnsupportedError>),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Activation(Box<ActivationError>),
+
+    #[error(transparent)]
+    CreateCacheDir(std::io::Error),
+
+    #[error("the script path must contain only valid UTF-8 characters")]
+    NonUtf8ScriptPath,
+
+    #[error("the cache path must contain only valid UTF-8 characters")]
+    NonUtf8CachePath,
+
+    #[error("failed to determine the current directory")]
+    CurrentDir(#[source] std::io::Error),
+
+    #[cfg(unix)]
+    #[error("failed to listen for interrupt signals")]
+    InterruptHandler(#[source] std::io::Error),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Execute(#[from] ShellExecutionError),
+}
+
+impl From<UpdateLockFileError> for CondaScriptRunError {
+    fn from(error: UpdateLockFileError) -> Self {
+        Self::UpdateLockFile(Box::new(error))
+    }
+}
+
+impl From<UpdatePrefixError> for CondaScriptRunError {
+    fn from(error: UpdatePrefixError) -> Self {
+        Self::UpdatePrefix(Box::new(error))
+    }
+}
+
+impl From<RunPlatformUnsupportedError> for CondaScriptRunError {
+    fn from(error: RunPlatformUnsupportedError) -> Self {
+        Self::RunPlatformUnsupported(Box::new(error))
+    }
+}
+
+impl From<ActivationError> for CondaScriptRunError {
+    fn from(error: ActivationError) -> Self {
+        Self::Activation(Box::new(error))
+    }
 }
 
 /// Whether the contents carry a conda-script block, well-formed or not.
@@ -44,12 +153,11 @@ pub(crate) fn ensure_enabled(
     experimental: bool,
     config: &pixi_config::Config,
     source: &str,
-) -> miette::Result<()> {
+) -> Result<(), CondaScriptNotEnabledError> {
     if !experimental && !config.experimental_conda_script() {
-        return Err(miette::miette!(
-            help = "conda-script support is experimental; opt in with `pixi config set experimental.conda-script true --global`, or add `--experimental` to this run",
-            "{source} contains a conda-script block"
-        ));
+        return Err(CondaScriptNotEnabledError {
+            source_name: source.to_owned(),
+        });
     }
     if !experimental {
         eprintln!(
@@ -66,7 +174,7 @@ pub(crate) async fn execute_run(
     workspace: WithWarnings<Workspace>,
     entrypoint: Entrypoint,
     args: Args,
-) -> miette::Result<i32> {
+) -> Result<i32, CondaScriptRunError> {
     let WithWarnings {
         value: workspace,
         warnings,
@@ -81,20 +189,21 @@ pub(crate) async fn execute_run(
     let allow_installs = args.lock_and_install_config.allow_installs();
     let user_platform = resolve_install_platform(&workspace, args.platform.as_ref())?;
 
-    let parse_entrypoint = |subdir| -> miette::Result<_> {
+    let parse_entrypoint = |subdir| -> Result<_, CondaScriptRunError> {
         let Some(command) = entrypoint.select(subdir) else {
-            return Err(miette::miette!(
-                help = "add a matching key to the `entrypoint` table, for example `unix`, `win` or the exact platform",
-                "the entrypoint has no command for platform '{subdir}'"
-            ));
+            return Err(CondaScriptRunError::NoEntrypointCommand(subdir));
         };
-        let sequence = parse_sequence(command).map_err(|error| {
-            Report::new(error).with_source_code(NamedSource::new("entrypoint", command.to_owned()))
+        let sequence = parse_sequence(command).map_err(|ShellParseError { kind, span }| {
+            EntrypointParseError {
+                kind,
+                span,
+                command: NamedSource::new("entrypoint", command.to_owned()),
+            }
         })?;
         Ok((command, sequence))
     };
     let parsed_entrypoint = matches!(entrypoint, Entrypoint::Uniform(_))
-        .then(|| parse_entrypoint(rattler_conda_types::Subdir::NoArch))
+        .then(|| parse_entrypoint(Subdir::NoArch))
         .transpose()?;
 
     let progress = pixi_reporters::TopLevelProgress::from_global();
@@ -189,15 +298,15 @@ pub(crate) async fn execute_run(
     print_command(command);
 
     let cache_dir = workspace.pixi_dir().join("cache");
-    fs_err::create_dir_all(&cache_dir).into_diagnostic()?;
+    fs_err::create_dir_all(&cache_dir).map_err(CondaScriptRunError::CreateCacheDir)?;
     let script = script_path
         .into_os_string()
         .into_string()
-        .map_err(|_| miette::miette!("the script path must contain only valid UTF-8 characters"))?;
+        .map_err(|_| CondaScriptRunError::NonUtf8ScriptPath)?;
     let cache = cache_dir
         .into_os_string()
         .into_string()
-        .map_err(|_| miette::miette!("the cache path must contain only valid UTF-8 characters"))?;
+        .map_err(|_| CondaScriptRunError::NonUtf8CachePath)?;
 
     // Signals pixi receives reach the entrypoint's processes, and the guard
     // terminates them when pixi stops for any other reason.
@@ -209,7 +318,7 @@ pub(crate) async fn execute_run(
             .into_iter()
             .map(|(key, value)| (OsString::from(key), OsString::from(value)))
             .collect(),
-        cwd: std::env::current_dir().into_diagnostic()?,
+        cwd: std::env::current_dir().map_err(CondaScriptRunError::CurrentDir)?,
         kill_signal: kill_signal.clone(),
     };
     // Interactive SIGINT reaches the child directly. Keep Pixi alive long
@@ -220,12 +329,11 @@ pub(crate) async fn execute_run(
         .is_none()
         .then(|| tokio::signal::unix::signal(tokio::signal::unix::SignalKind::interrupt()))
         .transpose()
-        .into_diagnostic()?;
+        .map_err(CondaScriptRunError::InterruptHandler)?;
     let code = run_future_forwarding_signals(
         kill_signal,
         execute_sequence(&sequence, &args.task, &context),
     )
-    .await
-    .map_err(Report::new)?;
+    .await?;
     Ok(code)
 }
