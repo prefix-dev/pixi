@@ -339,10 +339,11 @@ impl std::fmt::Display for NotFixed {
                 "{constraint}: the fixed releases are newer than the `exclude-newer` cutoff"
             )
         } else {
+            // Pixi colors the environment name in the solve error itself.
             write!(
                 f,
                 "{constraint}: conflicts with other requirements ({})",
-                sanitize(&self.solve)
+                sanitize(&console::strip_ansi_codes(&self.solve))
             )
         }
     }
@@ -1553,6 +1554,25 @@ mod tests {
         assert_eq!(
             not_fixed[0].to_string(),
             "libcurl >=8.24.0: conflicts with other requirements (env 'a')"
+        );
+    }
+
+    #[test]
+    fn the_colors_of_a_solve_error_are_removed() {
+        let constraints = [conda_constraint("python", ">=3.14.11")];
+        let conflict = rattler_solve::SolveConflict {
+            constraints: vec![spec("python >=3.14.11")],
+            excluded: vec![],
+        };
+        let environment = console::style("tests-numpy1").magenta().force_styling(true);
+        let not_fixed = unsatisfied_conda_constraints(
+            &conflict,
+            &constraints,
+            &format!("failed to solve environment '{environment}'"),
+        );
+        assert_eq!(
+            not_fixed[0].to_string(),
+            "python >=3.14.11: conflicts with other requirements (failed to solve environment 'tests-numpy1')"
         );
     }
 
