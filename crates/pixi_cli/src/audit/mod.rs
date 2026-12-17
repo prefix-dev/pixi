@@ -24,23 +24,12 @@ use render::{
 };
 
 /// Audit the lock file of the workspace for known vulnerabilities.
-///
-/// Only the conda and PyPI packages in `pixi.lock` are audited. Other lock
-/// files in the workspace, such as `Cargo.lock` or `package-lock.json`, are
-/// not read. Conda-forge packages are checked with Basilisk and PyPI packages
-/// with OSV. Packages from other channels, private indexes, Git, or paths are
-/// listed as not audited. The audit never solves or installs.
-///
-/// Vulnerabilities are ranked by their EPSS percentile: how the predicted
-/// chance of exploitation of a CVE ranks among all CVEs, so 95 means more
-/// likely to be exploited than 95% of them. It is not a severity. CVEs in
-/// CISA's catalog of known exploited vulnerabilities always come first.
-///
-/// Exits with 1 when a vulnerability fails the policy, or when the audit is
-/// incomplete or cannot run. See
-/// https://pixi.sh/latest/security/#auditing-for-vulnerabilities for
-/// how to read and act on the report.
+// A long description would also make clap spread out every option.
 #[derive(Debug, Parser)]
+#[command(
+    after_help = "Exits with 1 when a vulnerability fails the policy, or when the audit is incomplete or cannot run.\n\
+    See https://pixi.sh/latest/security/#auditing-for-vulnerabilities for how to read and act on the report."
+)]
 pub struct Args {
     #[command(subcommand)]
     command: Option<Command>,
