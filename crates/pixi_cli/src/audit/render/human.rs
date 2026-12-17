@@ -27,7 +27,6 @@ const GAP: &str = "  ";
 /// How the report is laid out.
 #[derive(Debug, Clone)]
 pub(in crate::audit) struct Options {
-    pub lock_file: String,
     /// The terminal width in columns.
     pub width: usize,
     pub colors: bool,
@@ -189,7 +188,7 @@ impl Row {
                 matches.clone().any(|m| m.has_fix_after_locked_version()),
                 matches.clone().all(|m| m.has_fix_after_locked_version()),
             ) {
-                (false, _) => "No known fix",
+                (false, _) => "Unknown",
                 (true, true) => "Available",
                 (true, false) => "Partial",
             },
@@ -413,17 +412,12 @@ pub(in crate::audit) fn render(report: &AuditReport, policy: &Policy, options: &
         .collect();
     let mut sections: Vec<Vec<String>> = Vec::new();
 
-    let packages: BTreeSet<_> = vulnerabilities
-        .iter()
-        .flat_map(|v| v.active.iter().chain(&v.ignored).map(|m| &m.package.name))
-        .collect();
     let mut headline = if vulnerabilities.is_empty() {
         "No vulnerabilities found".to_owned()
     } else {
         format!(
-            "{} in {}",
-            count(vulnerabilities.len(), "vulnerability", "vulnerabilities"),
-            count(packages.len(), "package", "packages")
+            "{} found",
+            count(vulnerabilities.len(), "vulnerability", "vulnerabilities")
         )
     };
     let exploited = vulnerabilities
@@ -434,22 +428,13 @@ pub(in crate::audit) fn render(report: &AuditReport, policy: &Policy, options: &
         headline.push_str(&format!(" · {exploited} exploited in the wild"));
     }
     let mut coverage = paragraph(&headline, "", Style::new().bold(), options);
-    let mut audited = format!(
-        "{}: {} audited",
-        options.lock_file,
-        count(report.summary.audited, "package", "packages")
-    );
-    if report.summary.not_audited > 0 {
-        audited.push_str(&format!(", {} not audited", report.summary.not_audited));
-    }
-    coverage.extend(paragraph(&audited, "", Style::new().dim(), options));
     if !report.not_audited.is_empty() {
         coverage.extend(paragraph(
             &format!(
                 "Not audited: {}",
                 not_audited_list(&report.not_audited, options.full)
             ),
-            "  ",
+            "",
             Style::new().dim(),
             options,
         ));

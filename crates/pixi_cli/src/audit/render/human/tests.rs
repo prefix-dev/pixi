@@ -130,7 +130,6 @@ fn report() -> AuditReport {
 
 fn options(width: usize) -> Options {
     Options {
-        lock_file: "pixi.lock".to_string(),
         width,
         colors: false,
         hyperlinks: false,
@@ -154,47 +153,32 @@ fn rendered(report: &AuditReport, options: &Options) -> String {
 #[test]
 fn renders_one_row_per_vulnerability_at_80_columns() {
     insta::assert_snapshot!(rendered(&report(), &options(80)), @"
-    5 vulnerabilities in 8 packages · 1 exploited in the wild
-    pixi.lock: 8 packages audited, 1 not audited
-      Not audited: samtools 1.19 (bioconda)
+    5 vulnerabilities found · 1 exploited in the wild
+    Not audited: samtools 1.19 (bioconda)
 
-    CVE-2024-3094  Exploited in the wild
-      Affected packages:
-        xz 5.6.0
-      EPSS percentile: 99.9
-      Fix: Available
-      Details: https://basilisk.prefix.dev/advisories/CVE-2024-3094
+    Vulnerability    Affected packages        EPSS  Fix
+                                        percentile
+    CVE-2024-3094    xz 5.6.0                 99.9  Available  Exploited in the wild
+    CVE-2023-0464    libssl-with-a-rat        90.0  Partial
+                     her-long-package-
+                     name 1.1.1w
+                     openssl 3.0.8
+                     (PyPI)
+                     openssl 3.1.0
+                     (conda-forge)
+                     openssl-legacy
+                     1.0.2 (Accepted)
+    CVE-2023-45853   zlib 1.3                 89.9  Unknown
+    CVE-2026-9999    libxml2 2.12.0        Unknown  Unknown
+    GHSA-9wx4-h78v-  requests 2.31.0       Unknown  Unknown
+    vm56
 
-    CVE-2023-0464
-      Affected packages:
-        libssl-with-a-rather-long-package-name 1.1.1w
-        openssl 3.0.8 (PyPI)
-        openssl 3.1.0 (conda-forge)
-        openssl-legacy 1.0.2 (Accepted)
-      EPSS percentile: 90.0
-      Fix: Partial
-      Details: https://basilisk.prefix.dev/advisories/BSLK-OPENSSL
-
-    CVE-2023-45853
-      Affected packages:
-        zlib 1.3
-      EPSS percentile: 89.9
-      Fix: No known fix
-      Details: https://basilisk.prefix.dev/advisories/CVE-2023-45853
-
-    CVE-2026-9999
-      Affected packages:
-        libxml2 2.12.0
-      EPSS percentile: Unknown
-      Fix: No known fix
-      Details: https://basilisk.prefix.dev/advisories/CVE-2026-9999
-
-    GHSA-9wx4-h78v-vm56
-      Affected packages:
-        requests 2.31.0
-      EPSS percentile: Unknown
-      Fix: No known fix
-      Details: https://github.com/advisories/GHSA-9wx4-h78v-vm56
+    Details:
+      CVE-2024-3094        https://basilisk.prefix.dev/advisories/CVE-2024-3094
+      CVE-2023-0464        https://basilisk.prefix.dev/advisories/BSLK-OPENSSL
+      CVE-2023-45853       https://basilisk.prefix.dev/advisories/CVE-2023-45853
+      CVE-2026-9999        https://basilisk.prefix.dev/advisories/CVE-2026-9999
+      GHSA-9wx4-h78v-vm56  https://github.com/advisories/GHSA-9wx4-h78v-vm56
 
     EPSS percentile: how likely the CVE is to be exploited, ranked against all CVEs.
     95 means more likely than 95% of them. It is not a severity.
@@ -215,19 +199,18 @@ fn renders_one_row_per_vulnerability_at_80_columns() {
 #[test]
 fn wide_terminals_keep_headers_on_one_line() {
     insta::assert_snapshot!(rendered(&report(), &options(120)), @"
-    5 vulnerabilities in 8 packages · 1 exploited in the wild
-    pixi.lock: 8 packages audited, 1 not audited
-      Not audited: samtools 1.19 (bioconda)
+    5 vulnerabilities found · 1 exploited in the wild
+    Not audited: samtools 1.19 (bioconda)
 
     Vulnerability        Affected packages                              EPSS percentile  Fix
-    CVE-2024-3094        xz 5.6.0                                                  99.9  Available     Exploited in the wild
+    CVE-2024-3094        xz 5.6.0                                                  99.9  Available  Exploited in the wild
     CVE-2023-0464        libssl-with-a-rather-long-package-name 1.1.1w             90.0  Partial
                          openssl 3.0.8 (PyPI)
                          openssl 3.1.0 (conda-forge)
                          openssl-legacy 1.0.2 (Accepted)
-    CVE-2023-45853       zlib 1.3                                                  89.9  No known fix
-    CVE-2026-9999        libxml2 2.12.0                                         Unknown  No known fix
-    GHSA-9wx4-h78v-vm56  requests 2.31.0                                        Unknown  No known fix
+    CVE-2023-45853       zlib 1.3                                                  89.9  Unknown
+    CVE-2026-9999        libxml2 2.12.0                                         Unknown  Unknown
+    GHSA-9wx4-h78v-vm56  requests 2.31.0                                        Unknown  Unknown
 
     Details:
       CVE-2024-3094        https://basilisk.prefix.dev/advisories/CVE-2024-3094
@@ -254,9 +237,8 @@ fn wide_terminals_keep_headers_on_one_line() {
 #[test]
 fn narrow_terminals_wrap_and_then_stack() {
     insta::assert_snapshot!(rendered(&report(), &options(60)), @"
-    5 vulnerabilities in 8 packages · 1 exploited in the wild
-    pixi.lock: 8 packages audited, 1 not audited
-      Not audited: samtools 1.19 (bioconda)
+    5 vulnerabilities found · 1 exploited in the wild
+    Not audited: samtools 1.19 (bioconda)
 
     CVE-2024-3094  Exploited in the wild
       Affected packages:
@@ -279,21 +261,21 @@ fn narrow_terminals_wrap_and_then_stack() {
       Affected packages:
         zlib 1.3
       EPSS percentile: 89.9
-      Fix: No known fix
+      Fix: Unknown
       Details: https://basilisk.prefix.dev/advisories/CVE-2023-45853
 
     CVE-2026-9999
       Affected packages:
         libxml2 2.12.0
       EPSS percentile: Unknown
-      Fix: No known fix
+      Fix: Unknown
       Details: https://basilisk.prefix.dev/advisories/CVE-2026-9999
 
     GHSA-9wx4-h78v-vm56
       Affected packages:
         requests 2.31.0
       EPSS percentile: Unknown
-      Fix: No known fix
+      Fix: Unknown
       Details: https://github.com/advisories/GHSA-9wx4-h78v-vm56
 
     EPSS percentile: how likely the CVE is to be exploited,
@@ -314,11 +296,9 @@ fn narrow_terminals_wrap_and_then_stack() {
       percentile ≥ 90.
     ");
     insta::assert_snapshot!(rendered(&report(), &options(40)), @"
-    5 vulnerabilities in 8 packages · 1
-    exploited in the wild
-    pixi.lock: 8 packages audited, 1 not
-    audited
-      Not audited: samtools 1.19 (bioconda)
+    5 vulnerabilities found · 1 exploited in
+    the wild
+    Not audited: samtools 1.19 (bioconda)
 
     CVE-2024-3094  Exploited in the wild
       Affected packages:
@@ -342,21 +322,21 @@ fn narrow_terminals_wrap_and_then_stack() {
       Affected packages:
         zlib 1.3
       EPSS percentile: 89.9
-      Fix: No known fix
+      Fix: Unknown
       Details: https://basilisk.prefix.dev/advisories/CVE-2023-45853
 
     CVE-2026-9999
       Affected packages:
         libxml2 2.12.0
       EPSS percentile: Unknown
-      Fix: No known fix
+      Fix: Unknown
       Details: https://basilisk.prefix.dev/advisories/CVE-2026-9999
 
     GHSA-9wx4-h78v-vm56
       Affected packages:
         requests 2.31.0
       EPSS percentile: Unknown
-      Fix: No known fix
+      Fix: Unknown
       Details: https://github.com/advisories/GHSA-9wx4-h78v-vm56
 
     EPSS percentile: how likely the CVE is
@@ -448,7 +428,6 @@ fn reports_without_vulnerabilities_are_short() {
     };
     insta::assert_snapshot!(rendered(&report, &options(80)), @"
     No vulnerabilities found
-    pixi.lock: 3 packages audited
 
     ✔ Audit policy passed
     ");

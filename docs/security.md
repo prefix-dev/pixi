@@ -317,7 +317,7 @@ Order and preview
 Fix
 :   Available: every affected package has a newer fixed release in its own ecosystem.
     Partial: only some do.
-    No known fix: none do; a fix may exist upstream or in another ecosystem, which pixi cannot install.
+    Unknown: none is known for any of them; a fix may exist upstream or in another ecosystem, which pixi cannot install.
     A reported fix does not mean the manifest allows the upgrade.
 
 ### Coverage

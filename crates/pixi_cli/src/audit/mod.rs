@@ -452,7 +452,6 @@ impl Output<'_> {
                     report,
                     policy,
                     &human::Options {
-                        lock_file: display_path(self.lock_file_path),
                         width: terminal
                             .size_checked()
                             .map_or(80, |(_, columns)| usize::from(columns)),
@@ -542,15 +541,4 @@ fn verdict(
             "{message}"
         )
     })
-}
-
-/// The lock file path relative to the current directory when it is inside
-/// it.
-fn display_path(path: &std::path::Path) -> String {
-    std::env::current_dir()
-        .ok()
-        .and_then(|cwd| path.strip_prefix(cwd).ok().map(PathBuf::from))
-        .unwrap_or_else(|| path.to_path_buf())
-        .display()
-        .to_string()
 }
