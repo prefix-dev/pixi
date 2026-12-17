@@ -224,7 +224,8 @@ impl Auditor<'_> {
                 clients.threat_sources(),
             )
         })
-        .await?;
+        .await
+        .map_err(|error| AuditCommandError::from_audit(error, clients.sent_without_login()))?;
         for (name, source) in [
             ("EPSS scores", &report.threat_data.epss),
             ("the CISA KEV catalog", &report.threat_data.kev),

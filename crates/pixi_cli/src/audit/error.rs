@@ -51,6 +51,13 @@ pub(super) enum AuditCommandError {
     #[diagnostic(help("run `pixi auth login prefix.dev` to log in"))]
     Unauthorized(#[source] LockFileAuditError),
 
+    /// Failed for another reason, but would need a login to succeed.
+    #[error("failed to query the vulnerability database without a prefix.dev login")]
+    #[diagnostic(help(
+        "run `pixi auth login prefix.dev` to log in. If that does not help, the service may be unavailable: try again later"
+    ))]
+    MissingLogin(#[source] LockFileAuditError),
+
     #[error(transparent)]
     Audit(LockFileAuditError),
 }
@@ -62,15 +69,23 @@ impl std::borrow::Borrow<dyn miette::Diagnostic> for Box<AuditCommandError> {
     }
 }
 
-impl From<LockFileAuditError> for AuditCommandError {
-    fn from(error: LockFileAuditError) -> Self {
+impl AuditCommandError {
+    /// Classifies a failed audit. `sent_without_login` is whether the
+    /// production instance was queried without a login.
+    pub fn from_audit(error: LockFileAuditError, sent_without_login: bool) -> Self {
         match &error {
             // Only the production instance receives the prefix.dev login, so
             // logging in does not help with any other.
             LockFileAuditError::Audit(AuditError::Status { url, status, .. })
-                if *status == reqwest::StatusCode::UNAUTHORIZED && production_origin(url) =>
+                if production_origin(url) =>
             {
-                Self::Unauthorized(error)
+                if *status == reqwest::StatusCode::UNAUTHORIZED {
+                    Self::Unauthorized(error)
+                } else if sent_without_login {
+                    Self::MissingLogin(error)
+                } else {
+                    Self::Audit(error)
+                }
             }
             _ => Self::Audit(error),
         }
@@ -81,49 +96,72 @@ impl From<LockFileAuditError> for AuditCommandError {
 mod tests {
     use super::*;
 
-    fn status_error(url: &str, status: reqwest::StatusCode) -> miette::Report {
-        miette::Report::new(AuditCommandError::from(LockFileAuditError::Audit(
-            AuditError::Status {
+    const BASILISK: &str = "https://api.basilisk.prefix.dev/v1/querybatch";
+
+    fn status_error(
+        url: &str,
+        status: reqwest::StatusCode,
+        sent_without_login: bool,
+    ) -> miette::Report {
+        miette::Report::new(AuditCommandError::from_audit(
+            LockFileAuditError::Audit(AuditError::Status {
                 url: url.parse().expect("valid URL"),
                 status,
-                message: Some("unauthorized".to_string()),
-            },
-        )))
+                message: None,
+            }),
+            sent_without_login,
+        ))
     }
 
     #[test]
     fn a_rejected_basilisk_request_suggests_to_log_in() {
-        let report = status_error(
-            "https://api.basilisk.prefix.dev/v1/querybatch",
-            reqwest::StatusCode::UNAUTHORIZED,
-        );
+        let report = status_error(BASILISK, reqwest::StatusCode::UNAUTHORIZED, false);
         insta::assert_snapshot!(
             pixi_test_utils::format_diagnostic(report.as_ref()),
             @"
         × not authorized to query the vulnerability database
-        ╰─▶ the vulnerability database at https://api.basilisk.prefix.dev/v1/querybatch returned HTTP 401 Unauthorized: unauthorized
+        ╰─▶ the vulnerability database at https://api.basilisk.prefix.dev/v1/querybatch returned HTTP 401 Unauthorized
         help: run `pixi auth login prefix.dev` to log in
         "
         );
     }
 
     #[test]
+    fn a_failed_basilisk_request_without_a_login_suggests_to_log_in() {
+        let report = status_error(BASILISK, reqwest::StatusCode::SERVICE_UNAVAILABLE, true);
+        insta::assert_snapshot!(
+            pixi_test_utils::format_diagnostic(report.as_ref()),
+            @"
+        × failed to query the vulnerability database without a prefix.dev login
+        ╰─▶ the vulnerability database at https://api.basilisk.prefix.dev/v1/querybatch returned HTTP 503 Service Unavailable
+        help: run `pixi auth login prefix.dev` to log in. If that does not help, the service may be unavailable: try again later
+        "
+        );
+    }
+
+    #[test]
     fn logging_in_is_not_suggested_where_it_does_not_help() {
-        for (url, status) in [
+        for (url, status, sent_without_login) in [
             (
                 "https://audit.example/v1/querybatch",
                 reqwest::StatusCode::UNAUTHORIZED,
+                false,
             ),
             (
                 "https://api.osv.dev/v1/querybatch",
-                reqwest::StatusCode::UNAUTHORIZED,
+                reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                true,
             ),
-            (
-                "https://api.basilisk.prefix.dev/v1/querybatch",
-                reqwest::StatusCode::FORBIDDEN,
-            ),
+            // A login was sent, so the failure has another cause.
+            (BASILISK, reqwest::StatusCode::FORBIDDEN, false),
+            (BASILISK, reqwest::StatusCode::SERVICE_UNAVAILABLE, false),
         ] {
-            assert!(status_error(url, status).help().is_none(), "{url} {status}");
+            assert!(
+                status_error(url, status, sent_without_login)
+                    .help()
+                    .is_none(),
+                "{url} {status}"
+            );
         }
     }
 }

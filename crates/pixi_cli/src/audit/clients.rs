@@ -7,7 +7,10 @@
 
 use std::{
     path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use super::error::AuditCommandError;
@@ -39,9 +42,16 @@ pub(super) struct AuditClients {
     pub kev: KevClient,
     pub basilisk_url: Url,
     pub osv_url: Url,
+    sent_without_login: Arc<AtomicBool>,
 }
 
 impl AuditClients {
+    /// Whether a request went to the production Basilisk instance without a
+    /// `prefix.dev` login, because none that it accepts is saved.
+    pub fn sent_without_login(&self) -> bool {
+        self.sent_without_login.load(Ordering::Relaxed)
+    }
+
     pub fn threat_sources(&self) -> pixi_audit::ThreatSources<'_> {
         pixi_audit::ThreatSources {
             epss: Some(&self.epss),
@@ -79,8 +89,14 @@ pub(super) fn build(config: &Config) -> miette::Result<AuditClients> {
     let storage = pixi_auth::get_auth_store(config).map_err(AuditCommandError::AuthStorage)?;
 
     let offline = config.offline();
-    let basilisk =
-        basilisk_middleware(base_stack(basilisk_http, offline), &basilisk_url, storage).build();
+    let sent_without_login = Arc::new(AtomicBool::new(false));
+    let basilisk = basilisk_middleware(
+        base_stack(basilisk_http, offline),
+        &basilisk_url,
+        storage,
+        sent_without_login.clone(),
+    )
+    .build();
     let osv = base_stack(general.clone(), offline).build();
     let threat = threat_feed_client(
         base_stack(general, offline).build(),
@@ -95,6 +111,7 @@ pub(super) fn build(config: &Config) -> miette::Result<AuditClients> {
         kev: KevClient::new(threat, kev_url),
         basilisk_url,
         osv_url,
+        sent_without_login,
     })
 }
 
@@ -176,11 +193,13 @@ pub(super) fn production_origin(url: &Url) -> bool {
 }
 
 /// Adds the saved `prefix.dev` login to `builder` if `base_url` is the
-/// production instance, without ever initiating a login.
+/// production instance, without ever initiating a login. Sets
+/// `sent_without_login` when a request to it goes out without one.
 pub(super) fn basilisk_middleware(
     builder: ClientBuilder,
     base_url: &Url,
     storage: AuthenticationStorage,
+    sent_without_login: Arc<AtomicBool>,
 ) -> ClientBuilder {
     if !production_origin(base_url) {
         return builder;
@@ -189,6 +208,7 @@ pub(super) fn basilisk_middleware(
         storage,
         origin: base_url.origin(),
         warned: AtomicBool::new(false),
+        sent_without_login,
     })
 }
 
@@ -197,6 +217,7 @@ struct SharedLogin {
     storage: AuthenticationStorage,
     origin: Origin,
     warned: AtomicBool,
+    sent_without_login: Arc<AtomicBool>,
 }
 
 impl SharedLogin {
@@ -254,6 +275,7 @@ impl Middleware for SharedLogin {
             return next.run(request, extensions).await;
         }
         let Some(key) = self.key() else {
+            self.sent_without_login.store(true, Ordering::Relaxed);
             return next.run(request, extensions).await;
         };
         AuthenticationMiddleware::from_auth_storage(self.storage.clone())

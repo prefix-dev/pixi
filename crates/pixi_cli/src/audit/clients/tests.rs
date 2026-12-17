@@ -53,7 +53,8 @@ fn shared_login(audience: Option<&str>) -> Authentication {
 }
 
 /// The `Authorization` header each URL receives through a Basilisk client
-/// for `base`.
+/// for `base`. Also checks that requests to production without a login are
+/// noticed.
 async fn authorization_sent(
     base: &str,
     entries: &[(&str, Authentication)],
@@ -62,13 +63,27 @@ async fn authorization_sent(
     let (_dir, storage) = storage_with(entries);
     let base = Url::parse(base).expect("valid URL");
     let captured = Arc::new(Mutex::new(Vec::new()));
-    let client = basilisk_middleware(ClientBuilder::new(reqwest::Client::new()), &base, storage)
-        .with(Capture(captured.clone()))
-        .build();
+    let sent_without_login = Arc::new(AtomicBool::new(false));
+    let client = basilisk_middleware(
+        ClientBuilder::new(reqwest::Client::new()),
+        &base,
+        storage,
+        sent_without_login.clone(),
+    )
+    .with(Capture(captured.clone()))
+    .build();
     for url in urls {
         client.post(*url).send().await.expect("captured response");
     }
     let requests = captured.lock().expect("not poisoned");
+    assert_eq!(
+        sent_without_login.load(Ordering::Relaxed),
+        requests.iter().any(|request| {
+            production_origin(&base)
+                && production_origin(request.url())
+                && !request.headers().contains_key(AUTHORIZATION)
+        })
+    );
     requests
         .iter()
         .map(|request| {
