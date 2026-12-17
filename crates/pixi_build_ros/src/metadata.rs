@@ -66,7 +66,11 @@ impl MetadataProvider for RosPackageXmlMetadataProvider {
     }
 
     fn version(&mut self) -> Result<Option<VersionWithSource>, Self::Error> {
-        Ok(self.package_data.version.parse::<VersionWithSource>().ok())
+        Ok(VersionWithSource::from_str(
+            &self.package_data.version,
+            rattler_conda_types::ParseStrictness::Lenient,
+        )
+        .ok())
     }
 
     fn homepage(&mut self) -> Result<Option<String>, Self::Error> {

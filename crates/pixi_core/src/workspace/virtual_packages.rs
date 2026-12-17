@@ -500,7 +500,6 @@ impl Environment<'_> {
 
 #[cfg(test)]
 mod tests {
-    use std::str::FromStr;
 
     use pixi_manifest::platform::solver_virtual_packages;
     use rattler_virtual_packages::VirtualPackage;
@@ -1001,7 +1000,11 @@ packages: []
             Subdir::Linux64,
             vec![GenericVirtualPackage {
                 name: rattler_conda_types::PackageName::try_from("__cuda").unwrap(),
-                version: rattler_conda_types::Version::from_str("12.0").unwrap(),
+                version: rattler_conda_types::Version::from_str(
+                    "12.0",
+                    rattler_conda_types::ParseStrictness::Strict,
+                )
+                .unwrap(),
                 build_string: BuildString::new_unchecked("0"),
             }],
         )
@@ -1033,7 +1036,11 @@ packages: []
             Subdir::LinuxAarch64,
             vec![GenericVirtualPackage {
                 name: rattler_conda_types::PackageName::try_from("__musl").unwrap(),
-                version: rattler_conda_types::Version::from_str("1.2.4").unwrap(),
+                version: rattler_conda_types::Version::from_str(
+                    "1.2.4",
+                    rattler_conda_types::ParseStrictness::Strict,
+                )
+                .unwrap(),
                 build_string: BuildString::new_unchecked("0"),
             }],
         )
@@ -1052,7 +1059,11 @@ packages: []
     fn gvp(name: &str, version: &str) -> GenericVirtualPackage {
         GenericVirtualPackage {
             name: rattler_conda_types::PackageName::try_from(name).unwrap(),
-            version: rattler_conda_types::Version::from_str(version).unwrap(),
+            version: rattler_conda_types::Version::from_str(
+                version,
+                rattler_conda_types::ParseStrictness::Strict,
+            )
+            .unwrap(),
             build_string: BuildString::new_unchecked("0"),
         }
     }

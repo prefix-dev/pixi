@@ -995,6 +995,7 @@ mod tests {
         UnresolvedPixiRecord, UnresolvedSourceRecord,
     };
     use pixi_spec::{SourceAnchor, SourceSpec};
+    use rattler_conda_types::ParseStrictness;
     use rattler_conda_types::{
         ChannelConfig, NoArchType, PackageName, PackageRecord, RepoDataRecord, Subdir, VersionSpec,
         VersionWithSource,
@@ -1015,7 +1016,7 @@ mod tests {
         let pkg_name = PackageName::from_str(name).expect("valid name");
         let mut pr = PackageRecord::new(
             pkg_name,
-            VersionWithSource::from_str(version).expect("valid version"),
+            VersionWithSource::from_str(version, ParseStrictness::Strict).expect("valid version"),
             "h0".parse().unwrap(),
         );
         pr.subdir = "linux-64".into();

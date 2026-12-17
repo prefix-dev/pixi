@@ -375,7 +375,9 @@ pub fn rosdep_nameless_matchspec(dep: &Dependency) -> Result<Option<String>, Pac
                 dep_name: dep.name.clone(),
             });
         }
-        if v.parse::<rattler_conda_types::Version>().is_err() {
+        if rattler_conda_types::Version::from_str(v, rattler_conda_types::ParseStrictness::Lenient)
+            .is_err()
+        {
             return Err(PackageMapError::InvalidVersion {
                 dep_name: dep.name.clone(),
                 version: v.clone(),

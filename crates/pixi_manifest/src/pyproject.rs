@@ -11,7 +11,7 @@ use pep440_rs::VersionSpecifiers;
 use pixi_pypi_spec::{PixiPypiSpec, PypiPackageName};
 use pixi_spec::PixiSpec;
 use pyproject_toml::{self, Contact};
-use rattler_conda_types::{PackageName, ParseStrictness::Lenient, VersionSpec};
+use rattler_conda_types::{PackageName, ParseStrictness::Lenient, VersionSpec, VersionWithSource};
 
 use super::{
     Feature, InternalDependencyBehavior, SpecType, WorkspaceManifest,
@@ -299,9 +299,14 @@ fn get_package_defaults(
     PackageDefaults {
         name: project.map(|p| p.name.clone()),
         version: project
-            .and_then(|p| p.version.clone())
-            .and_then(|v| v.to_string().parse().ok())
-            .or(poetry.version.as_ref().and_then(|v| v.parse().ok())),
+            .and_then(|p| p.version.as_ref())
+            .and_then(|v| VersionWithSource::from_str(&v.to_string(), Lenient).ok())
+            .or_else(|| {
+                poetry
+                    .version
+                    .as_ref()
+                    .and_then(|v| VersionWithSource::from_str(v, Lenient).ok())
+            }),
         description: project
             .and_then(|p| p.description.clone())
             .or(poetry.description.clone()),

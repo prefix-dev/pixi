@@ -1,4 +1,4 @@
-use std::str::FromStr;
+use rattler_conda_types::ParseStrictness;
 
 use pixi_manifest::FeaturesExt;
 use rattler_conda_types::{NamedChannelOrUrl, Subdir, Version};
@@ -32,7 +32,7 @@ async fn init_creates_project_manifest() {
             .version
             .as_ref()
             .unwrap(),
-        &Version::from_str("0.1.0").unwrap()
+        &Version::from_str("0.1.0", ParseStrictness::Strict).unwrap()
     );
 }
 

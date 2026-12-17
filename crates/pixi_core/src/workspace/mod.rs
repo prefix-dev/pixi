@@ -1830,6 +1830,7 @@ fn write_warning_file(
 
 #[cfg(test)]
 mod tests {
+    use rattler_conda_types::ParseStrictness;
     use std::str::FromStr;
 
     use pixi_manifest::platform::host::{detect_host, host_subdir};
@@ -1867,7 +1868,7 @@ mod tests {
                 Subdir::Linux64,
                 vec![GenericVirtualPackage {
                     name: PackageName::from_str("__scope_capability").unwrap(),
-                    version: Version::from_str("3").unwrap(),
+                    version: Version::from_str("3", ParseStrictness::Strict).unwrap(),
                     build_string: BuildString::new_unchecked("0"),
                 }],
             )
@@ -2005,7 +2006,10 @@ packages: []
                 .iter()
                 .find(|g| g.name.as_normalized() == "__glibc")
                 .unwrap();
-            assert_eq!(glibc.version, Version::from_str("2.12").unwrap());
+            assert_eq!(
+                glibc.version,
+                Version::from_str("2.12", ParseStrictness::Strict).unwrap()
+            );
         }
     }
 
@@ -2281,7 +2285,7 @@ packages: []
             Subdir::OsxArm64,
             vec![GenericVirtualPackage {
                 name: "__osx".parse().unwrap(),
-                version: Version::from_str("13.5").unwrap(),
+                version: Version::from_str("13.5", ParseStrictness::Strict).unwrap(),
                 build_string: BuildString::new_unchecked("0"),
             }],
         )
@@ -2323,7 +2327,7 @@ packages: []
             Subdir::OsxArm64,
             vec![GenericVirtualPackage {
                 name: "__osx".parse().unwrap(),
-                version: Version::from_str("15.1.1").unwrap(),
+                version: Version::from_str("15.1.1", ParseStrictness::Strict).unwrap(),
                 build_string: BuildString::new_unchecked("0"),
             }],
         )
@@ -2355,7 +2359,7 @@ packages: []
             Subdir::Linux64,
             vec![GenericVirtualPackage {
                 name: "__glibc".parse().unwrap(),
-                version: Version::from_str("2.28.1").unwrap(),
+                version: Version::from_str("2.28.1", ParseStrictness::Strict).unwrap(),
                 build_string: BuildString::new_unchecked("0"),
             }],
         )

@@ -8,6 +8,7 @@
 //! `pixi_command_dispatcher::build::pin_compatible::resolve_pin_compatible`
 //! for the build/host-env case). The math here is pure.
 
+use rattler_conda_types::ParseStrictness;
 use std::{
     cmp::min,
     fmt::{Display, Formatter},
@@ -292,7 +293,7 @@ impl<'de> toml_span::Deserialize<'de> for PinBound {
         if let Ok(expr) = PinExpression::from_str(&s) {
             return Ok(PinBound::Expression(expr));
         }
-        match Version::from_str(&s) {
+        match Version::from_str(&s, ParseStrictness::Lenient) {
             Ok(version) => Ok(PinBound::Version(version)),
             Err(e) => Err(custom_error(
                 format!("'{s}' is not a valid pin expression (e.g. 'x.x') or version: {e}"),
@@ -449,6 +450,7 @@ mod build_types_conversions {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rattler_conda_types::ParseStrictness;
 
     #[test]
     fn pin_expression_parses_xs_and_dots() {
@@ -472,7 +474,7 @@ mod tests {
             exact: true,
             build: None,
         };
-        let v = Version::from_str("3.11.5").unwrap();
+        let v = Version::from_str("3.11.5", ParseStrictness::Strict).unwrap();
         let spec = pin.resolve(&v, "h12345").unwrap();
         let PixiSpec::DetailedVersion(detailed) = spec else {
             panic!("expected Detailed");
@@ -489,7 +491,7 @@ mod tests {
             exact: false,
             build: None,
         };
-        let v = Version::from_str("3.11.5").unwrap();
+        let v = Version::from_str("3.11.5", ParseStrictness::Strict).unwrap();
         let spec = pin.resolve(&v, "h12345").unwrap();
         let PixiSpec::Version(vs) = spec else {
             panic!("expected Version");
@@ -505,7 +507,7 @@ mod tests {
             exact: false,
             build: None,
         };
-        let v = Version::from_str("1.0.0").unwrap();
+        let v = Version::from_str("1.0.0", ParseStrictness::Strict).unwrap();
         let spec = pin.resolve(&v, "h0").unwrap();
         assert!(matches!(spec, PixiSpec::Version(VersionSpec::Any)));
     }
@@ -527,7 +529,7 @@ mod tests {
     fn toml_empty_table_uses_rattler_build_defaults() {
         let pin = parse_pin("{}").unwrap();
         assert_eq!(pin, Pin::default());
-        let v = Version::from_str("2.0.1").unwrap();
+        let v = Version::from_str("2.0.1", ParseStrictness::Strict).unwrap();
         let PixiSpec::Version(vs) = pin.resolve(&v, "h123").unwrap() else {
             panic!("expected Version");
         };
@@ -577,7 +579,9 @@ mod tests {
         let pin = parse_pin(r#"{ upper-bound = "9.9" }"#).unwrap();
         assert_eq!(
             pin.upper_bound,
-            Some(PinBound::Version(Version::from_str("9.9").unwrap()))
+            Some(PinBound::Version(
+                Version::from_str("9.9", ParseStrictness::Strict).unwrap()
+            ))
         );
     }
 
@@ -600,7 +604,7 @@ mod tests {
             exact: true,
             build: Some("h*".to_string()),
         };
-        let v = Version::from_str("1.0.0").unwrap();
+        let v = Version::from_str("1.0.0", ParseStrictness::Strict).unwrap();
         assert!(matches!(
             pin.resolve(&v, "h0"),
             Err(PinError::BuildSpecifierWithExact)

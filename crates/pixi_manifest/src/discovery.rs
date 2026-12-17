@@ -3,7 +3,6 @@
 
 use std::{
     path::{Path, PathBuf},
-    str::FromStr,
     sync::Arc,
 };
 
@@ -273,7 +272,7 @@ pub(crate) fn check_requires_pixi_early(
             };
         }
     };
-    let current = match Version::from_str(consts::PIXI_VERSION) {
+    let current = match Version::from_str(consts::PIXI_VERSION, ParseStrictness::Strict) {
         Ok(v) => v,
         // If our own version can't be parsed, skip the check.
         Err(_) => return RequiresPixiCheck::Satisfied,

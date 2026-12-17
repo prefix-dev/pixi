@@ -75,10 +75,8 @@ pub async fn exclusions_for_solve<'a>(
 
 #[cfg(test)]
 mod tests {
-    use std::{
-        path::{Path, PathBuf},
-        str::FromStr,
-    };
+    use rattler_conda_types::ParseStrictness;
+    use std::path::{Path, PathBuf};
 
     use rattler_cache::package_cache::PackageCache;
     use rattler_conda_types::{
@@ -110,7 +108,9 @@ mod tests {
             },
             package_record: PackageRecord::new(
                 PackageName::new_unchecked(name),
-                VersionWithSource::from(Version::from_str(version).unwrap()),
+                VersionWithSource::from(
+                    Version::from_str(version, ParseStrictness::Strict).unwrap(),
+                ),
                 build.parse().unwrap(),
             ),
         }

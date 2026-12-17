@@ -392,13 +392,14 @@ pub struct UnknownTask<'p> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rattler_conda_types::ParseStrictness;
     use rattler_conda_types::{PackageName, Version, package::BuildString};
     use std::str::FromStr;
 
     fn vp(name: &str, version: &str) -> GenericVirtualPackage {
         GenericVirtualPackage {
             name: PackageName::from_str(name).unwrap(),
-            version: Version::from_str(version).unwrap(),
+            version: Version::from_str(version, ParseStrictness::Strict).unwrap(),
             build_string: BuildString::new_unchecked("0"),
         }
     }
@@ -465,7 +466,7 @@ mod tests {
     #[test]
     fn amdgpu_arch_hints_preserve_exact_isa_and_enable_presence() {
         for raw in ["9", "9.0", "9.0.10", "11.0.0", "11.5.1", "0", "0.0.0"] {
-            let requested = Version::from_str(raw).unwrap();
+            let requested = Version::from_str(raw, ParseStrictness::Strict).unwrap();
             for target in [Subdir::Linux64, Subdir::Win64] {
                 let hint = conda_override_hint("__amdgpu_arch", Some(&requested), target).unwrap();
                 let (presence, arch) = parse_amd_override_hint(&hint);
@@ -484,7 +485,7 @@ mod tests {
             "1!9.0.10",
             "9.0.10+1",
         ] {
-            let requested = Version::from_str(raw).unwrap();
+            let requested = Version::from_str(raw, ParseStrictness::Strict).unwrap();
             assert!(
                 conda_override_hint("__amdgpu_arch", Some(&requested), Subdir::Linux64).is_none(),
                 "{raw}"
