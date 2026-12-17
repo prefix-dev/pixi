@@ -41,6 +41,19 @@ pub enum SourceBuildError {
     #[error("failed to create the build environment directory")]
     CreateBuildEnvironmentDirectory(#[source] Arc<std::io::Error>),
 
+    #[error(
+        "failed to remove what the previous build left in the build and host prefixes of {}",
+        directory.display()
+    )]
+    #[diagnostic(help(
+        "a process started by the previous build may still be using a file in them; stop it, or remove the directory"
+    ))]
+    ResetBuildPrefixes {
+        directory: PathBuf,
+        #[source]
+        source: Arc<std::io::Error>,
+    },
+
     #[error("failed to install the build environment")]
     InstallBuildEnvironment(#[source] Arc<InstallPixiEnvironmentError>),
 

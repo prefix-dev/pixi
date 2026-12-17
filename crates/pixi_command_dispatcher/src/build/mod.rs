@@ -4,6 +4,7 @@ mod build_environment;
 pub mod conversion;
 pub mod dependencies;
 pub mod pin_compatible;
+pub(crate) mod prefix_changes;
 mod work_dir_key;
 
 use std::hash::{Hash, Hasher};
