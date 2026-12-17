@@ -5,6 +5,7 @@ expression: result
 Ok(
     [
         "**/*.mojo",
+        "**/*.🔥",
         "**/.c",
     ],
 )

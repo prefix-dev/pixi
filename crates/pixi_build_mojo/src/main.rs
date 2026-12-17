@@ -6,7 +6,7 @@ mod build_script;
 mod config;
 
 use build_script::BuildScriptContext;
-use config::{MojoBackendConfig, clean_project_name};
+use config::{LibraryFormat, MojoBackendConfig, clean_project_name};
 use miette::{Error, IntoDiagnostic};
 use pixi_build_backend::generated_recipe::DefaultMetadataProvider;
 use pixi_build_backend::{
@@ -21,7 +21,7 @@ use rattler_build_recipe::stage0::{
     SingleOutputRecipe, Value,
 };
 use rattler_build_types::NormalizedKey;
-use rattler_conda_types::{ChannelUrl, Subdir};
+use rattler_conda_types::{ChannelUrl, NoArchType, Subdir};
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::{collections::BTreeMap, path::Path, sync::Arc};
@@ -82,6 +82,25 @@ impl GenerateRecipe for MojoGenerator {
         let (mut bins, mut pkg) = config.auto_derive(&manifest_root, &cleaned_project_name)?;
         Self::make_paths_absolute(&manifest_root, &mut bins, &mut pkg)?;
 
+        let format = pkg.as_ref().map(|pkg| pkg.format.unwrap_or_default());
+        let compiled = bins.is_some() || format == Some(LibraryFormat::Precompiled);
+        if let Some(pkg) = &pkg
+            && format != Some(LibraryFormat::Precompiled)
+        {
+            if pkg.extra_args.as_ref().is_some_and(|args| !args.is_empty()) {
+                miette::bail!("remove `pkg.extra-args` or set `pkg.format = \"precompiled\"`");
+            }
+            if let Some(name) = &pkg.name
+                && Path::new(name).file_name().and_then(|s| s.to_str()) != Some(name.as_str())
+            {
+                miette::bail!("source library name must be a single directory name");
+            }
+        }
+        if bins.is_none() && format == Some(LibraryFormat::Source) {
+            generated_recipe.recipe.build.noarch =
+                Some(Value::new_concrete(NoArchType::generic(), None));
+        }
+
         let accelerator_variants_enabled = variants
             .contains(&NormalizedKey::from(accelerator::VARIANT_KEY))
             && accelerator::applies(host_platform, bins.as_deref(), pkg.as_ref());
@@ -89,8 +108,7 @@ impl GenerateRecipe for MojoGenerator {
             accelerator::configure_recipe(&mut generated_recipe.recipe)?;
         }
 
-        let needs_compiler_pin = !accelerator_variants_enabled
-            && (pkg.is_some() || bins.as_ref().is_some_and(|bins| !bins.is_empty()));
+        let needs_compiler_pin = compiled && !accelerator_variants_enabled;
         let requirements = &mut generated_recipe.recipe.requirements;
         if needs_compiler_pin && let Some(targets) = &model.targets {
             // Run pins prefer host records. Align host with build when a build compiler is declared.
@@ -262,6 +280,7 @@ impl MojoGenerator {
         [
             // Source files
             "**/*.mojo",
+            "**/*.🔥",
         ]
         .iter()
         .map(|s: &&str| s.to_string())
@@ -380,12 +399,18 @@ mod tests {
                 pkg: Some(MojoPkgConfig {
                     name: Some("foobar".into()),
                     path: Some("src".into()),
-                    extra_args: None,
+                    ..Default::default()
                 }),
                 ..Default::default()
             }
         } else {
-            MojoBackendConfig::default()
+            MojoBackendConfig {
+                pkg: Some(MojoPkgConfig {
+                    format: Some(LibraryFormat::Precompiled),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }
         };
 
         let generated_recipe = MojoGenerator::default()
@@ -422,6 +447,42 @@ mod tests {
         }
     }
 
+    #[rstest::rstest]
+    #[case(LibraryFormat::Source)]
+    #[case(LibraryFormat::PlatformSource)]
+    #[tokio::test]
+    async fn test_source_library_rejects_compiler_args(#[case] format: LibraryFormat) {
+        let project = project_fixture!({"name": "foobar", "version": "0.1.0"});
+        let config = MojoBackendConfig {
+            pkg: Some(MojoPkgConfig {
+                format: Some(format),
+                path: Some("src".into()),
+                extra_args: Some(vec!["-O3".into()]),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let temp = tempfile::TempDir::new().unwrap();
+        let result = MojoGenerator::default()
+            .generate_recipe(
+                &project,
+                &config,
+                temp.path().into(),
+                Subdir::Linux64,
+                None,
+                &HashSet::new(),
+                vec![],
+                None,
+                None,
+                None,
+                None,
+            )
+            .await;
+        insta::allow_duplicates! {
+            insta::assert_snapshot!(result.err().unwrap(), @"remove `pkg.extra-args` or set `pkg.format = \"precompiled\"`");
+        }
+    }
+
     #[tokio::test]
     async fn test_relative_paths_are_made_absolute() {
         let project_model = project_fixture!({
@@ -443,7 +504,7 @@ mod tests {
                     pkg: Some(MojoPkgConfig {
                         name: Some(String::from("lib")),
                         path: Some(String::from("src/foobar")),
-                        extra_args: None,
+                        ..Default::default()
                     }),
                     ..Default::default()
                 },
