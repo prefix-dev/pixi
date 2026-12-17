@@ -909,6 +909,7 @@ where
                 variant,
                 directories,
                 channels: vec![],
+                multichannels: vec![],
                 channel_priority: Default::default(),
                 solve_strategy: Default::default(),
                 timestamp: jiff::Timestamp::now(),

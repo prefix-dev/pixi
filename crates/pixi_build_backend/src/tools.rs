@@ -381,6 +381,7 @@ impl RattlerBuild {
                         &self.recipe_source.path,
                     ),
                     channels: channels.clone(),
+                    multichannels: vec![],
                     channel_priority: Default::default(),
                     solve_strategy: Default::default(),
                     timestamp: jiff::Timestamp::now(),
