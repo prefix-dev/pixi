@@ -1330,20 +1330,16 @@ mod test {
         );
     }
 
-    #[test]
-    fn raw_names_and_values_round_trip() {
-        let parsed = TopLevel::from_toml_str(
-            r#"platform = { name = "custom", subdir = "linux-64", windows = "10", macos = "14", __name = "1=h1", __platform = "2=h2", __windows = "3=h3", __macos = "4=h4", __site_service = "2=h1", __amdgpu = "0=h1", __amdgpu_arch = "9.0.16", __cuda = "12.0=h1", __cuda_arch = "8.6=h2", __archspec = "5=zen2" }"#,
-        )
-        .unwrap();
+    fn raw_names_and_values_round_trip(
+        toml_input: &str,
+        expected_name: &str,
+        expected_subdir: Subdir,
+        expected_json_entries: &[(&str, &str)],
+        expected_records: &[(&str, &str, &str)],
+    ) {
+        let parsed = TopLevel::from_toml_str(toml_input).unwrap();
         let json = serde_json::to_value(TomlPixiPlatform::from(parsed.platform.clone())).unwrap();
-        for (key, value) in [
-            ("__name", "1=h1"),
-            ("__platform", "2=h2"),
-            ("__site_service", "2=h1"),
-            ("__amdgpu", "0=h1"),
-            ("__archspec", "5=zen2"),
-        ] {
+        for &(key, value) in expected_json_entries {
             assert_eq!(json[key], value);
         }
         let encoded = format!(
@@ -1351,12 +1347,36 @@ mod test {
             pixi_platform_to_toml_value(&parsed.platform)
         );
         let restored = TopLevel::from_toml_str(&encoded).unwrap();
-        assert_eq!(restored.platform.name().as_str(), "custom");
-        assert_eq!(restored.platform.subdir(), Subdir::Linux64);
+        assert_eq!(restored.platform.name().as_str(), expected_name);
+        assert_eq!(restored.platform.subdir(), expected_subdir);
         let restored_records = restored.platform.manifest_virtual_package_records();
-        for (name, version, build) in [
-            ("__win", "10", "0"),
-            ("__osx", "14", "0"),
+        for &(name, version, build) in expected_records {
+            let package = restored_records
+                .iter()
+                .find(|package| package.name.as_normalized() == name)
+                .unwrap();
+            assert_eq!(package.version, Version::from_str(version).unwrap());
+            assert_eq!(package.build_string, build);
+        }
+    }
+
+    #[test]
+    fn raw_names_and_values_round_trip_linux() {
+        let toml_input = r#"platform = { name = "custom", subdir = "linux-64", glibc = "2.34", linux = "6.1", __name = "1=h1", __platform = "2=h2", __windows = "3=h3", __macos = "4=h4", __site_service = "2=h1", __amdgpu = "0=h1", __amdgpu_arch = "9.0.16", __cuda = "12.0=h1", __cuda_arch = "8.6=h2", __archspec = "5=zen2" }"#;
+        let expected_name = "custom";
+        let expected_subdir = Subdir::Linux64;
+        let expected_json_entries = [
+            ("__name", "1=h1"),
+            ("__platform", "2=h2"),
+            ("__site_service", "2=h1"),
+            ("__amdgpu", "0=h1"),
+            ("__archspec", "5=zen2"),
+            ("glibc", "2.34"),
+            ("linux", "6.1"),
+        ];
+        let expected_records = [
+            ("__glibc", "2.34", "0"),
+            ("__linux", "6.1", "0"),
             ("__name", "1", "h1"),
             ("__platform", "2", "h2"),
             ("__windows", "3", "h3"),
@@ -1367,14 +1387,87 @@ mod test {
             ("__cuda", "12.0", "h1"),
             ("__cuda_arch", "8.6", "h2"),
             ("__archspec", "5", "zen2"),
-        ] {
-            let package = restored_records
-                .iter()
-                .find(|package| package.name.as_normalized() == name)
-                .unwrap();
-            assert_eq!(package.version, Version::from_str(version).unwrap());
-            assert_eq!(package.build_string, build);
-        }
+        ];
+        raw_names_and_values_round_trip(
+            toml_input,
+            expected_name,
+            expected_subdir,
+            &expected_json_entries,
+            &expected_records,
+        );
+    }
+
+    #[test]
+    fn raw_names_and_values_round_trip_windows() {
+        let toml_input = r#"platform = { name = "custom", subdir = "win-64", windows = "11",  __windows = "3=h3" }"#;
+        let expected_name = "custom";
+        let expected_subdir = Subdir::Win64;
+        let expected_json_entries = [("__windows", "3=h3"), ("windows", "11")];
+        let expected_records = [("__win", "11", "0"), ("__windows", "3", "h3")];
+        raw_names_and_values_round_trip(
+            toml_input,
+            expected_name,
+            expected_subdir,
+            &expected_json_entries,
+            &expected_records,
+        );
+    }
+
+    #[test]
+    fn raw_names_and_values_round_trip_macos() {
+        let toml_input = r#"platform = { name = "custom", subdir = "osx-arm64", macos = "14", __macos = "4=h4" }"#;
+        let expected_name = "custom";
+        let expected_subdir = Subdir::OsxArm64;
+        let expected_json_entries = [("__macos", "4=h4"), ("macos", "14")];
+        let expected_records = [("__osx", "14", "0"), ("__macos", "4", "h4")];
+        raw_names_and_values_round_trip(
+            toml_input,
+            expected_name,
+            expected_subdir,
+            &expected_json_entries,
+            &expected_records,
+        );
+    }
+
+    #[test]
+    fn os_mismatch_vp_linux_rejected() {
+        let toml_input = r#"platform = { name = "custom", subdir = "linux-64", macos = "14" }"#;
+        let err = TopLevel::from_toml_str(toml_input).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("virtual package '__osx' cannot be used with subdir 'linux-64'"),
+            "{err}"
+        );
+
+        let toml_input = r#"platform = { name = "custom", subdir = "linux-64", __win = "11" }"#;
+        let err = TopLevel::from_toml_str(toml_input).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("virtual package '__win' cannot be used with subdir 'linux-64'"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn os_mismatch_vp_windows_rejected() {
+        let toml_input = r#"platform = { name = "custom", subdir = "win-64", glibc = "2.34" }"#;
+        let err = TopLevel::from_toml_str(toml_input).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("virtual package '__glibc' cannot be used with subdir 'win-64'"),
+            "{err}"
+        );
+    }
+
+    #[test]
+    fn os_mismatch_vp_macos_rejected() {
+        let toml_input = r#"platform = { name = "custom", subdir = "osx-arm64", glibc = "2.34" }"#;
+        let err = TopLevel::from_toml_str(toml_input).unwrap_err();
+        assert!(
+            err.to_string()
+                .contains("virtual package '__glibc' cannot be used with subdir 'osx-arm64'"),
+            "{err}"
+        );
     }
 
     #[test]
