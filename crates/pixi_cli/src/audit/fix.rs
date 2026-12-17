@@ -1465,6 +1465,11 @@ mod tests {
         reason: rattler_solve::ExclusionReason,
     ) -> rattler_solve::ExcludedPackage {
         rattler_solve::ExcludedPackage {
+            url: format!(
+                "https://conda.anaconda.org/conda-forge/linux-64/{name}-{version}-h0_0.conda"
+            )
+            .parse()
+            .expect("a valid url"),
             name: rattler_conda_types::PackageName::new_unchecked(name),
             version: version.parse().expect("a valid version"),
             build: "h0_0".parse().expect("a valid build string"),

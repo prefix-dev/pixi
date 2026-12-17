@@ -182,7 +182,11 @@ fn scripted_decision(
         }
     }
     match rules.as_slice() {
-        [] => miette::bail!("no matching policy failure without a known fix"),
+        [] => {
+            return Err(miette::miette!(
+                "no matching policy failure without a known fix"
+            ));
+        }
         [rule] => {
             if let Some(old) = existing.iter().find(|r| r.same_target(rule)) {
                 if old.reason != args.reason || old.expired_at.is_some() {
@@ -195,14 +199,16 @@ fn scripted_decision(
                 return Ok(vec![]);
             }
         }
-        _ => miette::bail!(
-            "multiple targets match; specify --ecosystem: {}",
-            rules
-                .iter()
-                .map(|r| sanitize(&r.to_string()))
-                .collect::<Vec<_>>()
-                .join("; ")
-        ),
+        _ => {
+            return Err(miette::miette!(
+                "multiple targets match; specify --ecosystem: {}",
+                rules
+                    .iter()
+                    .map(|r| sanitize(&r.to_string()))
+                    .collect::<Vec<_>>()
+                    .join("; ")
+            ));
+        }
     }
     rules[0].reason.clone_from(&args.reason);
     Ok(rules)
