@@ -14,7 +14,13 @@ expression: render(&tree)
     "dev_sources": [
       "mypkg"
     ],
-    "requested_in": [],
+    "requested_in": [
+      {
+        "feature": "default",
+        "kind": "dev",
+        "source": "mypkg"
+      }
+    ],
     "via_extras": [],
     "is_deduplicated": false,
     "dependencies": [

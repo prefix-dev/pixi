@@ -588,8 +588,10 @@ async fn add_dev_sources(
 ) {
     match resolve_environment_dev_dependencies(environment, platform, command_dispatcher).await {
         Ok(dev_requirements) => {
-            // The features that declare each `[dev]` entry.
-            let mut features_by_source: HashMap<String, Vec<String>> = HashMap::new();
+            // The features that declare each `[dev]` entry, with their own
+            // spelling of its name. The merged entries keep only one spelling.
+            let mut features_by_source: HashMap<PackageName, Vec<(String, String)>> =
+                HashMap::new();
             for feature in environment
                 .features()
                 .filter(|f| environment.feature_supports_platform(f, Some(platform)))
@@ -599,9 +601,9 @@ async fn add_dev_sources(
                 };
                 for name in dev_dependencies.names() {
                     features_by_source
-                        .entry(name.as_source().to_string())
+                        .entry(name.clone())
                         .or_default()
-                        .push(feature.name.to_string());
+                        .push((feature.name.to_string(), name.as_source().to_string()));
                 }
             }
             for (name, requirement) in dev_requirements {
@@ -613,11 +615,15 @@ async fn add_dev_sources(
                     continue;
                 };
                 for source in &requirement.sources {
-                    for feature in features_by_source.get(source).into_iter().flatten() {
+                    let Ok(source) = PackageName::try_from(source.as_str()) else {
+                        continue;
+                    };
+                    for (feature, spelling) in features_by_source.get(&source).into_iter().flatten()
+                    {
                         package.requested_in.push(DirectRequirement {
                             feature: feature.clone(),
                             kind: RequirementKind::Dev {
-                                source: source.clone(),
+                                source: spelling.clone(),
                             },
                         });
                     }
