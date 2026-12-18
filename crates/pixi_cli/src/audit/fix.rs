@@ -155,12 +155,9 @@ pub(super) enum FixRejected {
     ))]
     Unsolvable(Vec<NotFixed>),
 
-    #[error("solving with the temporary constraints failed")]
-    Solve(
-        #[source]
-        #[diagnostic_source]
-        UpdateLockFileError,
-    ),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Solve(UpdateLockFileError),
 
     #[error("auditing the updated lock file failed")]
     CandidateAudit(
