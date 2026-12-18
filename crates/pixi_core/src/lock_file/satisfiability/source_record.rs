@@ -1327,7 +1327,7 @@ mod tests {
         })));
         let linux = GenericVirtualPackage {
             name: PackageName::from_str("__linux").unwrap(),
-            version: Version::from_str("6.5").unwrap(),
+            version: Version::from_str("6.5", ParseStrictness::Strict).unwrap(),
             build_string: rattler_conda_types::package::BuildString::new_unchecked("0"),
         };
         let err = verify_locked_against_backend_specs(
