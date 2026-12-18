@@ -384,11 +384,15 @@ When no fix exists, mitigate the vulnerability, remove or replace the package, o
 pixi auth login prefix.dev
 ```
 
-Tokens saved with `--token` or `--workload-identity` are sent as well, and Basilisk decides whether it accepts them.
-The login is only sent to `https://api.basilisk.prefix.dev`. Redirects are not followed, and a custom `PIXI_AUDIT_BASILISK_URL`, OSV, and the threat feeds never receive it.
+This login needs a browser, so in CI set `PIXI_AUDIT_TOKEN` to a Basilisk token instead: a personal API token (`bsk_…`) or an organization service token (`bsks_…`).
+It takes priority over the saved login.
+Tokens saved with `pixi auth login prefix.dev --token` or `--workload-identity` are for prefix.dev channels. They are sent too, but Basilisk does not accept them yet.
+
+Credentials are only sent to `https://api.basilisk.prefix.dev`. Redirects are not followed, and a custom `PIXI_AUDIT_BASILISK_URL`, OSV, and the threat feeds never receive them.
 
 | Variable | Default |
 | --- | --- |
+| `PIXI_AUDIT_TOKEN` | Unset |
 | `PIXI_AUDIT_BASILISK_URL` | `https://api.basilisk.prefix.dev` |
 | `PIXI_AUDIT_OSV_URL` | `https://api.osv.dev` |
 | `PIXI_AUDIT_EPSS_BASE_URL` | `https://api.first.org` |

@@ -11,6 +11,10 @@ pub const DEFAULT_BASILISK_URL: &str = "https://api.basilisk.prefix.dev";
 /// Environment variable to override the audit API base URL.
 pub const BASILISK_URL_ENV_VAR: &str = "PIXI_AUDIT_BASILISK_URL";
 
+/// Environment variable carrying a Basilisk API or service token, sent only
+/// to the default instance.
+pub const TOKEN_ENV_VAR: &str = "PIXI_AUDIT_TOKEN";
+
 /// Client for the Basilisk vulnerability database.
 pub struct BasiliskClient {
     inner: OsvClient,

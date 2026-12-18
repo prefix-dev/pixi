@@ -60,7 +60,18 @@ async fn authorization_sent(
     entries: &[(&str, Authentication)],
     urls: &[&str],
 ) -> Vec<Option<String>> {
+    authorization_sent_with(base, entries, None, urls).await
+}
+
+/// Like [`authorization_sent`], with `token` from `PIXI_AUDIT_TOKEN`.
+async fn authorization_sent_with(
+    base: &str,
+    entries: &[(&str, Authentication)],
+    token: Option<&str>,
+    urls: &[&str],
+) -> Vec<Option<String>> {
     let (_dir, storage) = storage_with(entries);
+    let token = BasiliskToken::from_env_value(token.map(str::to_string)).expect("valid token");
     let base = Url::parse(base).expect("valid URL");
     let captured = Arc::new(Mutex::new(Vec::new()));
     let sent_without_login = Arc::new(AtomicBool::new(false));
@@ -68,6 +79,7 @@ async fn authorization_sent(
         ClientBuilder::new(reqwest::Client::new()),
         &base,
         storage,
+        token,
         sent_without_login.clone(),
     )
     .with(Capture(captured.clone()))
@@ -186,6 +198,88 @@ async fn unusable_logins_are_not_sent() {
         .await;
         assert_eq!(sent, [None], "{key} {login:?}");
     }
+}
+
+fn api_token() -> String {
+    format!("bsk_{}", "A1".repeat(20))
+}
+
+#[tokio::test]
+async fn the_token_is_preferred_and_sent_to_production_only() {
+    let login = [("prefix.dev", shared_login(Some(DEFAULT_BASILISK_URL)))];
+    let sent = authorization_sent_with(
+        DEFAULT_BASILISK_URL,
+        &login,
+        Some(&api_token()),
+        &[
+            "https://api.basilisk.prefix.dev/v1/querybatch",
+            "https://api.basilisk.prefix.dev:8443/v1/querybatch",
+            "http://api.basilisk.prefix.dev/v1/querybatch",
+            "https://prefix.dev/api",
+            "https://api.osv.dev/v1/querybatch",
+        ],
+    )
+    .await;
+    assert_eq!(
+        sent,
+        [
+            Some(format!("Bearer {}", api_token())),
+            None,
+            None,
+            None,
+            None
+        ]
+    );
+
+    // A custom deployment never receives the token.
+    let sent = authorization_sent_with(
+        "https://audit.example",
+        &login,
+        Some(&api_token()),
+        &["https://audit.example/v1/querybatch"],
+    )
+    .await;
+    assert_eq!(sent, [None]);
+}
+
+#[test]
+fn only_basilisk_tokens_are_accepted_from_the_environment() {
+    let parse = |value: &str| BasiliskToken::from_env_value(Some(value.to_string()));
+    for valid in [
+        api_token(),
+        format!("bsks_{}", "b2".repeat(20)),
+        format!(" {} ", api_token()),
+    ] {
+        assert!(parse(&valid).expect("valid").is_some(), "{valid}");
+    }
+    for unset in ["", "  "] {
+        assert!(parse(unset).expect("unset").is_none());
+    }
+    assert!(
+        BasiliskToken::from_env_value(None)
+            .expect("unset")
+            .is_none()
+    );
+    for invalid in [
+        "pfx_fixture".to_string(),
+        format!("bsk_{}", "A".repeat(39)),
+        format!("bsk_{}-", "A".repeat(39)),
+        format!("bskx_{}", "A".repeat(40)),
+    ] {
+        assert!(parse(&invalid).is_err(), "{invalid}");
+    }
+    let err = parse("pfx_fixture").unwrap_err();
+    assert_eq!(
+        err.to_string(),
+        "`PIXI_AUDIT_TOKEN` is not a Basilisk token, which starts with `bsk_` or `bsks_` followed by 40 letters and digits"
+    );
+    assert_eq!(
+        err.help().map(|help| help.to_string()).as_deref(),
+        Some(
+            "create a token in the Basilisk settings, or unset `PIXI_AUDIT_TOKEN` to use your prefix.dev login"
+        )
+    );
+    assert!(!format!("{:?}", parse(&api_token()).expect("valid")).contains("A1"));
 }
 
 #[test]

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use pixi_audit::{AuditError, LockFileAuditError};
 
-use super::clients::production_origin;
+use super::clients::{SentCredential, production_origin};
 
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 pub(super) enum AuditCommandError {
@@ -58,6 +58,12 @@ pub(super) enum AuditCommandError {
     ))]
     MissingLogin(#[source] LockFileAuditError),
 
+    #[error("the vulnerability database rejected the token in `PIXI_AUDIT_TOKEN`")]
+    #[diagnostic(help(
+        "replace the token, or unset `PIXI_AUDIT_TOKEN` to use your prefix.dev login"
+    ))]
+    RejectedToken(#[source] LockFileAuditError),
+
     #[error(transparent)]
     Audit(LockFileAuditError),
 }
@@ -70,21 +76,21 @@ impl std::borrow::Borrow<dyn miette::Diagnostic> for Box<AuditCommandError> {
 }
 
 impl AuditCommandError {
-    /// Classifies a failed audit. `sent_without_login` is whether the
-    /// production instance was queried without a login.
-    pub fn from_audit(error: LockFileAuditError, sent_without_login: bool) -> Self {
+    /// Classifies a failed audit by what the production instance received.
+    pub fn from_audit(error: LockFileAuditError, sent: SentCredential) -> Self {
         match &error {
-            // Only the production instance receives the prefix.dev login, so
-            // logging in does not help with any other.
+            // Only the production instance receives credentials, so they do
+            // not help with any other.
             LockFileAuditError::Audit(AuditError::Status { url, status, .. })
                 if production_origin(url) =>
             {
-                if *status == reqwest::StatusCode::UNAUTHORIZED {
-                    Self::Unauthorized(error)
-                } else if sent_without_login {
-                    Self::MissingLogin(error)
-                } else {
-                    Self::Audit(error)
+                let unauthorized = *status == reqwest::StatusCode::UNAUTHORIZED;
+                match sent {
+                    SentCredential::Token if unauthorized => Self::RejectedToken(error),
+                    SentCredential::Token => Self::Audit(error),
+                    _ if unauthorized => Self::Unauthorized(error),
+                    SentCredential::Nothing => Self::MissingLogin(error),
+                    SentCredential::Login => Self::Audit(error),
                 }
             }
             _ => Self::Audit(error),
@@ -101,7 +107,7 @@ mod tests {
     fn status_error(
         url: &str,
         status: reqwest::StatusCode,
-        sent_without_login: bool,
+        sent: SentCredential,
     ) -> miette::Report {
         miette::Report::new(AuditCommandError::from_audit(
             LockFileAuditError::Audit(AuditError::Status {
@@ -109,13 +115,17 @@ mod tests {
                 status,
                 message: None,
             }),
-            sent_without_login,
+            sent,
         ))
     }
 
     #[test]
     fn a_rejected_basilisk_request_suggests_to_log_in() {
-        let report = status_error(BASILISK, reqwest::StatusCode::UNAUTHORIZED, false);
+        let report = status_error(
+            BASILISK,
+            reqwest::StatusCode::UNAUTHORIZED,
+            SentCredential::Login,
+        );
         insta::assert_snapshot!(
             pixi_test_utils::format_diagnostic(report.as_ref()),
             @"
@@ -128,7 +138,11 @@ mod tests {
 
     #[test]
     fn a_failed_basilisk_request_without_a_login_suggests_to_log_in() {
-        let report = status_error(BASILISK, reqwest::StatusCode::SERVICE_UNAVAILABLE, true);
+        let report = status_error(
+            BASILISK,
+            reqwest::StatusCode::SERVICE_UNAVAILABLE,
+            SentCredential::Nothing,
+        );
         insta::assert_snapshot!(
             pixi_test_utils::format_diagnostic(report.as_ref()),
             @"
@@ -140,27 +154,55 @@ mod tests {
     }
 
     #[test]
+    fn a_rejected_token_suggests_to_replace_it() {
+        let report = status_error(
+            BASILISK,
+            reqwest::StatusCode::UNAUTHORIZED,
+            SentCredential::Token,
+        );
+        insta::assert_snapshot!(
+            pixi_test_utils::format_diagnostic(report.as_ref()),
+            @"
+        × the vulnerability database rejected the token in `PIXI_AUDIT_TOKEN`
+        ╰─▶ the vulnerability database at https://api.basilisk.prefix.dev/v1/querybatch returned HTTP 401 Unauthorized
+        help: replace the token, or unset `PIXI_AUDIT_TOKEN` to use your prefix.dev login
+        "
+        );
+    }
+
+    #[test]
     fn logging_in_is_not_suggested_where_it_does_not_help() {
-        for (url, status, sent_without_login) in [
+        for (url, status, sent) in [
             (
                 "https://audit.example/v1/querybatch",
                 reqwest::StatusCode::UNAUTHORIZED,
-                false,
+                SentCredential::Login,
             ),
             (
                 "https://api.osv.dev/v1/querybatch",
                 reqwest::StatusCode::SERVICE_UNAVAILABLE,
-                true,
+                SentCredential::Nothing,
             ),
-            // A login was sent, so the failure has another cause.
-            (BASILISK, reqwest::StatusCode::FORBIDDEN, false),
-            (BASILISK, reqwest::StatusCode::SERVICE_UNAVAILABLE, false),
+            // A credential was sent, so the failure has another cause.
+            (
+                BASILISK,
+                reqwest::StatusCode::FORBIDDEN,
+                SentCredential::Login,
+            ),
+            (
+                BASILISK,
+                reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                SentCredential::Login,
+            ),
+            (
+                BASILISK,
+                reqwest::StatusCode::SERVICE_UNAVAILABLE,
+                SentCredential::Token,
+            ),
         ] {
             assert!(
-                status_error(url, status, sent_without_login)
-                    .help()
-                    .is_none(),
-                "{url} {status}"
+                status_error(url, status, sent).help().is_none(),
+                "{url} {status} {sent:?}"
             );
         }
     }

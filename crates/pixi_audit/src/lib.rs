@@ -20,7 +20,7 @@ pub mod vulnerability;
 pub use audit::audit;
 pub use client::{
     AuditError, BASILISK_URL_ENV_VAR, BasiliskClient, DEFAULT_BASILISK_URL, DEFAULT_OSV_URL,
-    OSV_URL_ENV_VAR, OsvDevClient,
+    OSV_URL_ENV_VAR, OsvDevClient, TOKEN_ENV_VAR,
 };
 pub use lock::{
     Coverage, CoverageKey, CoverageRegression, CoverageStatus, LockFileAuditError, audit_lock_file,

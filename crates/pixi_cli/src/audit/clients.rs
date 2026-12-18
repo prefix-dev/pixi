@@ -1,9 +1,10 @@
 //! HTTP clients for the vulnerability databases and threat feeds, built from
 //! the effective Pixi configuration.
 //!
-//! The saved `prefix.dev` login is sent only to the production Basilisk
-//! origin. Redirects are never followed, and custom Basilisk deployments,
-//! OSV, the threat feeds, and mirrors never see these credentials.
+//! A Basilisk token from `PIXI_AUDIT_TOKEN`, or else the saved `prefix.dev`
+//! login, is sent only to the production Basilisk origin. Redirects are never
+//! followed, and custom Basilisk deployments, OSV, the threat feeds, and
+//! mirrors never see these credentials.
 
 use std::{
     path::PathBuf,
@@ -18,13 +19,16 @@ use http_cache_reqwest::{CACacheManager, Cache, CacheMode, HttpCache, HttpCacheO
 use pixi_audit::{
     BASILISK_URL_ENV_VAR, BasiliskClient, DEFAULT_BASILISK_URL, DEFAULT_EPSS_BASE_URL,
     DEFAULT_KEV_URL, DEFAULT_OSV_URL, EPSS_BASE_URL_ENV_VAR, EpssClient, KEV_URL_ENV_VAR,
-    KevClient, OSV_URL_ENV_VAR, OsvDevClient,
+    KevClient, OSV_URL_ENV_VAR, OsvDevClient, TOKEN_ENV_VAR,
 };
 use pixi_config::{CacheKind, Config};
 use rattler_networking::{
     Authentication, AuthenticationMiddleware, AuthenticationStorage, OfflineMiddleware,
 };
-use reqwest::{Request, Response, header::HeaderValue};
+use reqwest::{
+    Request, Response,
+    header::{AUTHORIZATION, HeaderValue},
+};
 use reqwest_middleware::{ClientBuilder, ClientWithMiddleware, Middleware, Next};
 use reqwest_retry::RetryTransientMiddleware;
 use url::{Origin, Url};
@@ -42,14 +46,32 @@ pub(super) struct AuditClients {
     pub kev: KevClient,
     pub basilisk_url: Url,
     pub osv_url: Url,
+    token: bool,
     sent_without_login: Arc<AtomicBool>,
 }
 
+/// The credential the production Basilisk instance received.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum SentCredential {
+    /// The token from `PIXI_AUDIT_TOKEN`.
+    Token,
+    /// The saved `prefix.dev` login.
+    Login,
+    /// Nothing, because no usable login is saved.
+    Nothing,
+}
+
 impl AuditClients {
-    /// Whether a request went to the production Basilisk instance without a
-    /// `prefix.dev` login, because none that it accepts is saved.
-    pub fn sent_without_login(&self) -> bool {
-        self.sent_without_login.load(Ordering::Relaxed)
+    /// What the production Basilisk instance received. Only meaningful for
+    /// a failure that it reported.
+    pub fn sent_credential(&self) -> SentCredential {
+        if self.token {
+            SentCredential::Token
+        } else if self.sent_without_login.load(Ordering::Relaxed) {
+            SentCredential::Nothing
+        } else {
+            SentCredential::Login
+        }
     }
 
     pub fn threat_sources(&self) -> pixi_audit::ThreatSources<'_> {
@@ -87,13 +109,22 @@ pub(super) fn build(config: &Config) -> miette::Result<AuditClients> {
         .map_err(AuditCommandError::HttpClient)?;
 
     let storage = pixi_auth::get_auth_store(config).map_err(AuditCommandError::AuthStorage)?;
+    let token = BasiliskToken::from_env_value(std::env::var(TOKEN_ENV_VAR).ok())?;
+    if token.is_some() && !production_origin(&basilisk_url) {
+        tracing::warn!(
+            "{TOKEN_ENV_VAR} is only sent to {DEFAULT_BASILISK_URL}, so the audit does not use it for {basilisk_url}"
+        );
+    }
+    let token = token.filter(|_| production_origin(&basilisk_url));
 
     let offline = config.offline();
     let sent_without_login = Arc::new(AtomicBool::new(false));
+    let uses_token = token.is_some();
     let basilisk = basilisk_middleware(
         base_stack(basilisk_http, offline),
         &basilisk_url,
         storage,
+        token,
         sent_without_login.clone(),
     )
     .build();
@@ -111,6 +142,7 @@ pub(super) fn build(config: &Config) -> miette::Result<AuditClients> {
         kev: KevClient::new(threat, kev_url),
         basilisk_url,
         osv_url,
+        token: uses_token,
         sent_without_login,
     })
 }
@@ -183,8 +215,49 @@ fn validate_basilisk_url(url: &Url) -> miette::Result<()> {
     Ok(())
 }
 
+/// A Basilisk API (`bsk_`) or service (`bsks_`) token, redacted in debug
+/// output.
+#[derive(Clone)]
+pub(super) struct BasiliskToken(String);
+
+impl BasiliskToken {
+    const PREFIXES: [&str; 2] = ["bsk_", "bsks_"];
+    /// The length of a token without its prefix.
+    const BODY_LENGTH: usize = 40;
+
+    /// Reads the value of `PIXI_AUDIT_TOKEN`. An empty value counts as unset.
+    pub(super) fn from_env_value(value: Option<String>) -> miette::Result<Option<Self>> {
+        let Some(value) = value.map(|value| value.trim().to_owned()) else {
+            return Ok(None);
+        };
+        if value.is_empty() {
+            return Ok(None);
+        }
+        let valid = Self::PREFIXES.iter().any(|prefix| {
+            value.strip_prefix(prefix).is_some_and(|body| {
+                body.len() == Self::BODY_LENGTH && body.bytes().all(|b| b.is_ascii_alphanumeric())
+            })
+        });
+        if !valid {
+            miette::bail!(
+                help = format!(
+                    "create a token in the Basilisk settings, or unset `{TOKEN_ENV_VAR}` to use your prefix.dev login"
+                ),
+                "`{TOKEN_ENV_VAR}` is not a Basilisk token, which starts with `bsk_` or `bsks_` followed by 40 letters and digits"
+            );
+        }
+        Ok(Some(Self(value)))
+    }
+}
+
+impl std::fmt::Debug for BasiliskToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("BasiliskToken(<redacted>)")
+    }
+}
+
 /// Whether `url` belongs to the production Basilisk instance, the only one
-/// that receives the saved `prefix.dev` login.
+/// that receives credentials.
 pub(super) fn production_origin(url: &Url) -> bool {
     url.origin()
         == Url::parse(DEFAULT_BASILISK_URL)
@@ -192,24 +265,53 @@ pub(super) fn production_origin(url: &Url) -> bool {
             .origin()
 }
 
-/// Adds the saved `prefix.dev` login to `builder` if `base_url` is the
-/// production instance, without ever initiating a login. Sets
-/// `sent_without_login` when a request to it goes out without one.
+/// Adds `token`, or else the saved `prefix.dev` login, to `builder` if
+/// `base_url` is the production instance, without ever initiating a login.
+/// Sets `sent_without_login` when a request to it goes out without either.
 pub(super) fn basilisk_middleware(
     builder: ClientBuilder,
     base_url: &Url,
     storage: AuthenticationStorage,
+    token: Option<BasiliskToken>,
     sent_without_login: Arc<AtomicBool>,
 ) -> ClientBuilder {
     if !production_origin(base_url) {
         return builder;
     }
-    builder.with(SharedLogin {
-        storage,
-        origin: base_url.origin(),
-        warned: AtomicBool::new(false),
-        sent_without_login,
-    })
+    let origin = base_url.origin();
+    match token {
+        Some(token) => builder.with(TokenMiddleware { token, origin }),
+        None => builder.with(SharedLogin {
+            storage,
+            origin,
+            warned: AtomicBool::new(false),
+            sent_without_login,
+        }),
+    }
+}
+
+/// Sends the token from `PIXI_AUDIT_TOKEN` to the production Basilisk origin.
+struct TokenMiddleware {
+    token: BasiliskToken,
+    origin: Origin,
+}
+
+#[async_trait::async_trait]
+impl Middleware for TokenMiddleware {
+    async fn handle(
+        &self,
+        mut request: Request,
+        extensions: &mut http::Extensions,
+        next: Next<'_>,
+    ) -> reqwest_middleware::Result<Response> {
+        if request.url().origin() == self.origin {
+            let mut value = HeaderValue::from_str(&format!("Bearer {}", self.token.0))
+                .map_err(reqwest_middleware::Error::middleware)?;
+            value.set_sensitive(true);
+            request.headers_mut().insert(AUTHORIZATION, value);
+        }
+        next.run(request, extensions).await
+    }
 }
 
 /// Borrows the saved `prefix.dev` login for the production Basilisk origin.
