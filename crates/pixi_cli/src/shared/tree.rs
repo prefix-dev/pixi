@@ -113,6 +113,8 @@ pub struct TreeNode {
     pub requested_in: Vec<DirectRequirement>,
     pub via_extras: Vec<String>,
     pub is_deduplicated: bool,
+    /// Whether `--depth` hid the packages that depend on this one.
+    pub is_truncated: bool,
     #[serde(flatten)]
     pub children: Children,
 }
@@ -164,11 +166,22 @@ impl Tree {
 pub const MAX_PATHS: usize = 10_000;
 
 /// How an inverted tree walks from a package to the packages that depend on it.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct InvertOptions {
     /// Show the dependents of a package every time it appears, instead of
     /// once followed by `(*)`.
     pub no_dedupe: bool,
+    /// The most levels of dependents shown below a matching package.
+    pub depth: usize,
+}
+
+impl Default for InvertOptions {
+    fn default() -> Self {
+        Self {
+            no_dedupe: false,
+            depth: 255,
+        }
+    }
 }
 
 /// An error from building or printing a dependency tree.
@@ -230,7 +243,7 @@ pub fn print_requested_tree(
     } = tree
     {
         tracing::warn!(
-            "showing the first {MAX_PATHS} paths, there are more; use a narrower pattern to see the rest"
+            "showing the first {MAX_PATHS} paths, there are more; use --depth or a narrower pattern to see the rest"
         );
     }
     Ok(())
@@ -373,6 +386,7 @@ fn dependency_nodes(
                 requested_in: Vec::new(),
                 via_extras: edge.via_extras.clone(),
                 is_deduplicated,
+                is_truncated: false,
                 children: Children::Dependencies(Vec::new()),
             },
         };
@@ -422,7 +436,7 @@ pub fn build_inverted_dependency_tree(
             walk.is_cut_short = true;
             break;
         }
-        roots.push(walk.node(&inverted_dep_map[name]));
+        roots.push(walk.node(&inverted_dep_map[name], 0));
     }
 
     Ok(Tree::Inverted {
@@ -447,16 +461,19 @@ struct InvertedWalk<'a> {
 }
 
 impl<'a> InvertedWalk<'a> {
-    /// Builds the node of `package`.
-    fn node(&mut self, package: &'a Package) -> TreeNode {
+    /// Builds the node of `package`, `level` levels below a root.
+    fn node(&mut self, package: &'a Package, level: usize) -> TreeNode {
         let id = package.id();
         let is_deduplicated = if self.options.no_dedupe {
             self.ancestors.contains(&id)
         } else {
             !self.visited.insert(id.clone())
         };
+        let expand = !is_deduplicated && !package.needed_by.is_empty();
+        let is_truncated = expand && level >= self.options.depth;
+
         let mut children = Vec::new();
-        if !is_deduplicated {
+        if expand && !is_truncated {
             let dep_map = self.dep_map;
             self.ancestors.push(id);
             for dependent_id in &package.needed_by {
@@ -467,7 +484,7 @@ impl<'a> InvertedWalk<'a> {
                     self.is_cut_short = true;
                     break;
                 }
-                children.push(self.node(dependent));
+                children.push(self.node(dependent, level + 1));
             }
             self.ancestors.pop();
         }
@@ -475,13 +492,15 @@ impl<'a> InvertedWalk<'a> {
             self.paths += 1;
         }
 
-        package_node(
+        let mut node = package_node(
             package,
             self.direct_deps,
             Vec::new(),
             is_deduplicated,
             Children::RequiredBy(children),
-        )
+        );
+        node.is_truncated = is_truncated;
+        node
     }
 }
 
@@ -501,6 +520,7 @@ fn package_node(
         requested_in: package.requested_in.clone(),
         via_extras,
         is_deduplicated,
+        is_truncated: false,
         children,
     }
 }
@@ -624,13 +644,14 @@ fn print_node(
     });
     write_or_exit(writeln!(
         handle,
-        "{}{} {} {}{}{}{}",
+        "{}{} {} {}{}{}{}{}",
         prefix,
         name,
         version,
         console::style(extras_label).fg(Color::Cyan),
         console::style(dev_label).fg(Color::Magenta),
         if node.is_deduplicated { " (*)" } else { "" },
+        if node.is_truncated { " (…)" } else { "" },
         console::style(note).dim()
     ))
 }
@@ -865,7 +886,13 @@ mod tests {
     /// a package already on the path ends a branch with `(*)`.
     #[test]
     fn inverted_tree_without_dedupe() {
-        let tree = inverted("^c$", InvertOptions { no_dedupe: true });
+        let tree = inverted(
+            "^c$",
+            InvertOptions {
+                no_dedupe: true,
+                ..Default::default()
+            },
+        );
         insta::assert_snapshot!(render_text(&tree), @r"
         c 1.0  (dev: mypkg, otherpkg)
         ├── [default] dev: mypkg
@@ -880,6 +907,22 @@ mod tests {
         │       └── c 1.0  (dev: mypkg, otherpkg) (*)
         └── d 1.0
             └── [default] pypi
+        ");
+    }
+
+    /// `--depth` marks the packages whose dependents it hides with `(…)`.
+    #[test]
+    fn inverted_tree_depth() {
+        let tree = inverted(
+            "^h$",
+            InvertOptions {
+                depth: 1,
+                no_dedupe: true,
+            },
+        );
+        insta::assert_snapshot!(render_text(&tree), @r"
+        h 1.0
+        └── g 1.0  (…)
         ");
     }
 
@@ -909,7 +952,10 @@ mod tests {
             &build_reverse_dependency_map(&dep_map),
             &HashSet::new(),
             "^x0a$",
-            &InvertOptions { no_dedupe: true },
+            &InvertOptions {
+                no_dedupe: true,
+                ..Default::default()
+            },
         )
         .unwrap();
 

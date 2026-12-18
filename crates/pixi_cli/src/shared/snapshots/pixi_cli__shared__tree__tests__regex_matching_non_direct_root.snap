@@ -17,6 +17,7 @@ expression: render(&tree)
     "requested_in": [],
     "via_extras": [],
     "is_deduplicated": false,
+    "is_truncated": false,
     "dependencies": [
       {
         "name": "f",
@@ -27,6 +28,7 @@ expression: render(&tree)
         "requested_in": [],
         "via_extras": [],
         "is_deduplicated": false,
+        "is_truncated": false,
         "dependencies": []
       }
     ]
