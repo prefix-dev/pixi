@@ -18,6 +18,7 @@ use pixi_core::lock_file::{
 use pixi_core::workspace::Environment;
 use pixi_core::workspace::platform_selection::{PrefixPolicy, resolve_operational_platform};
 use pixi_manifest::{FeaturesExt, HasFeaturesIter, PixiPlatform, PixiPlatformName, SpecType};
+use pixi_pypi_spec::PixiPypiSpec;
 use pixi_uv_conversions::to_marker_environment;
 use pypi_modifiers::pypi_marker_env::determine_marker_environment;
 use rattler_conda_types::PackageName;
@@ -196,6 +197,16 @@ impl PypiExtrasResolver {
         }
     }
 
+    /// Whether a PyPI dependency of the manifest applies on this platform,
+    /// given its `env-markers`. Falls back to `marker.is_true()` when no
+    /// Python is locked.
+    pub fn applies(&self, spec: &PixiPypiSpec) -> bool {
+        match &self.marker_env {
+            Some(env) => spec.env_markers().evaluate(env, &[]),
+            None => spec.env_markers().is_true(),
+        }
+    }
+
     /// Parent extras whose presence is required for `req`'s marker to pass.
     /// Empty for base dependencies.
     pub fn activating_extras<'a>(
@@ -364,7 +375,10 @@ impl<'a> DependencyMapBuilder<'a> {
             })
             .collect::<HashSet<_>>();
 
-        for (name, _) in environment.pypi_dependencies(Some(platform)) {
+        for (name, specs) in environment.pypi_dependencies(Some(platform)) {
+            if !specs.iter().any(|spec| self.resolver.applies(spec)) {
+                continue;
+            }
             let name = name.as_normalized().as_dist_info_name().into_owned();
             match self.conda_by_pypi_name.get(&name) {
                 Some(conda_names) => {
@@ -429,7 +443,10 @@ impl<'a> DependencyMapBuilder<'a> {
             let Some(deps) = feature.pypi_dependencies(Some(platform)) else {
                 continue;
             };
-            for name in deps.names() {
+            for (name, specs) in deps.iter() {
+                if !specs.iter().any(|spec| self.resolver.applies(spec)) {
+                    continue;
+                }
                 let name = name.as_normalized().as_dist_info_name().into_owned();
                 let ids: Vec<PackageId> = match self.conda_by_pypi_name.get(&name) {
                     Some(conda_names) => conda_names
@@ -731,8 +748,9 @@ mod tests {
             .unwrap()
             .collect();
         let builder = DependencyMapBuilder::new(&environment, pixi_platform, &pkgs);
-        let dep_map = builder.build();
+        let mut dep_map = builder.build();
         let direct_deps = builder.direct_dependencies(&environment, pixi_platform, &dep_map);
+        builder.add_requested_in(&environment, pixi_platform, &mut dep_map);
         let tree = match invert_pattern {
             Some(pattern) => build_inverted_dependency_tree(
                 &build_reverse_dependency_map(&dep_map),
@@ -836,16 +854,22 @@ packages:
             ),
             @"
         charset-normalizer 3.5.3
+        ├── [feature: 'default']
         └── requests 2.34.2
+            └── [feature: 'default'] (pypi)
 
         pytorch 2.15.0
+        ├── [feature: 'default']
         └── torchmetrics 1.9.0
+            └── [feature: 'default'] (pypi)
 
         pytorch-gpu 2.15.0
         └── torchmetrics 1.9.0  (*)
 
         typing-extensions 4.16.0
+        ├── [feature: 'default']
         └── pydantic 2.13.0
+            └── [feature: 'default'] (pypi)
         "
         );
     }
@@ -902,13 +926,16 @@ packages:
             render_tree(manifest, lock, Some("^(cmake|zstd)$")),
             @"
         cmake 4.5.1
+        └── [feature: 'default']
 
         cmake 4.0.0
+        └── [feature: 'default'] (pypi)
 
         zstd 1.6.0
         └── cmake 4.5.1  (*)
 
         zstd 1.5.7.2
+        └── [feature: 'default'] (pypi)
         "
         );
     }
@@ -984,6 +1011,62 @@ packages:
   purls: []
 "#;
         insta::assert_snapshot!(render_tree(manifest, lock, None), @"└── bzip2 1.0.8");
+    }
+
+    /// A PyPI dependency whose `env-markers` exclude this platform is neither
+    /// direct nor requested, even when another package requires it.
+    #[test]
+    fn pypi_dependency_excluded_by_env_markers_is_not_requested() {
+        let manifest = r#"
+            [workspace]
+            channels = ["conda-forge"]
+            platforms = ["linux-64"]
+
+            [dependencies]
+            python = "3.12.*"
+
+            [pypi-dependencies]
+            pygments = { version = "*", env-markers = "sys_platform == 'win32'" }
+            rich = "*"
+        "#;
+        let lock = r#"
+version: 7
+platforms:
+- name: linux-64
+environments:
+  default:
+    channels:
+    - url: https://conda.anaconda.org/conda-forge/
+    indexes:
+    - https://pypi.org/simple
+    packages:
+      linux-64:
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/python-3.12.12-hd63d673_1_cpython.conda
+      - pypi: https://files.pythonhosted.org/packages/pygments-2.21.0-py3-none-any.whl
+      - pypi: https://files.pythonhosted.org/packages/rich-15.0.0-py3-none-any.whl
+packages:
+- conda: https://conda.anaconda.org/conda-forge/linux-64/python-3.12.12-hd63d673_1_cpython.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  purls: []
+- pypi: https://files.pythonhosted.org/packages/pygments-2.21.0-py3-none-any.whl
+  name: pygments
+  version: 2.21.0
+- pypi: https://files.pythonhosted.org/packages/rich-15.0.0-py3-none-any.whl
+  name: rich
+  version: 15.0.0
+  requires_dist:
+  - pygments>=2.13.0
+"#;
+        insta::assert_snapshot!(render_tree(manifest, lock, Some("^pygments$")), @"
+        pygments 2.21.0
+        └── rich 15.0.0
+            └── [feature: 'default'] (pypi)
+        ");
+        insta::assert_snapshot!(render_tree(manifest, lock, None), @"
+        ├── python 3.12.12
+        └── rich 15.0.0
+            └── pygments 2.21.0
+        ");
     }
 
     #[test]
