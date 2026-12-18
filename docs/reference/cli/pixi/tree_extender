@@ -113,6 +113,7 @@ The inverted tree takes these options:
   A package whose dependents it hides is marked with `(…)`.
 
 Because a low-level package can be reached through billions of paths, the inverted tree stops after 10,000 paths and prints a warning.
+Each package whose dependents were cut off at that point is marked with `(…)`, including matching packages that were not reached.
 
 Use `--json` to get the same tree as JSON, for example for consumption by other tools.
 Each node has the same fields, nested under `dependencies`, or under `required_by` with `--invert`.
@@ -151,7 +152,7 @@ The `dev_sources` field of each node lists these entries.
 Packages that nothing requires are also listed at the top level, so that every package in the environment appears in the tree.
 
 `requested_in` lists the features that request a package directly, each with a `feature` and a `kind`: `run` for conda dependencies, `pypi`, or `dev` with the `source` entry of the `[dev]` table.
-`is_truncated` is `true` when `--depth` hid the packages that depend on it.
+`is_truncated` is `true` when `--depth` or the 10,000-path limit hid some of the packages that depend on it.
 
 !!! warning
     Use `-v` to show which `pypi` packages are not yet parsed correctly. The `extras` and `markers` parsing is still under development.

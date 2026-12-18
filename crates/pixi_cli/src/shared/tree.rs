@@ -112,7 +112,8 @@ pub struct TreeNode {
     pub requested_in: Option<Vec<DirectRequirement>>,
     pub via_extras: Vec<String>,
     pub is_deduplicated: bool,
-    /// Whether `--depth` hid the packages that depend on this one.
+    /// Whether `--depth` or the path limit hid some of the packages that
+    /// depend on this one.
     pub is_truncated: bool,
     #[serde(flatten)]
     pub children: Children,
@@ -428,14 +429,11 @@ pub fn build_inverted_dependency_tree(
         paths: 0,
         is_cut_short: false,
     };
-    let mut roots = Vec::new();
-    for name in root_names {
-        if walk.paths >= MAX_PATHS {
-            walk.is_cut_short = true;
-            break;
-        }
-        roots.push(walk.node(&inverted_dep_map[name], 0));
-    }
+    // Roots past the path limit are still listed, marked as truncated.
+    let roots = root_names
+        .into_iter()
+        .map(|name| walk.node(&inverted_dep_map[name], 0))
+        .collect();
 
     Ok(Tree::Inverted {
         roots,
@@ -468,7 +466,7 @@ impl<'a> InvertedWalk<'a> {
             !self.visited.insert(id.clone())
         };
         let expand = !is_deduplicated && !package.needed_by.is_empty();
-        let is_truncated = expand && level >= self.options.depth;
+        let mut is_truncated = expand && level >= self.options.depth;
 
         let mut children = Vec::new();
         if expand && !is_truncated {
@@ -480,6 +478,7 @@ impl<'a> InvertedWalk<'a> {
                 };
                 if self.paths >= MAX_PATHS {
                     self.is_cut_short = true;
+                    is_truncated = true;
                     break;
                 }
                 children.push(self.node(dependent, level + 1));
@@ -955,7 +954,8 @@ mod tests {
     }
 
     /// Each package matching `x0` is reached through 2^14 paths, of which the
-    /// tree shows the first `MAX_PATHS`.
+    /// tree shows the first `MAX_PATHS`. The packages whose dependents were cut
+    /// off are marked as truncated, including `x0b`, which is never reached.
     #[test]
     fn inverted_tree_stops_after_max_paths() {
         let levels = 14;
@@ -979,7 +979,7 @@ mod tests {
         let tree = build_inverted_dependency_tree(
             &build_reverse_dependency_map(&dep_map),
             &HashSet::new(),
-            "^x0a$",
+            "^x0[ab]$",
             &InvertOptions {
                 no_dedupe: true,
                 ..Default::default()
@@ -1000,8 +1000,18 @@ mod tests {
         else {
             panic!("expected an inverted tree");
         };
+        fn truncated(node: &TreeNode) -> usize {
+            usize::from(node.is_truncated)
+                + node.children.nodes().iter().map(truncated).sum::<usize>()
+        }
         assert!(is_cut_short);
-        assert_eq!(roots.iter().map(leaves).sum::<usize>(), MAX_PATHS);
+        let [x0a, x0b] = roots.as_slice() else {
+            panic!("expected both matching packages");
+        };
+        assert_eq!(leaves(x0a), MAX_PATHS);
+        assert!(truncated(x0a) > 0);
+        assert!(x0b.is_truncated);
+        assert!(x0b.children.nodes().is_empty());
     }
 
     /// Without deduplication, a root that already appeared below an earlier
