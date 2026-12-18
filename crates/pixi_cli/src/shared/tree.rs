@@ -63,8 +63,8 @@ impl Package {
 #[derive(Debug, Serialize)]
 pub struct TreeNode {
     pub name: String,
-    /// `None` if the version is unknown, e.g. because the package isn't part
-    /// of the locked environment.
+    /// `None` for source packages, and for packages that aren't part of the
+    /// locked environment.
     pub version: Option<String>,
     /// `None` if the package isn't part of the locked environment.
     pub kind: Option<PackageSource>,
@@ -484,7 +484,7 @@ fn print_node(
     };
     let version = match (&node.version, node.kind) {
         (Some(version), _) => version.as_str(),
-        (None, Some(_)) => "<unknown>",
+        (None, Some(_)) => "<source>",
         (None, None) => "",
     };
     let version = console::style(version).fg(match node.kind {
