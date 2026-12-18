@@ -112,69 +112,41 @@ fn token(value: &str) -> Authentication {
 }
 
 #[tokio::test]
-async fn saved_logins_are_sent_to_production_only() {
-    for (key, login, expected) in [
-        (
-            "prefix.dev",
-            shared_login(Some(DEFAULT_BASILISK_URL)),
-            "Bearer fixture-pixi-access-token",
-        ),
-        ("*.prefix.dev", token("pfx_fixture"), "Bearer pfx_fixture"),
-        ("prefix.dev", token("pfx_fixture"), "Bearer pfx_fixture"),
-    ] {
-        let entries = [(key, login)];
-        let sent = authorization_sent(
-            DEFAULT_BASILISK_URL,
-            &entries,
-            &[
-                "https://api.basilisk.prefix.dev/v1/querybatch",
-                "https://api.basilisk.prefix.dev:8443/v1/querybatch",
-                "http://api.basilisk.prefix.dev/v1/querybatch",
-                "https://api.basilisk.prefix.dev.evil.example/v1/querybatch",
-                "https://prefix.dev/api",
-                "https://api.osv.dev/v1/querybatch",
-            ],
-        )
-        .await;
-        assert_eq!(
-            sent,
-            [Some(expected.to_string()), None, None, None, None, None],
-            "{key}"
-        );
+async fn the_saved_login_is_sent_to_production_only() {
+    let entries = [("prefix.dev", shared_login(Some(DEFAULT_BASILISK_URL)))];
+    let sent = authorization_sent(
+        DEFAULT_BASILISK_URL,
+        &entries,
+        &[
+            "https://api.basilisk.prefix.dev/v1/querybatch",
+            "https://api.basilisk.prefix.dev:8443/v1/querybatch",
+            "http://api.basilisk.prefix.dev/v1/querybatch",
+            "https://api.basilisk.prefix.dev.evil.example/v1/querybatch",
+            "https://prefix.dev/api",
+            "https://api.osv.dev/v1/querybatch",
+        ],
+    )
+    .await;
+    assert_eq!(
+        sent,
+        [
+            Some("Bearer fixture-pixi-access-token".to_string()),
+            None,
+            None,
+            None,
+            None,
+            None
+        ]
+    );
 
-        // A custom deployment never receives the login.
-        let sent = authorization_sent(
-            "https://audit.example",
-            &entries,
-            &["https://audit.example/v1/querybatch"],
-        )
-        .await;
-        assert_eq!(sent, [None], "{key}");
-    }
-}
-
-#[tokio::test]
-async fn the_oauth_login_for_basilisk_is_preferred_over_a_token() {
-    for (audience, expected) in [
-        (
-            Some(DEFAULT_BASILISK_URL),
-            "Bearer fixture-pixi-access-token",
-        ),
-        // Logins for another audience are skipped.
-        (None, "Bearer pfx_fixture"),
-        (Some("https://prefix.dev"), "Bearer pfx_fixture"),
-    ] {
-        let sent = authorization_sent(
-            DEFAULT_BASILISK_URL,
-            &[
-                ("prefix.dev", shared_login(audience)),
-                ("*.prefix.dev", token("pfx_fixture")),
-            ],
-            &["https://api.basilisk.prefix.dev/v1/querybatch"],
-        )
-        .await;
-        assert_eq!(sent, [Some(expected.to_string())], "audience {audience:?}");
-    }
+    // A custom deployment never receives the login.
+    let sent = authorization_sent(
+        "https://audit.example",
+        &entries,
+        &["https://audit.example/v1/querybatch"],
+    )
+    .await;
+    assert_eq!(sent, [None]);
 }
 
 #[tokio::test]
@@ -182,8 +154,10 @@ async fn unusable_logins_are_not_sent() {
     for (key, login) in [
         ("prefix.dev", shared_login(None)),
         ("prefix.dev", shared_login(Some("https://prefix.dev"))),
-        ("*.prefix.dev", token("")),
-        ("*.prefix.dev", token("line\nbreak")),
+        // Channel tokens, given or exchanged in CI, are not Basilisk
+        // credentials.
+        ("prefix.dev", token("pfx_fixture")),
+        ("*.prefix.dev", token("pfx_fixture")),
         (
             "*.prefix.dev",
             Authentication::CondaToken("fixture".to_string()),

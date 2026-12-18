@@ -386,7 +386,7 @@ pixi auth login prefix.dev
 
 This login needs a browser, so in CI set `PIXI_AUDIT_TOKEN` to a Basilisk token instead: a personal API token (`bsk_…`) or an organization service token (`bsks_…`).
 It takes priority over the saved login.
-Tokens saved with `pixi auth login prefix.dev --token` or `--workload-identity` are for prefix.dev channels. They are sent too, but Basilisk does not accept them yet.
+Tokens saved with `pixi auth login prefix.dev --token` or `--workload-identity` are for prefix.dev channels, so `pixi audit` does not send them.
 
 Credentials are only sent to `https://api.basilisk.prefix.dev`. Redirects are not followed, and a custom `PIXI_AUDIT_BASILISK_URL`, OSV, and the threat feeds never receive them.
 

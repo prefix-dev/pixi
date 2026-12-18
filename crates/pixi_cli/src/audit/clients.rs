@@ -33,10 +33,10 @@ use reqwest_middleware::{ClientBuilder, ClientWithMiddleware, Middleware, Next};
 use reqwest_retry::RetryTransientMiddleware;
 use url::{Origin, Url};
 
-/// The credential keys of a `prefix.dev` login, in order of preference. `pixi
-/// auth login prefix.dev` saves an OAuth login under the host itself, and a
-/// token, given or exchanged in CI, under the wildcard.
-const LOGIN_KEYS: [&str; 2] = ["prefix.dev", "*.prefix.dev"];
+/// The credential key under which `pixi auth login prefix.dev` saves its
+/// OAuth login. Tokens saved with `--token` or `--workload-identity` are for
+/// prefix.dev channels, which Basilisk does not accept, so they are not sent.
+const LOGIN_KEY: &str = "prefix.dev";
 
 /// The clients one audit invocation uses.
 pub(super) struct AuditClients {
@@ -323,40 +323,29 @@ struct SharedLogin {
 }
 
 impl SharedLogin {
-    /// The key of the saved login to send. An OAuth login names its audience,
-    /// so one for another service is not sent. Other tokens do not, and
-    /// Basilisk decides whether it accepts them.
-    fn key(&self) -> Option<&'static str> {
-        let mut problem = None;
-        for key in LOGIN_KEYS {
-            let usable = match self.storage.get(key) {
-                Ok(Some(Authentication::OAuth {
-                    audience,
-                    access_token,
-                    ..
-                })) => {
-                    audience.as_deref() == Some(DEFAULT_BASILISK_URL) && is_bearer(&access_token)
+    /// Whether the saved OAuth login is for Basilisk. One for another
+    /// audience, or a channel token, is not sent.
+    fn available(&self) -> bool {
+        let problem = match self.storage.get(LOGIN_KEY) {
+            Ok(Some(Authentication::OAuth {
+                audience,
+                access_token,
+                ..
+            })) => {
+                if audience.as_deref() == Some(DEFAULT_BASILISK_URL) && is_bearer(&access_token) {
+                    return true;
                 }
-                Ok(Some(Authentication::BearerToken(token))) => is_bearer(&token),
-                Ok(_) => continue,
-                Err(_) => {
-                    problem.get_or_insert("could not read the saved prefix.dev login");
-                    continue;
-                }
-            };
-            if usable {
-                return Some(key);
+                "the saved prefix.dev login is not valid for Basilisk"
             }
-            problem.get_or_insert("the saved prefix.dev login is not valid for Basilisk");
-        }
-        if let Some(problem) = problem
-            && !self.warned.swap(true, Ordering::Relaxed)
-        {
+            Ok(_) => return false,
+            Err(_) => "could not read the saved prefix.dev login",
+        };
+        if !self.warned.swap(true, Ordering::Relaxed) {
             tracing::warn!(
                 "{problem}, so the audit does not use it. Run `pixi auth login prefix.dev` to log in again"
             );
         }
-        None
+        false
     }
 }
 
@@ -376,12 +365,15 @@ impl Middleware for SharedLogin {
         if request.url().origin() != self.origin {
             return next.run(request, extensions).await;
         }
-        let Some(key) = self.key() else {
+        if !self.available() {
             self.sent_without_login.store(true, Ordering::Relaxed);
             return next.run(request, extensions).await;
-        };
+        }
         AuthenticationMiddleware::from_auth_storage(self.storage.clone())
-            .with_credentials_from(url::Host::Domain(key.to_owned()), [self.origin.clone()])
+            .with_credentials_from(
+                url::Host::Domain(LOGIN_KEY.to_owned()),
+                [self.origin.clone()],
+            )
             .handle(request, extensions, next)
             .await
     }
