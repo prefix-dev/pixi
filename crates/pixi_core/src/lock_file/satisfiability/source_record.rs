@@ -12,14 +12,15 @@ use pixi_record::{PinnedBuildSourceSpec, PixiRecord, SourceRecordData};
 use pixi_spec::{BinarySpec, PixiSpec, SourceAnchor, SourceLocationSpec, SpecConversionError};
 use pixi_spec_containers::DependencyMap;
 use rattler_conda_types::{
-    MatchSpec, Matches, NamelessMatchSpec, PackageName, package::RunExportsJson,
+    GenericVirtualPackage, MatchSpec, MatchSpecCondition, Matches, NamelessMatchSpec, PackageName,
+    package::RunExportsJson,
 };
 use std::collections::HashSet;
 
 use super::errors::{BuildOrHostEnv, PlatformUnsat, SourceRunDepKind};
 use super::platform::{
-    VerifySatisfiabilityContext, failed_to_parse_match_spec_unsat,
-    spec_conversion_to_match_spec_error,
+    MatchesMatchspec, VerifySatisfiabilityContext, condition_holds,
+    failed_to_parse_match_spec_unsat, spec_conversion_to_match_spec_error,
 };
 
 /// Render a build source for a diagnostic. Without one, a package builds the
@@ -180,6 +181,7 @@ pub(super) async fn verify_partial_source_record_against_backend(
             build_deps,
             &record.build_packages,
             &[],
+            &platform_setup.virtual_packages,
             &platform_setup.channel_config,
             &source_anchor,
             &pkg_name,
@@ -192,6 +194,7 @@ pub(super) async fn verify_partial_source_record_against_backend(
             host_deps,
             &record.host_packages,
             &record.build_packages,
+            &platform_setup.virtual_packages,
             &platform_setup.channel_config,
             &source_anchor,
             &pkg_name,
@@ -692,13 +695,15 @@ impl<'a> LockedConda<'a> {
     /// Locked partial source records match by name only: their
     /// version/build aren't materialized in the lock file, but they
     /// will be re-evaluated when the solver runs, so accepting them
-    /// here avoids spurious unsat for the deferred case.
+    /// here avoids spurious unsat for the deferred case. Like every
+    /// source record they have no channel, so a spec that requires one
+    /// never matches them.
     fn satisfies_binary(&self, name: &PackageName, spec: &NamelessMatchSpec) -> bool {
         self.records_for(name).iter().any(|r| match r {
             pixi_record::UnresolvedPixiRecord::Binary(b) => spec.matches(b.as_ref()),
             pixi_record::UnresolvedPixiRecord::Source(s) => match &s.data {
-                SourceRecordData::Full(full) => spec.matches(&full.package_record),
-                SourceRecordData::Partial(_) => true,
+                SourceRecordData::Full(full) => spec.matches(full),
+                SourceRecordData::Partial(_) => spec.channel.is_none(),
             },
         })
     }
@@ -727,6 +732,32 @@ impl<'a> LockedConda<'a> {
             .iter()
             .find_map(|r| r.package_record())
     }
+
+    /// Returns `true` when a matchspec `when=` condition is satisfied by
+    /// some locked record or by a virtual package of the platform (e.g.
+    /// `__linux`), mirroring the decision the solver made when it produced
+    /// the lock file. Records match exactly as `Matches<PixiRecord>` would
+    /// match their resolved form. Partial source records carry no
+    /// version/build, so they match by name only, like in
+    /// [`Self::satisfies_binary`]; like every source record they have no
+    /// channel, so a spec that requires one never matches them.
+    fn condition_is_met(
+        &self,
+        condition: &MatchSpecCondition,
+        virtual_packages: &[GenericVirtualPackage],
+    ) -> bool {
+        condition_holds(condition, &|spec| {
+            self.by_name.values().flatten().any(|record| match record {
+                pixi_record::UnresolvedPixiRecord::Binary(b) => spec.matches(b.as_ref()),
+                pixi_record::UnresolvedPixiRecord::Source(s) => match &s.data {
+                    SourceRecordData::Full(full) => spec.matches(full),
+                    SourceRecordData::Partial(_) => {
+                        spec.channel.is_none() && spec.name.matches(s.name())
+                    }
+                },
+            }) || virtual_packages.iter().any(|vpkg| vpkg.matches(spec))
+        })
+    }
 }
 
 /// Verify that every backend-declared dep in `deps` is satisfied by
@@ -741,13 +772,18 @@ impl<'a> LockedConda<'a> {
 ///   verifying host deps, empty when verifying build deps), then
 ///   verify the resolved spec against `locked`.
 ///
+/// Specs whose `when=` condition is not met by `locked` or
+/// `virtual_packages` are skipped: the solver did not install them either.
+///
 /// Returns `Box<PlatformUnsat>` directly so the caller can choose how
 /// to wrap (`CommandDispatcherError::Failed`, or propagated as part of
 /// a larger result).
+#[allow(clippy::too_many_arguments)]
 fn verify_locked_against_backend_specs(
     deps: &pixi_build_types::procedures::conda_outputs::CondaOutputDependencies,
     locked: &[pixi_record::UnresolvedPixiRecord],
     pin_compatible_locked: &[pixi_record::UnresolvedPixiRecord],
+    virtual_packages: &[GenericVirtualPackage],
     channel_config: &rattler_conda_types::ChannelConfig,
     source_anchor: &SourceAnchor,
     package: &PackageName,
@@ -774,6 +810,15 @@ fn verify_locked_against_backend_specs(
         // PlatformUnsat variant for shapes that should never occur in
         // practice (the backend wouldn't have produced them).
         let dep_name = PackageName::new_unchecked(dep.name.as_str().to_string());
+
+        let condition = match &dep.spec {
+            PackageSpec::Binary(binary) => binary.condition.as_ref(),
+            PackageSpec::Source(source) => source.condition.as_ref(),
+            PackageSpec::PinCompatible(_) | PackageSpec::PinSubpackage(_) => None,
+        };
+        if condition.is_some_and(|c| !locked_view.condition_is_met(c, virtual_packages)) {
+            continue;
+        }
 
         match &dep.spec {
             PackageSpec::Binary(binary) => {
@@ -997,7 +1042,8 @@ mod tests {
     use pixi_spec::{SourceAnchor, SourceSpec};
     use rattler_conda_types::ParseStrictness;
     use rattler_conda_types::{
-        ChannelConfig, NoArchType, PackageName, PackageRecord, RepoDataRecord, Subdir, VersionSpec,
+        ChannelConfig, GenericVirtualPackage, MatchSpec, MatchSpecCondition, NoArchType,
+        PackageName, PackageRecord, RepoDataRecord, Subdir, Version, VersionSpec,
         VersionWithSource,
         package::{DistArchiveIdentifier, RunExportsJson},
     };
@@ -1184,6 +1230,7 @@ mod tests {
             &deps,
             &locked,
             &[],
+            &[],
             &CHANNEL_CONFIG,
             &anchor,
             &PackageName::from_str("pkg").unwrap(),
@@ -1211,6 +1258,7 @@ mod tests {
             &deps,
             &locked,
             &[],
+            &[],
             &CHANNEL_CONFIG,
             &anchor,
             &PackageName::from_str("pkg").unwrap(),
@@ -1224,6 +1272,169 @@ mod tests {
             ),
             "expected SourceBuildHostUnsat, got: {err}"
         );
+    }
+
+    /// A backend-declared `libunwind *[when="__linux"]` host dependency.
+    fn linux_only_dep(name: &str) -> NamedSpec<PackageSpec> {
+        NamedSpec {
+            name: SourcePackageName::from(PackageName::from_str(name).expect("valid name")),
+            spec: BinaryPackageSpec {
+                condition: Some(MatchSpecCondition::MatchSpec(Box::new(
+                    MatchSpec::from_str("__linux", rattler_conda_types::ParseStrictness::Strict)
+                        .expect("valid spec"),
+                ))),
+                ..Default::default()
+            }
+            .into(),
+        }
+    }
+
+    /// Regression for <https://github.com/prefix-dev/pixi/issues/7486>: a
+    /// conditional dependency whose condition does not hold on the platform
+    /// was never installed by the solver, so it must not be required.
+    #[test]
+    fn unmet_conditional_backend_spec_is_skipped() {
+        let deps = CondaOutputDependencies {
+            depends: vec![linux_only_dep("libunwind")],
+            constraints: Vec::new(),
+        };
+        let anchor = SourceAnchor::from(SourceSpec::from(PinnedSourceSpec::Path(PinnedPathSpec {
+            path: "./pkg".into(),
+        })));
+        let result = verify_locked_against_backend_specs(
+            &deps,
+            &[],
+            &[],
+            &[],
+            &CHANNEL_CONFIG,
+            &anchor,
+            &PackageName::from_str("pkg").unwrap(),
+            BuildOrHostEnv::Host,
+        );
+        assert!(result.is_ok(), "verification should pass: {result:?}");
+    }
+
+    /// A conditional dependency whose condition holds through a virtual
+    /// package must still be satisfied by the locked records.
+    #[test]
+    fn met_conditional_backend_spec_is_required() {
+        let deps = CondaOutputDependencies {
+            depends: vec![linux_only_dep("libunwind")],
+            constraints: Vec::new(),
+        };
+        let anchor = SourceAnchor::from(SourceSpec::from(PinnedSourceSpec::Path(PinnedPathSpec {
+            path: "./pkg".into(),
+        })));
+        let linux = GenericVirtualPackage {
+            name: PackageName::from_str("__linux").unwrap(),
+            version: Version::from_str("6.5").unwrap(),
+            build_string: rattler_conda_types::package::BuildString::new_unchecked("0"),
+        };
+        let err = verify_locked_against_backend_specs(
+            &deps,
+            &[],
+            &[],
+            std::slice::from_ref(&linux),
+            &CHANNEL_CONFIG,
+            &anchor,
+            &PackageName::from_str("pkg").unwrap(),
+            BuildOrHostEnv::Host,
+        )
+        .expect_err("a met condition must require the dependency");
+        assert!(
+            matches!(
+                *err,
+                super::super::PlatformUnsat::SourceBuildHostUnsat { .. }
+            ),
+            "expected SourceBuildHostUnsat, got: {err}"
+        );
+
+        let locked: Vec<UnresolvedPixiRecord> = vec![UnresolvedPixiRecord::Binary(Arc::new(
+            make_binary_record("libunwind", "1.8.3"),
+        ))];
+        let result = verify_locked_against_backend_specs(
+            &deps,
+            &locked,
+            &[],
+            std::slice::from_ref(&linux),
+            &CHANNEL_CONFIG,
+            &anchor,
+            &PackageName::from_str("pkg").unwrap(),
+            BuildOrHostEnv::Host,
+        );
+        assert!(result.is_ok(), "verification should pass: {result:?}");
+    }
+
+    /// A source record has no channel, so a backend-declared binary spec
+    /// that requires one is not satisfied by a locked source record of the
+    /// same name, whether full or partial.
+    #[test]
+    fn source_record_does_not_satisfy_channel_binary_spec() {
+        let records = vec![
+            UnresolvedPixiRecord::Source(Arc::new(make_full_source_record(
+                "bar",
+                Vec::new(),
+                Vec::new(),
+            ))),
+            UnresolvedPixiRecord::Source(Arc::new(make_partial_source_record(
+                "baz",
+                "./baz",
+                Vec::new(),
+                Vec::new(),
+            ))),
+        ];
+        let view = super::LockedConda::new(&records);
+        let satisfies = |spec: &str| {
+            let spec = MatchSpec::from_str(spec, rattler_conda_types::ParseStrictness::Lenient)
+                .expect("valid spec");
+            let (name, nameless) = spec.into_nameless();
+            let name = name.as_exact().expect("exact name").clone();
+            view.satisfies_binary(&name, &nameless)
+        };
+
+        assert!(satisfies("bar"));
+        assert!(!satisfies("conda-forge::bar"));
+        assert!(satisfies("baz"));
+        assert!(!satisfies("conda-forge::baz"));
+    }
+
+    /// `LockedConda::condition_is_met` matches each record the way
+    /// `Matches<PixiRecord>` matches its resolved form: a binary record
+    /// honours the spec's `url`, and a source record (full or partial) never
+    /// satisfies a spec that requires a channel.
+    #[test]
+    fn condition_matching_mirrors_resolved_record_matching() {
+        let records = vec![
+            UnresolvedPixiRecord::Binary(Arc::new(make_binary_record("foo", "1.0"))),
+            UnresolvedPixiRecord::Source(Arc::new(make_full_source_record(
+                "bar",
+                Vec::new(),
+                Vec::new(),
+            ))),
+            UnresolvedPixiRecord::Source(Arc::new(make_partial_source_record(
+                "baz",
+                "./baz",
+                Vec::new(),
+                Vec::new(),
+            ))),
+        ];
+        let view = super::LockedConda::new(&records);
+        let is_met = |spec: &str| {
+            let spec = MatchSpec::from_str(spec, rattler_conda_types::ParseStrictness::Lenient)
+                .expect("valid spec");
+            view.condition_is_met(&MatchSpecCondition::MatchSpec(Box::new(spec)), &[])
+        };
+
+        assert!(is_met(
+            "foo[url=https://example.com/conda-forge/linux-64/foo-1.0-h0.conda]"
+        ));
+        assert!(!is_met(
+            "foo[url=https://example.com/other/linux-64/foo-1.0-h0.conda]"
+        ));
+        assert!(is_met("bar"));
+        assert!(!is_met("conda-forge::bar"));
+        assert!(is_met("baz"));
+        assert!(!is_met("conda-forge::baz"));
     }
 
     /// Regression: an early version of `LockedConda::satisfies_binary`
@@ -1250,6 +1461,7 @@ mod tests {
         let err = verify_locked_against_backend_specs(
             &deps,
             &locked,
+            &[],
             &[],
             &CHANNEL_CONFIG,
             &anchor,
@@ -1282,6 +1494,7 @@ mod tests {
         let err = verify_locked_against_backend_specs(
             &deps,
             &locked,
+            &[],
             &[],
             &CHANNEL_CONFIG,
             &anchor,
@@ -1348,6 +1561,7 @@ mod tests {
             &host_deps,
             &host_locked,
             &build_locked,
+            &[],
             &CHANNEL_CONFIG,
             &anchor,
             &PackageName::from_str("pkg").unwrap(),
@@ -1390,6 +1604,7 @@ mod tests {
             &host_deps,
             &host_locked,
             &build_locked,
+            &[],
             &CHANNEL_CONFIG,
             &anchor,
             &PackageName::from_str("pkg").unwrap(),
@@ -1434,6 +1649,7 @@ mod tests {
             &host_deps,
             &host_locked,
             &build_locked,
+            &[],
             &CHANNEL_CONFIG,
             &anchor,
             &PackageName::from_str("pkg").unwrap(),
