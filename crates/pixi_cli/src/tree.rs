@@ -2,8 +2,8 @@ use crate::cli_config::{
     LockFileUpdateConfig, NoInstallConfig, ScriptWorkspaceConfig, script_lock_file_usage,
 };
 use crate::shared::tree::{
-    Dependency, DirectRequirement, Package, PackageId, PackageSource, RequirementKind,
-    print_requested_tree,
+    Dependency, DirectRequirement, InvertOptions, Package, PackageId, PackageSource,
+    RequirementKind, print_requested_tree,
 };
 use ahash::HashSet;
 use clap::Parser;
@@ -70,9 +70,29 @@ pub struct Args {
     #[arg(short, long, requires = "regex")]
     pub invert: bool,
 
+    #[clap(flatten)]
+    pub invert_options: InvertArgs,
+
     /// Output the dependency tree as JSON
     #[arg(long)]
     pub json: bool,
+}
+
+/// Options of an inverted tree, shared with `pixi global tree`.
+#[derive(Debug, clap::Args)]
+pub struct InvertArgs {
+    /// Show the packages that depend on a package every time it appears,
+    /// instead of once followed by `(*)`
+    #[arg(long, requires = "invert")]
+    pub no_dedupe: bool,
+}
+
+impl InvertArgs {
+    pub fn options(&self) -> InvertOptions {
+        InvertOptions {
+            no_dedupe: self.no_dedupe,
+        }
+    }
 }
 
 pub async fn execute(args: Args) -> miette::Result<()> {
@@ -155,7 +175,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         &dep_map,
         &direct_deps,
         args.regex.as_deref(),
-        args.invert,
+        args.invert.then(|| args.invert_options.options()).as_ref(),
         args.json,
     )
     .map_err(miette::Report::new)
@@ -756,6 +776,7 @@ mod tests {
                 &build_reverse_dependency_map(&dep_map),
                 &direct_deps,
                 pattern,
+                &InvertOptions::default(),
             ),
             None => build_dependency_tree(&dep_map, &direct_deps, None),
         }
