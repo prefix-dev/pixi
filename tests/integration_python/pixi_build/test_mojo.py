@@ -52,6 +52,61 @@ def _package_index(archive: Path, destination: Path) -> dict[str, Any]:
     return json.loads(destination.joinpath("info", "index.json").read_text())
 
 
+@pytest.mark.skipif(os.name == "nt", reason="The Mojo backend uses a Bash build script")
+@pytest.mark.parametrize("platform_specific", [False, True])
+def test_mojo_source_library(pixi: Path, tmp_pixi_workspace: Path, platform_specific: bool) -> None:
+    workspace = tmp_pixi_workspace
+    src = workspace / "src"
+    (src / "nested").mkdir(parents=True)
+    (src / "__init__.mojo").write_text("def answer() -> Int:\n    return 42\n")
+    (src / "nested" / "module.🔥").write_text("# nested module\n")
+    (src / "ignored.txt").write_text("not a Mojo source")
+    manifest = {
+        "workspace": {
+            "channels": CHANNELS,
+            "platforms": [CURRENT_PLATFORM],
+            "preview": ["pixi-build"],
+        },
+        "package": {
+            "name": PACKAGE_NAME,
+            "version": "1.0.0",
+            "build": {
+                "backend": {"name": "pixi-build-mojo", "version": "*"},
+                "config": {"pkg": {"format": "platform-source"}} if platform_specific else {},
+            },
+            "run-dependencies": {"boltons": "*"},
+        },
+    }
+    (workspace / "pixi.toml").write_text(tomli_w.dumps(manifest))
+    channel = workspace / "channel"
+    verify_cli_command([pixi, "publish", "--target-channel", channel.as_uri()], cwd=workspace)
+    subdir = CURRENT_PLATFORM if platform_specific else "noarch"
+    [archive] = (channel / subdir).glob("*.conda")
+    extracted = workspace / "extracted"
+    index = _package_index(archive, extracted)
+    assert index["subdir"] == subdir
+    assert index["depends"] == ["boltons"]
+    library = extracted / "lib" / "mojo" / PACKAGE_NAME.replace("-", "_")
+    assert sorted(p.relative_to(library).as_posix() for p in library.rglob("*") if p.is_file()) == [
+        "__init__.mojo",
+        "nested/module.🔥",
+    ]
+    if not platform_specific:
+        assert index["noarch"] == "generic"
+        if CURRENT_PLATFORM in ("linux-64", "osx-arm64"):
+            consumer = workspace / "consumer"
+            _write_consumer(consumer, channel, [{"subdir": CURRENT_PLATFORM}])
+            manifest_path = consumer / "pixi.toml"
+            consumer_manifest = tomli.loads(manifest_path.read_text())
+            consumer_manifest["dependencies"]["mojo-compiler"] = "==1.2.0"
+            manifest_path.write_text(tomli_w.dumps(consumer_manifest))
+            (consumer / "main.mojo").write_text(
+                f"from {library.name} import answer\n\ndef main():\n    print(answer())\n"
+            )
+            output = verify_cli_command([pixi, "run", "mojo", "main.mojo"], cwd=consumer)
+            assert output.stdout == "42\n"
+
+
 def _runtime_pin(index: dict[str, Any], name: str, version: str) -> str:
     requirements = [dependency.split() for dependency in index["depends"]]
     exact = [
@@ -163,7 +218,7 @@ def test_mojo_library_pins_compiler(
             "version": "1.0.0",
             "build": {
                 "backend": {"name": "pixi-build-mojo", "version": "*"},
-                "config": {"pkg": {"name": "probe", "path": "src"}},
+                "config": {"pkg": {"name": "probe", "path": "src", "format": "precompiled"}},
             },
             compiler_section: {"mojo-compiler": "==1.2.0"},
         },

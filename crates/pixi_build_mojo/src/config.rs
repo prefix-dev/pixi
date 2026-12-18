@@ -301,10 +301,21 @@ impl MojoBinConfig {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum LibraryFormat {
+    #[default]
+    Source,
+    PlatformSource,
+    Precompiled,
+}
+
 /// Config object for a Mojo package.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub struct MojoPkgConfig {
+    pub format: Option<LibraryFormat>,
+
     /// Name to give the Mojo package (`.mojoc` for current compilers, `.mojopkg` for legacy compilers).
     ///
     /// This will default to the name of the project, any dashes will
@@ -409,6 +420,7 @@ impl MojoPkgConfig {
         };
 
         Ok(Self {
+            format: target_config.format.or(self.format),
             name,
             path,
             extra_args,
@@ -595,6 +607,7 @@ mod tests {
     })]
     #[case::config_with_all_fields(PkgTestCase {
         config: Some(MojoPkgConfig {
+            format: Some(LibraryFormat::Precompiled),
             name: Some("mypackage".to_string()),
             path: Some("custom/path".to_string()),
             extra_args: Some(vec!["-O3".to_string()]),

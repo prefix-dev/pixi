@@ -1,6 +1,7 @@
 {# - Set up common variables -#}
 {%- set library_prefix = "$PREFIX" -%}
 
+{% if bins or (pkg and pkg.format == "precompiled") %}
 # Match pin_compatible's host-first compiler selection.
 MOJO_COMPILER=mojo
 if [[ -x "{{ library_prefix }}/bin/mojo" ]]; then
@@ -13,6 +14,7 @@ fi
 MODULAR_MOJO_MAX_LINKER_DRIVER="$(command -v "$CC")"
 export MODULAR_MOJO_MAX_LINKER_DRIVER
 export MODULAR_CACHE_DIR="$SRC_DIR/.mojo-cache"
+{% endif %}
 {% endif %}
 
 {#- Build any binaries -#}
@@ -50,7 +52,21 @@ esac
 {% endif %}
 
 {#- Build pkg -#}
-{% if pkg %}
+{% if pkg and pkg.format != "precompiled" %}
+source_dir={{ pkg.path | quote_literal }}
+destination="$PREFIX/lib/mojo/"{{ pkg.name | quote_literal }}
+find "${source_dir%/}/" \( -name .pixi -o -name .git \) -prune -o \
+    -type f \( -name '*.mojo' -o -name '*.🔥' \) -exec sh -ec '
+        root=$1 dest=$2
+        shift 2
+        for file do
+            relative=${file#"$root"/}
+            target=$dest/$relative
+            mkdir -p "${target%/*}"
+            cp "$file" "$target"
+        done
+    ' sh "${source_dir%/}" "$destination" {} +
+{% elif pkg %}
 # Mojo v1.0 renamed `mojo package` to `mojo precompile`; probe which subcommand the installed compiler supports
 if "$MOJO_COMPILER" precompile --help >/dev/null 2>&1; then
     MOJO_PKG_CMD=precompile
