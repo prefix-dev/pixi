@@ -359,7 +359,7 @@ impl<'a> DependencyMapBuilder<'a> {
             .combined_dependencies(Some(platform))
             .names()
             .map(|p| PackageId {
-                name: p.as_source().to_string(),
+                name: p.as_normalized().to_string(),
                 source: PackageSource::Conda,
             })
             .collect::<HashSet<_>>();
@@ -950,6 +950,36 @@ packages:
         └── pytorch 2.15.0
             └── libtorch 2.15.0
         ");
+    }
+
+    /// A conda manifest dependency spelled with uppercase letters is direct.
+    #[test]
+    fn conda_dependency_with_uppercase_name_is_direct() {
+        let manifest = r#"
+            [workspace]
+            channels = ["conda-forge"]
+            platforms = ["linux-64"]
+
+            [dependencies]
+            BZip2 = "*"
+        "#;
+        let lock = r#"
+version: 7
+platforms:
+- name: linux-64
+environments:
+  default:
+    channels:
+    - url: https://conda.anaconda.org/conda-forge/
+    packages:
+      linux-64:
+      - conda: https://conda.anaconda.org/conda-forge/linux-64/bzip2-1.0.8-hda65f42_8.conda
+packages:
+- conda: https://conda.anaconda.org/conda-forge/linux-64/bzip2-1.0.8-hda65f42_8.conda
+  sha256: c8ecd41f15993ddc8a41612403f7df7506aa23993064beb29bcba9403eb853cf
+  purls: []
+"#;
+        insta::assert_snapshot!(render_tree(manifest, lock, None), @"└── bzip2 1.0.8");
     }
 
     #[test]
