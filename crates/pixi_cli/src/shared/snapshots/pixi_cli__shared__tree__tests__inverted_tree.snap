@@ -10,6 +10,7 @@ b 1.0
     ├── [feature: 'default']
     └── c 1.0 
         ├── [feature: 'default'] (dev: mypkg)
+        ├── [feature: 'default'] (dev: otherpkg)
         ├── a 1.0  (*)
         ├── b 1.0  (*)
         └── d 1.0 
@@ -66,6 +67,11 @@ c 1.0  (*)
                 "feature": "default",
                 "kind": "dev",
                 "source": "mypkg"
+              },
+              {
+                "feature": "default",
+                "kind": "dev",
+                "source": "otherpkg"
               }
             ],
             "via_extras": [],
@@ -143,6 +149,11 @@ c 1.0  (*)
         "feature": "default",
         "kind": "dev",
         "source": "mypkg"
+      },
+      {
+        "feature": "default",
+        "kind": "dev",
+        "source": "otherpkg"
       }
     ],
     "via_extras": [],

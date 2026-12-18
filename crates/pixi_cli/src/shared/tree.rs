@@ -699,12 +699,16 @@ mod tests {
             })
             .unwrap()
             .requested_in = vec![request("default", RequirementKind::Pypi)];
-        dep_map.get_mut(&conda_id("c")).unwrap().requested_in = vec![request(
-            "default",
-            RequirementKind::Dev {
-                source: "mypkg".into(),
-            },
-        )];
+        let dev = |source: &str| {
+            request(
+                "default",
+                RequirementKind::Dev {
+                    source: source.into(),
+                },
+            )
+        };
+        dep_map.get_mut(&conda_id("c")).unwrap().requested_in = vec![dev("mypkg"), dev("otherpkg")];
+        dep_map.get_mut(&conda_id("e")).unwrap().requested_in = vec![dev("mypkg")];
         (dep_map, direct_deps)
     }
 
@@ -798,6 +802,7 @@ mod tests {
         insta::assert_snapshot!(render_text(&tree), @r"
         c 1.0
         ├── [feature: 'default'] (dev: mypkg)
+        ├── [feature: 'default'] (dev: otherpkg)
         ├── a 1.0
         │   ├── [feature: 'default']
         │   └── c 1.0  (*)

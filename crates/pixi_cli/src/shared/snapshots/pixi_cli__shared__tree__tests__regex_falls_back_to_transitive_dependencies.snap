@@ -24,6 +24,11 @@ expression: render(&tree)
         "feature": "default",
         "kind": "dev",
         "source": "mypkg"
+      },
+      {
+        "feature": "default",
+        "kind": "dev",
+        "source": "otherpkg"
       }
     ],
     "via_extras": [],
@@ -77,6 +82,11 @@ expression: render(&tree)
                     "feature": "default",
                     "kind": "dev",
                     "source": "mypkg"
+                  },
+                  {
+                    "feature": "default",
+                    "kind": "dev",
+                    "source": "otherpkg"
                   }
                 ],
                 "via_extras": [],
@@ -99,6 +109,11 @@ expression: render(&tree)
                 "feature": "default",
                 "kind": "dev",
                 "source": "mypkg"
+              },
+              {
+                "feature": "default",
+                "kind": "dev",
+                "source": "otherpkg"
               }
             ],
             "via_extras": [],
