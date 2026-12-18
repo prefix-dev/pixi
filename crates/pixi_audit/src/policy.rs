@@ -139,22 +139,17 @@ impl Policy {
         !self.warn_only.contains(&vuln_match.package.ecosystem)
     }
 
-    /// Whether a vulnerability with this threat data meets the threshold.
-    fn severe(&self, percentile: Option<f64>, known_exploited: bool) -> bool {
-        known_exploited || percentile.is_some_and(|p| self.fail_on_percentile.is_met_by(p))
-    }
-
     /// Whether `vuln_match` fails the audit through any CVE no ignore rule
     /// covers.
     pub fn fails_match(&self, vuln_match: &Match) -> bool {
-        self.eligible(vuln_match)
-            && (vuln_match
-                .kev
-                .iter()
-                .any(|entry| !vuln_match.ignores_cve(&entry.cve))
-                || vuln_match.epss.iter().any(|score| {
-                    !vuln_match.ignores_cve(&score.cve)
-                        && self.fail_on_percentile.is_met_by(score.percentile)
+        self.fails_for(vuln_match, |cve| !vuln_match.ignores_cve(cve))
+    }
+
+    fn fails_for(&self, m: &Match, applies: impl Fn(&str) -> bool) -> bool {
+        self.eligible(m)
+            && (m.kev.iter().any(|entry| applies(&entry.cve))
+                || m.epss.iter().any(|score| {
+                    applies(&score.cve) && self.fail_on_percentile.is_met_by(score.percentile)
                 }))
     }
 
@@ -171,13 +166,18 @@ impl Policy {
     /// Evaluate this vulnerability for one of its active package entries.
     /// A match may name several CVEs with different threat data.
     pub fn fails_entry(&self, vulnerability: &Vulnerability<'_>, active: &Match) -> bool {
-        self.eligible(active)
-            && self.severe(vulnerability.percentile(), vulnerability.known_exploited())
+        // Basilisk and the PyPI feeds can have different snapshots for the
+        // same CVE. A warning-only or accepted entry must not fail another.
+        self.fails_for(active, |cve| {
+            cve.eq_ignore_ascii_case(vulnerability.id.as_str())
+        })
     }
 
     /// Whether the percentile of `vulnerability` is at or above the threshold.
     pub fn meets_threshold(&self, vulnerability: &Vulnerability<'_>) -> bool {
-        self.severe(vulnerability.percentile(), false)
+        vulnerability
+            .percentile()
+            .is_some_and(|p| self.fail_on_percentile.is_met_by(p))
     }
 
     pub fn evaluate(&self, report: &AuditReport) -> Evaluation {
@@ -187,7 +187,11 @@ impl Policy {
             if !vulnerability.active.iter().any(|m| self.eligible(m)) {
                 continue;
             }
-            needs_threat_data |= vulnerability.id.is_cve();
+            needs_threat_data |= vulnerability.id.is_cve()
+                && vulnerability
+                    .active
+                    .iter()
+                    .any(|m| m.package.ecosystem == PackageEcosystem::Pypi && self.eligible(m));
             if self.fails(&vulnerability) {
                 evaluation.failing += 1;
             } else if vulnerability.epss.is_none() {

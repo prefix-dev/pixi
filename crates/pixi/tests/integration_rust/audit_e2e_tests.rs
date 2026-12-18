@@ -202,7 +202,7 @@ fn answer(table: &HashMap<String, Vec<String>>, queries: &[OsvQuery]) -> BatchRe
                         .into_iter()
                         .flatten()
                         .map(|id| VulnRef {
-                            id: id.clone(),
+                            id: format!("CVE-{id}"),
                             modified: None,
                         })
                         .collect(),
@@ -232,7 +232,7 @@ fn lookup_phased(first: Vulnerable<'_>, later: Vulnerable<'_>) -> QueryHandler {
 
 /// Database and threat feeds on one server.
 async fn services(query: QueryHandler, documents: Vec<OsvVulnerability>) -> Url {
-    spawn(database(query, documents).merge(threat_feeds())).await
+    spawn(database(query, documents)).await
 }
 
 // ---------------------------------------------------------------------------
@@ -253,12 +253,14 @@ fn advisory_document(
         .as_object_mut()
         .unwrap()
         .extend(affected.as_object().unwrap().clone());
-    // Each advisory names its own CVE, so the threat feeds score it.
-    let cve = format!("CVE-{id}");
-    let aliases: Vec<&str> = aliases.iter().copied().chain([cve.as_str()]).collect();
+    let aliases: Vec<&str> = aliases.iter().copied().chain([id]).collect();
     serde_json::from_value(serde_json::json!({
-        "id": id,
+        "id": format!("CVE-{id}"),
         "aliases": aliases,
+        "database_specific": {"basilisk": {"priority_signals": {
+            "epss": {"score": 0.5, "percentile": 0.95, "score_date": "2026-11-26"},
+            "kev": null
+        }}},
         "summary": format!("{id} in {package}"),
         "severity": [{"type": "CVSS_V3", "score": severity}],
         "affected": [entry],
@@ -1061,8 +1063,7 @@ async fn failing_vulnerability_lookups_fail_the_audit_and_the_fix() {
 async fn custom_endpoints_receive_no_credentials() {
     let workspace = workspace("[dependencies]\nopenssl = \"*\"\n", &["openssl=3.1.0"]).await;
     lock_with(&workspace, &[]).await;
-    let mut document = fixed_in("BSLK-SSL", "openssl", None);
-    document.aliases = vec!["CVE-2026-0001".to_string()];
+    let document = fixed_in("BSLK-SSL", "openssl", None);
 
     let basilisk_log = RequestLog::default();
     let others_log = RequestLog::default();
@@ -1093,25 +1094,15 @@ async fn custom_endpoints_receive_no_credentials() {
         .iter()
         .map(|seen| seen.path.as_str())
         .collect();
-    assert_eq!(paths, ["/v1/querybatch", "/v1/vulns/BSLK-SSL"]);
+    assert_eq!(paths, ["/v1/querybatch", "/v1/vulns/CVE-BSLK-SSL"]);
     for request in &basilisk_requests {
         assert_eq!(request.authorization, None, "{request:?}");
     }
 
-    let others_requests = others_log.lock().unwrap().clone();
     assert!(
-        others_requests.iter().any(|seen| seen.path == "/kev.json"),
-        "{others_requests:?}"
+        others_log.lock().unwrap().is_empty(),
+        "a conda-only audit must only contact Basilisk"
     );
-    assert!(
-        others_requests
-            .iter()
-            .any(|seen| seen.path == "/data/v1/epss"),
-        "{others_requests:?}"
-    );
-    for request in &others_requests {
-        assert_eq!(request.authorization, None, "{request:?}");
-    }
 }
 
 #[tokio::test]

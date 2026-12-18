@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::str::FromStr;
 
 use futures::{StreamExt, TryStreamExt};
-use threat_feeds::{EpssClient, EpssScore, KevClient, KevEntry};
+use threat_feeds::{EpssClient, EpssScore, KevCatalog, KevClient};
 
 use matches::MatchGroups;
 
@@ -211,12 +211,12 @@ async fn fetch_documents(
 /// Audits `packages` against the vulnerability databases, applying the
 /// `ignore` rules (vulnerability ids or aliases match case-insensitively;
 /// permanent rules win over until-fixed ones), and attaches EPSS and KEV data
-/// from Basilisk and the fallback feeds in `threat` to every vulnerability match.
+/// from Basilisk for conda-forge and `threat` for PyPI.
 ///
 /// A failed vulnerability lookup aborts the audit without a partial report.
 /// Threat-feed failures are recorded in [`ThreatDataStatus`]; the policy
 /// decides whether the missing data leaves the audit incomplete. The threat
-/// feeds are only consulted when a match has a CVE.
+/// feeds are only consulted when a PyPI match has a CVE.
 pub async fn audit(
     client: &BasiliskClient,
     osv_client: &OsvDevClient,
@@ -325,68 +325,48 @@ fn assemble_report(
     Ok(report)
 }
 
-async fn load_kev_entries(
-    client: Option<&KevClient>,
-    cves: &BTreeSet<String>,
-    entries: &mut HashMap<String, KevEntry>,
-    date: Option<String>,
-) -> ThreatSourceStatus {
-    // A missing entry isn't proof of non-membership. CISA only serves
-    // the whole catalog, even for one missing CVE.
-    if entries.len() == cves.len() {
-        return ThreatSourceStatus::Loaded { date };
-    }
+async fn load_kev_catalog(client: Option<&KevClient>) -> (ThreatSourceStatus, KevCatalog) {
     let Some(client) = client else {
-        return ThreatSourceStatus::Disabled;
+        return (ThreatSourceStatus::Disabled, KevCatalog::default());
     };
     match client.catalog().await {
         Ok(catalog) => {
             let date = catalog.date_released().map(str::to_string);
-            for cve in cves {
-                if let Some(entry) = catalog.get(cve) {
-                    entries.insert(cve.clone(), entry.clone());
-                }
-            }
-            ThreatSourceStatus::Loaded { date }
+            (ThreatSourceStatus::Loaded { date }, catalog)
         }
-        Err(err) => ThreatSourceStatus::Failed {
-            error: error_chain(&err),
-        },
+        Err(err) => (
+            ThreatSourceStatus::Failed {
+                error: error_chain(&err),
+            },
+            KevCatalog::default(),
+        ),
     }
 }
 
 async fn load_epss_scores(
     client: Option<&EpssClient>,
-    cves: &BTreeSet<String>,
-    scores: &mut HashMap<String, EpssScore>,
-) -> ThreatSourceStatus {
-    let missing: Vec<_> = cves
-        .iter()
-        .filter(|id| !scores.contains_key(*id))
-        .cloned()
-        .collect();
-    if !missing.is_empty() {
-        let Some(client) = client else {
-            return ThreatSourceStatus::Disabled;
-        };
-        let fetched = match client.scores(&missing).await {
-            Ok(scores) => scores,
-            Err(err) => {
-                return ThreatSourceStatus::Failed {
-                    error: error_chain(&err),
-                };
-            }
-        };
-        for score in fetched {
-            if (0.0..=1.0).contains(&score.percentile) {
-                scores
-                    .entry(score.cve.to_ascii_uppercase())
-                    .or_insert(score);
-            }
+    cves: &[String],
+) -> (ThreatSourceStatus, HashMap<String, EpssScore>) {
+    let Some(client) = client else {
+        return (ThreatSourceStatus::Disabled, HashMap::new());
+    };
+    match client.scores(cves).await {
+        Ok(scores) => {
+            let date = scores.first().map(|score| score.date.clone());
+            // A percentile outside 0-1 is no score at all.
+            let by_cve = scores
+                .into_iter()
+                .filter(|score| (0.0..=1.0).contains(&score.percentile))
+                .map(|score| (score.cve.to_ascii_uppercase(), score))
+                .collect();
+            (ThreatSourceStatus::Loaded { date }, by_cve)
         }
-    }
-    ThreatSourceStatus::Loaded {
-        date: scores.values().map(|score| &score.date).min().cloned(),
+        Err(err) => (
+            ThreatSourceStatus::Failed {
+                error: error_chain(&err),
+            },
+            HashMap::new(),
+        ),
     }
 }
 
@@ -398,20 +378,23 @@ async fn attach_threat_data(
     documents: &HashMap<(Database, String), OsvVulnerability>,
     threat: ThreatSources<'_>,
 ) -> ThreatDataStatus {
-    let cves: BTreeSet<String> = report
-        .matches
-        .iter()
-        .chain(&report.ignored)
-        .flat_map(Match::cve_ids)
-        .collect();
-    if cves.is_empty() {
+    let mut pypi = BTreeSet::new();
+    let mut conda = BTreeSet::new();
+    for m in report.matches.iter().chain(&report.ignored) {
+        match m.package.ecosystem {
+            PackageEcosystem::Pypi => pypi.extend(m.cve_ids()),
+            PackageEcosystem::CondaForge => conda.extend(m.cve_ids()),
+            PackageEcosystem::Other(_) => (),
+        }
+    }
+    if conda.is_empty() && pypi.is_empty() {
         return ThreatDataStatus {
             epss: ThreatSourceStatus::Skipped,
             kev: ThreatSourceStatus::Skipped,
         };
     }
-    let mut epss_scores = HashMap::new();
-    let mut kev_entries = HashMap::new();
+    let mut conda_scores = HashMap::new();
+    let mut entries = Vec::new();
     let mut catalog_date = None;
     for ((database, _), doc) in documents {
         if *database != Database::Basilisk || doc.withdrawn.is_some() {
@@ -421,26 +404,63 @@ async fn attach_threat_data(
             continue;
         };
         let cve = doc.id.to_ascii_uppercase();
-        if !cves.contains(&cve) {
+        if !conda.contains(&cve) {
             continue;
         }
         if let Some(score) = epss_score(&cve, signals) {
-            epss_scores.insert(cve.clone(), score);
+            conda_scores.insert(cve.clone(), score);
         }
         if let Some((date, entry)) = kev_entry(&cve, signals) {
             if catalog_date.as_ref().is_none_or(|old| &date < old) {
                 catalog_date = Some(date);
             }
-            kev_entries.insert(cve, entry);
+            entries.push(entry);
         }
     }
-    let (epss, kev) = futures::future::join(
-        load_epss_scores(threat.epss, &cves, &mut epss_scores),
-        load_kev_entries(threat.kev, &cves, &mut kev_entries, catalog_date),
+    let conda_kev = KevCatalog::from_entries(catalog_date, entries);
+    // Missing signals on a Basilisk advisory are authoritative. Only OSV
+    // findings need direct feed lookups, even in a mixed workspace.
+    attach_signals(
+        report,
+        PackageEcosystem::CondaForge,
+        &conda_scores,
+        &conda_kev,
+    );
+    if pypi.is_empty() {
+        let date = conda_scores
+            .values()
+            .map(|score| &score.date)
+            .min()
+            .cloned();
+        return ThreatDataStatus {
+            epss: ThreatSourceStatus::Loaded { date },
+            kev: ThreatSourceStatus::Loaded {
+                date: conda_kev.date_released().map(str::to_owned),
+            },
+        };
+    }
+    let ids = pypi.into_iter().collect::<Vec<_>>();
+    let ((epss, scores), (kev, catalog)) = futures::future::join(
+        load_epss_scores(threat.epss, &ids),
+        load_kev_catalog(threat.kev),
     )
     .await;
+    attach_signals(report, PackageEcosystem::Pypi, &scores, &catalog);
+    ThreatDataStatus { epss, kev }
+}
 
-    for vuln_match in report.matches.iter_mut().chain(report.ignored.iter_mut()) {
+fn attach_signals(
+    report: &mut AuditReport,
+    ecosystem: PackageEcosystem,
+    epss_scores: &HashMap<String, EpssScore>,
+    kev: &KevCatalog,
+) {
+    for vuln_match in report
+        .matches
+        .iter_mut()
+        .chain(&mut report.ignored)
+        .filter(|m| m.package.ecosystem == ecosystem)
+    {
         let cves = vuln_match.cve_ids();
         vuln_match.epss = cves
             .iter()
@@ -448,7 +468,7 @@ async fn attach_threat_data(
             .collect();
         vuln_match.kev = cves
             .iter()
-            .filter_map(|cve| kev_entries.get(cve).cloned())
+            .filter_map(|cve| kev.get(cve).cloned())
             .collect();
         vuln_match.risk = RiskScore::compute(
             vuln_match.severity,
@@ -457,7 +477,6 @@ async fn attach_threat_data(
             &vuln_match.kev,
         );
     }
-    ThreatDataStatus { epss, kev }
 }
 
 /// The error and every cause below it, joined for a one-line status.

@@ -112,7 +112,7 @@ fn unscored_vulnerabilities_warn_unless_known_exploited() {
 #[test]
 fn missing_threat_data_leaves_the_audit_incomplete_only_when_needed() {
     let policy = Policy::default();
-    let mut failed = report(vec![vuln_match(conda_name("a"), "CVE-1")]);
+    let mut failed = report(vec![vuln_match(pypi_name("a"), "CVE-1")]);
     failed.threat_data.epss = ThreatSourceStatus::Failed {
         error: "boom".to_string(),
     };
@@ -128,10 +128,13 @@ fn missing_threat_data_leaves_the_audit_incomplete_only_when_needed() {
     failed.matches = vec![];
     assert!(policy.evaluate(&failed).passes());
     let warn_only = Policy {
-        warn_only: vec![PackageEcosystem::CondaForge],
+        warn_only: vec![PackageEcosystem::Pypi],
         ..Policy::default()
     };
-    failed.matches = vec![vuln_match(conda_name("a"), "CVE-1")];
+    failed.matches = vec![
+        vuln_match(conda_name("a"), "CVE-1"),
+        vuln_match(pypi_name("b"), "CVE-2"),
+    ];
     assert!(warn_only.evaluate(&failed).passes());
 }
 
@@ -144,6 +147,10 @@ fn warning_only_ecosystems_and_ignored_scopes_never_fail() {
     let mut pypi = vuln_match(pypi_name("requests"), "CVE-1");
     pypi.epss = vec![epss_score("CVE-1", 0.99)];
     assert!(policy.evaluate(&report(vec![pypi.clone()])).passes());
+    let mixed = report(vec![scored("openssl", "CVE-1", 0.4), pypi.clone()]);
+    assert_eq!(mixed.vulnerabilities()[0].percentile(), Some(0.99));
+    assert!(policy.evaluate(&mixed).passes());
+    assert!(!Policy::default().evaluate(&mixed).passes());
 
     // The same CVE in a conda-forge package fails, even though its PyPI
     // scope only warns.

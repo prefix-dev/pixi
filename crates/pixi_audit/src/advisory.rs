@@ -27,7 +27,7 @@ fn basilisk_block(database_specific: Option<&serde_json::Value>) -> Option<&serd
 }
 
 /// Basilisk joins both feeds on the document's canonical CVE, not its aliases.
-/// Decode each signal independently so an invalid one falls back to its feed.
+/// Decode the signals independently so an invalid one doesn't hide the other.
 pub(crate) fn priority_signals(doc: &OsvVulnerability) -> Option<&serde_json::Value> {
     basilisk_block(doc.database_specific.as_ref())?.get("priority_signals")
 }

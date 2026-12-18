@@ -106,13 +106,26 @@ async fn audit_services(
     scored_audit_services(vulnerable, advisories, Some(0.95)).await
 }
 
-/// Like [`audit_services`], with every CVE at `percentile`, or no EPSS
-/// service at all.
+/// Like [`audit_services`], with a chosen Basilisk score or no score.
 async fn scored_audit_services(
     vulnerable: &[(&str, &[&str])],
-    advisories: Vec<OsvVulnerability>,
+    mut advisories: Vec<OsvVulnerability>,
     percentile: Option<f64>,
 ) -> AuditServices {
+    // Basilisk uses the CVE as the canonical ID when one exists.
+    let mut canonical = HashMap::new();
+    for doc in &mut advisories {
+        if let Some(cve) = doc.aliases.first_mut() {
+            canonical.insert(doc.id.clone(), cve.clone());
+            std::mem::swap(&mut doc.id, cve);
+            if let Some(percentile) = percentile {
+                doc.database_specific = Some(serde_json::json!({"basilisk": {"priority_signals": {
+                    "epss": {"score": 0.5, "percentile": percentile, "score_date": "2026-11-26"},
+                    "kev": null
+                }}}));
+            }
+        }
+    }
     let vulnerable: HashMap<String, Vec<String>> = vulnerable
         .iter()
         .map(|(package, ids)| {
@@ -142,7 +155,7 @@ async fn scored_audit_services(
                                 .into_iter()
                                 .flatten()
                                 .map(|id| VulnRef {
-                                    id: id.clone(),
+                                    id: canonical.get(id).unwrap_or(id).clone(),
                                     modified: None,
                                 })
                                 .collect(),
@@ -154,14 +167,8 @@ async fn scored_audit_services(
         },
         advisories,
     );
-    let mut app = osv.merge(pixi_audit_test_support::kev_router(
-        serde_json::json!({"vulnerabilities": []}),
-    ));
-    if let Some(percentile) = percentile {
-        app = app.merge(pixi_audit_test_support::uniform_epss_router(percentile));
-    }
     AuditServices {
-        url: spawn(app).await,
+        url: spawn(osv).await,
         requests,
     }
 }
@@ -310,8 +317,7 @@ async fn audit_reports_without_writing_solving_or_installing() {
         .expect("the percentile is below the threshold"),
         std::process::ExitCode::SUCCESS
     );
-    // Unscored vulnerabilities only warn, but missing scores leave the
-    // audit incomplete.
+    // Missing Basilisk scores only warn, with or without a CVE.
     let unscored = audit_services(
         &[("openssl==3.1.0", &["BSLK-NOCVE"])],
         vec![{
@@ -333,12 +339,11 @@ async fn audit_reports_without_writing_solving_or_installing() {
         None,
     )
     .await;
-    let err = audit(&workspace.pixi, &feedless.url, &["--json"])
-        .await
-        .expect_err("the EPSS feed is missing");
     assert_eq!(
-        err.to_string(),
-        "the audit is incomplete because EPSS scores could not be loaded"
+        audit(&workspace.pixi, &feedless.url, &["--json"])
+            .await
+            .unwrap(),
+        std::process::ExitCode::SUCCESS
     );
     assert_eq!(snapshot(&workspace.pixi), before);
     let err = audit(

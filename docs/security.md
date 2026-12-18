@@ -326,7 +326,9 @@ Only packages whose public identity is known are audited: conda packages from co
 Other channels, private mirrors and indexes, and Git or path dependencies are listed as not audited. They do not fail the audit, but they are not known to be safe either.
 
 Every vulnerability lookup must succeed, including fetching each referenced advisory; otherwise the audit fails instead of reporting a partial result. Withdrawn advisories are skipped. Offline, the vulnerability databases cannot be queried, so an audit of packages that need a lookup fails without contacting the network.
-Pixi uses EPSS scores and CISA KEV entries included in Basilisk advisories. It queries FIRST only for CVEs without a usable score. If any CVE lacks a KEV entry, Pixi checks the full CISA catalog because a missing entry alone does not confirm that the CVE is absent.
+For conda-forge, Pixi uses only Basilisk. A missing EPSS score is shown as `Unknown`, and a missing KEV entry means Basilisk does not report known exploitation.
+Only PyPI findings with a CVE trigger direct requests to FIRST for EPSS scores and to CISA for the KEV catalog.
+If the same CVE has different scores in the two sources, the report shows the higher percentile. Pixi checks the policy against each package's own source.
 If a required lookup fails, the report shows what is available, names the missing feed, and the audit fails as incomplete.
 A passing audit means the policy passes against the available advisory data, not that the packages are free of unknown vulnerabilities.
 

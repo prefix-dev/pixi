@@ -1232,7 +1232,7 @@ fn enriched_document() -> serde_json::Value {
 #[tokio::test]
 async fn basilisk_signals_do_not_need_external_feeds() {
     let base = spawn_mock_serving(enriched_document()).await;
-    // Both fallback endpoints would return 404.
+    // Both feed endpoints would return 404.
     let (epss, kev) = threat_clients(&base);
     let report = super::audit(
         &test_client(base),
@@ -1267,23 +1267,25 @@ async fn basilisk_signals_do_not_need_external_feeds() {
 }
 
 #[tokio::test]
-async fn only_missing_cves_are_sent_to_first_and_a_failed_catalog_keeps_known_entries() {
+async fn only_pypi_cves_are_sent_to_first_and_a_failed_catalog_keeps_basilisk_entries() {
     let mut doc = enriched_document();
     doc["aliases"] = serde_json::json!(["CVE-2026-7777"]);
     let base = spawn_mock_serving(doc).await;
+    let mut python = vuln_doc();
+    python["aliases"] = serde_json::json!(["CVE-2026-1234", "CVE-2026-9999"]);
     let feeds = spawn(Router::new().route("/data/v1/epss", get(
         |axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>| async move {
-            assert_eq!(params["cve"], "CVE-2026-7777");
+            assert_eq!(params["cve"], "CVE-2026-1234,CVE-2026-9999");
             Json(serde_json::json!({"data": [{
-                "cve": "CVE-2026-7777", "epss": "0.1", "percentile": "0.95", "date": "2026-09-02"
+                "cve": "CVE-2026-1234", "epss": "0.1", "percentile": "0.95", "date": "2026-09-02"
             }]}))
         }
     ))).await;
     let (epss, kev) = threat_clients(&feeds);
     let report = super::audit(
         &test_client(base),
-        &clean_osv_client().await,
-        packages(),
+        &test_osv_client(spawn_mock_serving(python).await),
+        vec![packages().remove(0), pypi_openssl()],
         &[],
         ThreatSources {
             epss: Some(&epss),
@@ -1292,8 +1294,20 @@ async fn only_missing_cves_are_sent_to_first_and_a_failed_catalog_keeps_known_en
     )
     .await
     .unwrap();
-    let m = &report.matches[0];
-    assert_eq!(m.epss.len(), 2);
+    let m = report
+        .matches
+        .iter()
+        .find(|m| m.package.ecosystem == PackageEcosystem::CondaForge)
+        .unwrap();
+    assert_eq!(m.epss.len(), 1);
+    assert_eq!(m.epss[0].percentile, 0.75);
+    let python = report
+        .matches
+        .iter()
+        .find(|m| m.package.ecosystem == PackageEcosystem::Pypi)
+        .unwrap();
+    assert_eq!(python.epss[0].percentile, 0.95);
+    assert!(python.kev.is_empty());
     assert_eq!(m.kev.len(), 1);
     assert_eq!(m.kev[0].cve, "CVE-2026-1234");
     assert!(matches!(
@@ -1303,7 +1317,7 @@ async fn only_missing_cves_are_sent_to_first_and_a_failed_catalog_keeps_known_en
 }
 
 #[tokio::test]
-async fn unusable_basilisk_signals_fall_back_to_the_feeds() {
+async fn missing_basilisk_signals_stay_unknown_even_when_the_feeds_have_data() {
     let mut doc = enriched_document();
     let signals = &mut doc["database_specific"]["basilisk"]["priority_signals"];
     signals["epss"]["percentile"] = serde_json::json!(1.1);
@@ -1321,8 +1335,18 @@ async fn unusable_basilisk_signals_fall_back_to_the_feeds() {
     )
     .await
     .unwrap();
-    assert_eq!(report.matches[0].epss[0].percentile, 0.9);
-    assert_eq!(report.matches[0].kev[0].cve, "CVE-2026-1234");
+    assert!(report.matches[0].epss.is_empty());
+    assert!(report.matches[0].kev.is_empty());
+    assert!(crate::Policy::default().evaluate(&report).passes());
+}
+
+fn pypi_openssl() -> AuditPackage {
+    AuditPackage {
+        name: pypi_name("openssl"),
+        version: Some("3.1.0".to_string()),
+        ecosystem: PackageEcosystem::Pypi,
+        environments: vec!["default".to_string()],
+    }
 }
 
 #[tokio::test]
@@ -1333,10 +1357,16 @@ async fn threat_data_is_attached_to_match_and_ranks_them() {
         epss: Some(&epss_client),
         kev: Some(&kev_client),
     };
-    let osv_client = clean_osv_client().await;
-    let report = super::audit(&test_client(base), &osv_client, packages(), &[], threat)
-        .await
-        .unwrap();
+    let osv_client = test_osv_client(spawn_mock().await);
+    let report = super::audit(
+        &test_client(base),
+        &osv_client,
+        vec![pypi_openssl()],
+        &[],
+        threat,
+    )
+    .await
+    .unwrap();
 
     assert_eq!(
         report.threat_data,
@@ -1375,9 +1405,15 @@ async fn threat_data_is_attached_to_match_and_ranks_them() {
         IgnoreMode::Permanent,
     )];
     let base = spawn_mock().await;
-    let report = super::audit(&test_client(base), &osv_client, packages(), &rules, threat)
-        .await
-        .unwrap();
+    let report = super::audit(
+        &test_client(base),
+        &osv_client,
+        vec![pypi_openssl()],
+        &rules,
+        threat,
+    )
+    .await
+    .unwrap();
     assert_eq!(report.ignored[0].epss.len(), 1);
     assert_eq!(report.ignored[0].kev.len(), 1);
 }
@@ -1391,10 +1427,16 @@ async fn unreachable_threat_sources_degrade_to_a_status() {
         epss: Some(&epss_client),
         kev: Some(&kev_client),
     };
-    let osv_client = clean_osv_client().await;
-    let report = super::audit(&test_client(base), &osv_client, packages(), &[], threat)
-        .await
-        .unwrap();
+    let osv_client = test_osv_client(spawn_mock().await);
+    let report = super::audit(
+        &test_client(base),
+        &osv_client,
+        vec![pypi_openssl()],
+        &[],
+        threat,
+    )
+    .await
+    .unwrap();
 
     assert_eq!(report.matches.len(), 1);
     let vuln_match = &report.matches[0];
@@ -1443,7 +1485,7 @@ async fn vulnerabilities_are_ordered_by_known_exploitation_then_percentile() {
             get(
                 |axum::extract::Path(id): axum::extract::Path<String>| async move {
                     if id == "BSLK-1" {
-                        Json(vuln_doc())
+                        Json(enriched_document())
                     } else {
                         Json(vuln_doc_nofix())
                     }
@@ -1464,7 +1506,7 @@ async fn vulnerabilities_are_ordered_by_known_exploitation_then_percentile() {
     // Matches are ordered by package and id; vulnerabilities by priority,
     // so the KEV-listed CVE leads and the unscored one follows.
     let ids: Vec<&str> = report.matches.iter().map(|m| m.id.as_str()).collect();
-    assert_eq!(ids, ["BSLK-1", "BSLK-NOFIX"]);
+    assert_eq!(ids, ["BSLK-NOFIX", "CVE-2026-1234"]);
     let vulnerabilities: Vec<String> = report
         .vulnerabilities()
         .iter()

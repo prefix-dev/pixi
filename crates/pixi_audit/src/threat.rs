@@ -99,7 +99,7 @@ fn severity_midpoint(severity: SeverityRating) -> f64 {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum ThreatSourceStatus {
-    /// No fallback client was configured for missing data.
+    /// No client was configured for this PyPI threat feed.
     #[default]
     Disabled,
     /// The source was fetched; `date` is the data's publication date when
@@ -110,8 +110,7 @@ pub enum ThreatSourceStatus {
     },
     /// No match has a CVE, so the source was not consulted.
     Skipped,
-    /// The fallback failed. Matches keep any data supplied by Basilisk,
-    /// but an audit that needs the source is incomplete.
+    /// A PyPI feed failed. Conda-forge matches keep their Basilisk data.
     Failed { error: String },
 }
 
@@ -122,7 +121,7 @@ pub struct ThreatDataStatus {
     pub kev: ThreatSourceStatus,
 }
 
-/// Clients for threat data not already included in Basilisk advisories.
+/// Threat-data clients for PyPI findings. Conda-forge uses Basilisk only.
 #[derive(Default, Clone, Copy)]
 pub struct ThreatSources<'a> {
     pub epss: Option<&'a EpssClient>,
