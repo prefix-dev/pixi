@@ -188,7 +188,7 @@ class TestCondaEnv:
                 import_file_path,
             ],
             ExitCode.FAILURE,
-            stderr_contains="Missing name: provide --feature or --environment, or set `name:`",
+            stderr_contains="missing environment name",
         )
 
         # Providing a feature name succeeds
@@ -636,7 +636,7 @@ cowpy==1.1.4
                 "--format=pypi-txt",
             ],
             ExitCode.FAILURE,
-            stderr_contains="Missing name: provide --feature or --environment",
+            stderr_contains="missing environment name",
         )
 
         # Providing a feature name succeeds
