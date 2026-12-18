@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -238,6 +239,145 @@ def test_same_size_recipe_edit_triggers_rebuild(pixi: Path, simple_workspace: Wo
     simple_workspace.recipe_path.write_text(edited)
 
     install(pixi, simple_workspace, expect_build=True)
+
+
+def prefix_changes_record(workspace: Workspace) -> Path:
+    """The record of what the last build of the workspace's only package
+    wrote into its build and host prefixes."""
+    (record,) = workspace.workspace_dir.joinpath(".pixi", "bld").glob("*/*/prefix-changes.json")
+    return record
+
+
+def assert_build_only_added_files(workspace: Workspace) -> None:
+    """The last build left the installed files of its prefixes alone, so
+    the next build removes the files it added instead of recreating the
+    prefixes. A build that changes an installed file makes every build
+    recreate them, which does not fail any build but makes each one slower."""
+    record = json.loads(prefix_changes_record(workspace).read_text())
+    assert record["state"] == "added", record
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(CURRENT_PLATFORM.startswith("win"), reason="the build script is a bash script")
+def test_rebuild_does_not_see_files_of_previous_build(
+    pixi: Path, simple_workspace: Workspace
+) -> None:
+    """The build directory, and with it the host prefix, is reused when a
+    package is rebuilt. The host prefix must still hold only the host
+    dependencies, not the files the previous build installed into it: these
+    would shadow the files of the new build and end up in its package."""
+    name = simple_workspace.recipe["package"]["name"]
+    share = f"$PREFIX/share/{name}"
+
+    def build_script(file_name: str) -> list[str]:
+        return [
+            f'if [ -e "{share}" ]; then echo "stale files in the host prefix"; exit 1; fi',
+            f'mkdir -p "{share}"',
+            f'echo built > "{share}/{file_name}"',
+        ]
+
+    simple_workspace.recipe["build"] = {"script": build_script("first.txt")}
+    simple_workspace.write_files()
+    install(pixi, simple_workspace, expect_build=True)
+    assert_build_only_added_files(simple_workspace)
+
+    simple_workspace.recipe["build"] = {"script": build_script("second.txt")}
+    simple_workspace.write_files()
+    install(pixi, simple_workspace, expect_build=True)
+    assert_build_only_added_files(simple_workspace)
+
+    installed = simple_workspace.workspace_dir.joinpath(".pixi", "envs", "default", "share", name)
+    assert sorted(path.name for path in installed.iterdir()) == ["second.txt"]
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(CURRENT_PLATFORM.startswith("win"), reason="the build script is a bash script")
+def test_rebuild_resets_host_prefix_of_untracked_build_directory(
+    pixi: Path, simple_workspace: Workspace
+) -> None:
+    """A build directory last used by a pixi version that did not record
+    what its builds wrote into the prefixes may hold stale files in its host
+    prefix. Its prefixes are recreated, with their packages installed again,
+    before the next build."""
+    name = simple_workspace.recipe["package"]["name"]
+    stray = f"$PREFIX/share/{name}/stray.txt"
+    installed = "$PREFIX/ssl/cacert.pem"
+
+    def build_script(file_name: str) -> list[str]:
+        return [
+            f'if [ -e "{stray}" ]; then echo "stale files in the host prefix"; exit 1; fi',
+            f'if [ ! -e "{installed}" ]; then echo "host dependency not installed"; exit 1; fi',
+            f'mkdir -p "$PREFIX/share/{name}"',
+            f'echo built > "$PREFIX/share/{name}/{file_name}"',
+        ]
+
+    simple_workspace.recipe["requirements"] = {"host": ["ca-certificates"]}
+    simple_workspace.recipe["build"] = {"script": build_script("first.txt")}
+    simple_workspace.write_files()
+    install(pixi, simple_workspace, expect_build=True)
+    # With a host dependency installed, which the build must leave alone.
+    assert_build_only_added_files(simple_workspace)
+
+    # Turn the build directory into one of an older pixi: no record of what
+    # the build did, and a file of an earlier build in the host prefix.
+    record = prefix_changes_record(simple_workspace)
+    work_dir = record.parent
+    record.unlink()
+    (host_prefix,) = (
+        path
+        for path in work_dir.iterdir()
+        if path.name.startswith("host") and path.joinpath("conda-meta").is_dir()
+    )
+    host_prefix.joinpath("share", name).mkdir(parents=True, exist_ok=True)
+    host_prefix.joinpath("share", name, "stray.txt").write_text("stale")
+
+    simple_workspace.recipe["build"] = {"script": build_script("second.txt")}
+    simple_workspace.write_files()
+    install(pixi, simple_workspace, expect_build=True)
+
+    share = simple_workspace.workspace_dir.joinpath(".pixi", "envs", "default", "share", name)
+    assert sorted(path.name for path in share.iterdir()) == ["second.txt"]
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(CURRENT_PLATFORM.startswith("win"), reason="the build script is a bash script")
+def test_rebuild_recreates_prefixes_after_build_removed_installed_file(
+    pixi: Path, simple_workspace: Workspace
+) -> None:
+    """A build that removes a file of a host dependency cannot be undone by
+    removing what it added: the prefixes are installed again before the next
+    build, with a warning naming the file."""
+    name = simple_workspace.recipe["package"]["name"]
+    installed = "$PREFIX/ssl/cacert.pem"
+
+    def build_script(file_name: str) -> list[str]:
+        return [
+            f'if [ ! -e "{installed}" ]; then echo "host dependency not installed"; exit 1; fi',
+            f'rm "{installed}"',
+            f'mkdir -p "$PREFIX/share/{name}"',
+            f'echo built > "$PREFIX/share/{name}/{file_name}"',
+        ]
+
+    simple_workspace.recipe["requirements"] = {"host": ["ca-certificates"]}
+    simple_workspace.recipe["build"] = {"script": build_script("first.txt")}
+    simple_workspace.write_files()
+    install(pixi, simple_workspace, expect_build=True)
+    record = json.loads(prefix_changes_record(simple_workspace).read_text())
+    assert record["state"] == "changed", record
+    assert Path(record["path"]) == Path("ssl", "cacert.pem"), record
+
+    simple_workspace.recipe["build"] = {"script": build_script("second.txt")}
+    simple_workspace.write_files()
+    verify_cli_command(
+        [pixi, "install", "-v", "--manifest-path", simple_workspace.workspace_dir],
+        stderr_contains=[
+            BUILD_RUNNING_STRING,
+            "changed or removed 'ssl/cacert.pem', which was installed in the host prefix",
+        ],
+    )
+
+    share = simple_workspace.workspace_dir.joinpath(".pixi", "envs", "default", "share", name)
+    assert sorted(path.name for path in share.iterdir()) == ["second.txt"]
 
 
 @pytest.mark.slow
