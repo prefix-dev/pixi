@@ -29,6 +29,8 @@ pixi tree [OPTIONS] [REGEX]
 - <a id="arg---depth" href="#arg---depth">`--depth (-d) <DEPTH>`</a>
 :  The most levels of dependents shown below a matching package
 <br>**default**: `255`
+- <a id="arg---all" href="#arg---all">`--all (-a)`</a>
+:  Show the tree for every environment on each of its locked platforms, printing identical trees once
 - <a id="arg---json" href="#arg---json">`--json`</a>
 :  Output the dependency tree as JSON
 

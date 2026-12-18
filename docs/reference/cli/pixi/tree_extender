@@ -113,6 +113,19 @@ The inverted tree takes these options:
 - `--depth` (`-d`) limits how many levels of dependents are shown below a matching package, 255 by default.
   A package whose dependents it hides is marked with `(…)`.
 
+With `--all`, the tree is shown for every environment on each of its locked platforms, or only on `--platform`.
+Identical trees are printed once, below a header that lists the environments and platforms they belong to, and environments without a matching package are left out.
+`--all` works with and without `--invert`, but not yet with `--json`.
+
+```shell
+➜ pixi tree --all -i dummy-c
+Environments: default (linux-64, osx-arm64), test (linux-64, osx-arm64)
+
+dummy-c 0.1.0
+└── dummy-a 0.1.0
+    └── [default] run
+```
+
 Use `--json` to get the same tree as JSON, for example for consumption by other tools.
 Each node has the same fields, nested under `dependencies`, or under `required_by` with `--invert`.
 A package whose subtree was already shown earlier has `is_deduplicated` set to `true` and no children, like the `(*)` marker above.

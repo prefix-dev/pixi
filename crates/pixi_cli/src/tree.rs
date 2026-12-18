@@ -3,26 +3,36 @@ use crate::cli_config::{
 };
 use crate::shared::tree::{
     Dependency, DirectRequirement, InvertOptions, Package, PackageId, PackageSource,
-    RequirementKind, print_requested_tree,
+    RequirementKind, TreeError, build_requested_tree, print_requested_tree, print_tree,
+    warn_cut_short, write_or_exit,
 };
 use ahash::HashSet;
 use clap::Parser;
 use console::Color;
 use fancy_display::FancyDisplay;
+use indexmap::IndexMap;
+use itertools::Itertools;
 use pep508_rs::{ExtraName, MarkerEnvironment, Requirement};
 use pixi_command_dispatcher::CommandDispatcher;
+use pixi_core::Workspace;
 use pixi_core::lock_file::{
     PypiPackageIdentifier, UpdateLockFileOptions, resolve_environment_dev_dependencies,
     resolve_lock_platform_for,
 };
 use pixi_core::workspace::Environment;
-use pixi_core::workspace::platform_selection::{PrefixPolicy, resolve_operational_platform};
-use pixi_manifest::{FeaturesExt, HasFeaturesIter, PixiPlatform, PixiPlatformName, SpecType};
+use pixi_core::workspace::platform_selection::{
+    PrefixPolicy, explicit_platform, resolve_operational_platform,
+};
+use pixi_manifest::{
+    FeaturesExt, HasFeaturesIter, HasWorkspaceManifest, PixiPlatform, PixiPlatformName, SpecType,
+};
 use pixi_uv_conversions::to_marker_environment;
 use pypi_modifiers::pypi_marker_env::determine_marker_environment;
 use rattler_conda_types::PackageName;
+use rattler_lock::LockFile;
 use rattler_lock::{LockedPackage, PypiPackageData};
 use std::collections::HashMap;
+use std::io::Write;
 
 /// Show a tree of workspace dependencies
 #[derive(Debug, Parser)]
@@ -72,6 +82,11 @@ pub struct Args {
     #[clap(flatten)]
     pub invert_options: InvertArgs,
 
+    /// Show the tree for every environment on each of its locked platforms,
+    /// printing identical trees once
+    #[arg(short, long, conflicts_with_all = ["environment", "json"])]
+    pub all: bool,
+
     /// Output the dependency tree as JSON
     #[arg(long)]
     pub json: bool,
@@ -113,7 +128,12 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         .locate()
         .await?;
 
-    let environment = workspace.environment_from_name_or_env_var(args.environment)?;
+    // `--all` conflicts with `--environment`.
+    let environment = if args.all {
+        None
+    } else {
+        Some(workspace.environment_from_name_or_env_var(args.environment)?)
+    };
 
     let lock_file_usage = script_lock_file_usage(
         args.lock_file_update_config.lock_file_usage()?,
@@ -141,6 +161,19 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let lock_file = lock_file_data.into_lock_file();
     drop(clear_progress);
 
+    let invert = args.invert.then(|| args.invert_options.options());
+    let Some(environment) = environment else {
+        return print_all_environments(
+            &workspace,
+            &lock_file,
+            &command_dispatcher,
+            args.platform.as_ref(),
+            args.regex.as_deref(),
+            invert.as_ref(),
+        )
+        .await;
+    };
+
     // An explicit platform must be one of the environment's platforms.
     if args.platform.is_none() && environment.installed_resolved_platform().is_none() {
         workspace
@@ -154,19 +187,8 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         PrefixPolicy::Reuse,
     )?;
     let platform = selection.platform();
-    let locked_deps = lock_file
-        .environment(environment.name().as_str())
-        .and_then(|env| {
-            let p = resolve_lock_platform_for(&lock_file, platform)?;
-            env.packages(p).map(Vec::from_iter)
-        })
-        .unwrap_or_default();
-
-    let builder = DependencyMapBuilder::new(&environment, platform, &locked_deps);
-    let mut dep_map = builder.build();
-    let direct_deps = builder.direct_dependencies(&environment, platform, &dep_map);
-    builder.add_requested_in(&environment, platform, &mut dep_map);
-    add_dev_sources(&environment, platform, &command_dispatcher, &mut dep_map).await;
+    let (dep_map, direct_deps) =
+        dependency_map(&environment, platform, &lock_file, &command_dispatcher).await;
 
     if !environment.is_default() {
         eprintln!("Environment: {}", environment.name().fancy_display());
@@ -179,10 +201,112 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         &dep_map,
         &direct_deps,
         args.regex.as_deref(),
-        args.invert.then(|| args.invert_options.options()).as_ref(),
+        invert.as_ref(),
         args.json,
     )
     .map_err(miette::Report::new)
+}
+
+/// Builds the dependency map and the direct dependencies of `environment` on
+/// `platform` from the lock file.
+async fn dependency_map(
+    environment: &Environment<'_>,
+    platform: &PixiPlatform,
+    lock_file: &LockFile,
+    command_dispatcher: &CommandDispatcher,
+) -> (HashMap<PackageId, Package>, HashSet<PackageId>) {
+    let locked_deps = lock_file
+        .environment(environment.name().as_str())
+        .and_then(|env| {
+            let p = resolve_lock_platform_for(lock_file, platform)?;
+            env.packages(p).map(Vec::from_iter)
+        })
+        .unwrap_or_default();
+
+    let builder = DependencyMapBuilder::new(environment, platform, &locked_deps);
+    let mut dep_map = builder.build();
+    let direct_deps = builder.direct_dependencies(environment, platform, &dep_map);
+    builder.add_requested_in(environment, platform, &mut dep_map);
+    add_dev_sources(environment, platform, command_dispatcher, &mut dep_map).await;
+    (dep_map, direct_deps)
+}
+
+/// Prints the tree of every environment on each of its locked platforms, or
+/// only on `platform`. Identical trees are printed once, below a header that
+/// lists the environments and platforms they belong to. Environments without
+/// a package matching `regex` are left out.
+async fn print_all_environments(
+    workspace: &Workspace,
+    lock_file: &LockFile,
+    command_dispatcher: &CommandDispatcher,
+    platform: Option<&PixiPlatformName>,
+    regex: Option<&str>,
+    invert: Option<&InvertOptions>,
+) -> miette::Result<()> {
+    // The rendered trees, each with the environments and platforms it
+    // belongs to, in workspace order.
+    let mut groups: IndexMap<Vec<u8>, IndexMap<String, Vec<String>>> = IndexMap::new();
+    let mut is_cut_short = false;
+    for environment in workspace.environments() {
+        let platforms = environment.platforms();
+        let locked = lock_file.environment(environment.name().as_str());
+        for candidate in &environment.workspace_manifest().workspace.platforms {
+            let is_selected = platforms.contains(candidate.name())
+                && platform.is_none_or(|name| {
+                    explicit_platform(&environment, name)
+                        .is_ok_and(|selected| selected.name() == candidate.name())
+                })
+                && locked.is_some_and(|env| {
+                    resolve_lock_platform_for(lock_file, candidate)
+                        .is_some_and(|p| env.packages(p).is_some())
+                });
+            if !is_selected {
+                continue;
+            }
+            let (dep_map, direct_deps) =
+                dependency_map(&environment, candidate, lock_file, command_dispatcher).await;
+            let tree = match build_requested_tree(&dep_map, &direct_deps, regex, invert) {
+                Ok(tree) => tree,
+                Err(TreeError::NoMatch(_)) => continue,
+                Err(err) => return Err(err.into()),
+            };
+            is_cut_short |= tree.is_cut_short();
+            let mut text = Vec::new();
+            print_tree(&mut text, &tree).map_err(TreeError::Write)?;
+            groups
+                .entry(text)
+                .or_default()
+                .entry(environment.name().to_string())
+                .or_default()
+                .push(candidate.name().to_string());
+        }
+    }
+
+    if groups.is_empty()
+        && let Some(regex) = regex
+    {
+        return Err(TreeError::NoMatch(regex.to_string()).into());
+    }
+
+    let mut handle = std::io::stdout().lock();
+    for (index, (text, environments)) in groups.iter().enumerate() {
+        let header = environments
+            .iter()
+            .map(|(environment, platforms)| format!("{environment} ({})", platforms.join(", ")))
+            .join(", ");
+        let separator = if index == 0 { "" } else { "\n" };
+        write_or_exit(writeln!(
+            handle,
+            "{separator}{}",
+            console::style(format!("Environments: {header}")).bold()
+        ))
+        .and_then(|()| write_or_exit(handle.write_all(text)))
+        .map_err(TreeError::Write)?;
+    }
+    if is_cut_short {
+        warn_cut_short();
+    }
+    Ok(())
 }
 
 /// Per-package activated PyPI extras, propagated transitively from the
@@ -669,10 +793,7 @@ mod tests {
         Tree, build_dependency_tree, build_inverted_dependency_tree, build_reverse_dependency_map,
         print_tree, print_tree_json,
     };
-    use pixi_core::Workspace;
-    use pixi_manifest::HasWorkspaceManifest as _;
     use rattler_conda_types::Subdir;
-    use rattler_lock::LockFile;
 
     /// Build the tree of the PyPI subset of an example workspace.
     fn build_pypi_tree(manifest: &std::path::Path, platform: Subdir) -> Tree {
