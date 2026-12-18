@@ -124,7 +124,7 @@ impl AuditIgnoreRule {
             _ => {}
         }
         for version in [&self.version, &self.up_to_version].into_iter().flatten() {
-            let conda = || rattler_conda_types::Version::from_str(version).is_ok();
+            let conda = || version.parse::<rattler_conda_types::Version>().is_ok();
             let pypi = || pep440_rs::Version::from_str(version).is_ok();
             let valid = match self.ecosystem {
                 Some(AuditEcosystem::CondaForge) => conda(),

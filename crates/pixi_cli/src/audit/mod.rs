@@ -38,7 +38,7 @@ use render::{
 ///
 /// Exits with 1 when a vulnerability fails the policy, or when the audit is
 /// incomplete or cannot run. See
-/// https://pixi.sh/latest/security/#auditing-for-vulnerabilities for
+/// <https://pixi.sh/latest/security/#auditing-for-vulnerabilities> for
 /// how to read and act on the report.
 #[derive(Debug, Parser)]
 pub struct Args {
