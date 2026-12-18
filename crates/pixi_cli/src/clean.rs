@@ -6,10 +6,10 @@ use pixi_consts::consts;
 use pixi_core::Workspace;
 use pixi_core::WorkspaceLocatorError;
 use pixi_core::host::HostDetection;
-use pixi_core::workspace::WorkspaceRegistry;
-use pixi_manifest::EnvironmentName;
+use pixi_core::workspace::{WorkspaceRegistry, WorkspaceRegistryError};
 use pixi_manifest::PixiPlatform;
 use pixi_manifest::platform::host::host_subdir;
+use pixi_manifest::{EnvironmentName, ParseEnvironmentNameError};
 use pixi_path::AbsPathBuf;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -20,7 +20,7 @@ use fancy_display::FancyDisplay;
 use fs_err::tokio as tokio_fs;
 use human_bytes::human_bytes;
 use indicatif::ProgressBar;
-use miette::IntoDiagnostic;
+use pixi_config::{CacheDirError, ConfigError};
 use pixi_progress::{global_multi_progress, long_running_progress_style};
 use std::path::Path;
 use std::str::FromStr;
@@ -121,7 +121,46 @@ pub struct CacheArgs {
     // pub unused: bool,
 }
 
+/// An error from `pixi clean`.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum CleanCommandError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    LocateWorkspace(#[from] WorkspaceLocatorError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Config(#[from] ConfigError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    EnvironmentName(#[from] ParseEnvironmentNameError),
+
+    #[error("unknown environment '{environment}' in '{manifest}'")]
+    UnknownEnvironment {
+        environment: EnvironmentName,
+        manifest: String,
+    },
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    CacheDir(#[from] CacheDirError),
+
+    #[error("failed to ask for confirmation")]
+    Confirm(#[source] dialoguer::Error),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    WorkspaceRegistry(#[from] WorkspaceRegistryError),
+}
+
 pub async fn execute(args: Args) -> miette::Result<()> {
+    Box::pin(execute_inner(args))
+        .await
+        .map_err(miette::Report::new)
+}
+
+async fn execute_inner(args: Args) -> Result<(), CleanCommandError> {
     if let Some(Command::Cache(cache_args)) = args.command {
         // Resolve the cache config from the workspace when one is available so
         // workspace-level `[cache.*]` overrides are honored, falling back to
@@ -163,26 +202,26 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         .map(|n| EnvironmentName::from_str(n.as_str()))
         .transpose()?
         .map(|n| {
-            workspace.environment(&n).ok_or_else(|| {
-                miette::miette!(
-                    "unknown environment '{n}' in {}",
-                    workspace.workspace.provenance.path.display()
-                )
-            })
+            workspace
+                .environment(&n)
+                .ok_or_else(|| CleanCommandError::UnknownEnvironment {
+                    manifest: workspace.workspace.provenance.path.display().to_string(),
+                    environment: n.clone(),
+                })
         })
         .transpose()?;
 
     let mut total_removed: u64 = 0;
     if let Some(explicit_env) = explicit_environment {
         if args.activation_cache {
-            total_removed += remove_file(explicit_env.activation_cache_file_path(), true).await?;
+            total_removed += remove_file(explicit_env.activation_cache_file_path(), true).await;
             tracing::info!(
                 "Only removing activation cache for explicit environment '{}'",
                 explicit_env.name().fancy_display()
             );
         } else {
-            total_removed += remove_folder_with_progress(explicit_env.dir(), true).await?;
-            total_removed += remove_file(explicit_env.activation_cache_file_path(), false).await?;
+            total_removed += remove_folder_with_progress(explicit_env.dir(), true).await;
+            total_removed += remove_file(explicit_env.activation_cache_file_path(), false).await;
             tracing::info!(
                 "Skipping removal of task cache and solve group environments for explicit environment '{}'",
                 explicit_env.name().fancy_display()
@@ -193,28 +232,28 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         // the default .pixi location and the effective (possibly detached) location
         // so leftover artifacts are removed regardless of config changes.
         total_removed +=
-            remove_folder_with_progress(workspace.default_environments_dir(), false).await?;
+            remove_folder_with_progress(workspace.default_environments_dir(), false).await;
         total_removed +=
             remove_folder_with_progress(workspace.default_solve_group_environments_dir(), false)
-                .await?;
-        total_removed += remove_folder_with_progress(workspace.environments_dir(), false).await?;
+                .await;
+        total_removed += remove_folder_with_progress(workspace.environments_dir(), false).await;
         total_removed +=
-            remove_folder_with_progress(workspace.solve_group_environments_dir(), false).await?;
-        total_removed += remove_folder_with_progress(workspace.task_cache_folder(), false).await?;
+            remove_folder_with_progress(workspace.solve_group_environments_dir(), false).await;
+        total_removed += remove_folder_with_progress(workspace.task_cache_folder(), false).await;
         total_removed +=
-            remove_folder_with_progress(workspace.activation_env_cache_folder(), false).await?;
+            remove_folder_with_progress(workspace.activation_env_cache_folder(), false).await;
         for dir in workspace_build_cache_dirs(&workspace) {
-            total_removed += remove_folder_with_progress(dir, false).await?;
+            total_removed += remove_folder_with_progress(dir, false).await;
         }
         prune_workspace_registry().await?;
     } else {
         if args.activation_cache {
             total_removed +=
-                remove_folder_with_progress(workspace.activation_env_cache_folder(), true).await?;
+                remove_folder_with_progress(workspace.activation_env_cache_folder(), true).await;
         }
         if args.build {
             for dir in workspace_build_cache_dirs(&workspace) {
-                total_removed += remove_folder_with_progress(dir, false).await?;
+                total_removed += remove_folder_with_progress(dir, false).await;
             }
             eprintln!(
                 "{}When issues persist, you can remove all build related global cache with: {}",
@@ -231,7 +270,10 @@ pub async fn execute(args: Args) -> miette::Result<()> {
 }
 
 /// Clean the pixi cache folders.
-async fn clean_cache(args: CacheArgs, config: &pixi_config::Config) -> miette::Result<()> {
+async fn clean_cache(
+    args: CacheArgs,
+    config: &pixi_config::Config,
+) -> Result<(), CleanCommandError> {
     let cache_dir = pixi_config::get_cache_dir()?;
     let mut dirs = vec![];
 
@@ -292,7 +334,7 @@ async fn clean_cache(args: CacheArgs, config: &pixi_config::Config) -> miette::R
     if dirs.is_empty() && (args.assume_yes || dialoguer::Confirm::new()
                 .with_prompt("No cache types specified using the flags.\nDo you really want to remove all cache directories from your machine?")
                 .interact_opt()
-                .into_diagnostic()?
+                .map_err(CleanCommandError::Confirm)?
                 .unwrap_or(false))
             {
                 dirs.push(cache_dir);
@@ -305,14 +347,14 @@ async fn clean_cache(args: CacheArgs, config: &pixi_config::Config) -> miette::R
 
     let mut total_removed: u64 = 0;
     for dir in dirs {
-        total_removed += remove_folder_with_progress(dir, true).await?;
+        total_removed += remove_folder_with_progress(dir, true).await;
     }
     print_total_removed(total_removed);
     Ok(())
 }
 
 /// Clean disassociated workspaces from the workspace registry
-async fn prune_workspace_registry() -> miette::Result<()> {
+async fn prune_workspace_registry() -> Result<(), WorkspaceRegistryError> {
     let mut workspace_registry = WorkspaceRegistry::load()?;
     let removed_workspaces = workspace_registry.prune().await?;
 
@@ -326,10 +368,7 @@ async fn prune_workspace_registry() -> miette::Result<()> {
     Ok(())
 }
 
-async fn remove_folder_with_progress(
-    folder: PathBuf,
-    warning_non_existent: bool,
-) -> miette::Result<u64> {
+async fn remove_folder_with_progress(folder: PathBuf, warning_non_existent: bool) -> u64 {
     if !folder.exists() {
         if warning_non_existent {
             eprintln!(
@@ -338,7 +377,7 @@ async fn remove_folder_with_progress(
                 folder
             );
         }
-        return Ok(0);
+        return 0;
     }
     let pb = global_multi_progress().add(ProgressBar::new_spinner());
     pb.enable_steady_tick(Duration::from_millis(100));
@@ -364,7 +403,7 @@ async fn remove_folder_with_progress(
                 folder.display(),
                 human_bytes(size as f64)
             ));
-            Ok(size)
+            size
         }
         Err((size, e)) => {
             pb.finish_with_message(format!(
@@ -373,7 +412,7 @@ async fn remove_folder_with_progress(
                 folder.display(),
                 e
             ));
-            Ok(size)
+            size
         }
     }
 }
@@ -460,7 +499,7 @@ fn workspace_build_cache_dirs(workspace: &Workspace) -> Vec<PathBuf> {
     ]
 }
 
-async fn remove_file(file: PathBuf, warning_non_existent: bool) -> miette::Result<u64> {
+async fn remove_file(file: PathBuf, warning_non_existent: bool) -> u64 {
     if !file.exists() {
         if warning_non_existent {
             eprintln!(
@@ -468,7 +507,7 @@ async fn remove_file(file: PathBuf, warning_non_existent: bool) -> miette::Resul
                 console::style(format!("File {:?} was not found.", file)).yellow()
             );
         }
-        return Ok(0);
+        return 0;
     }
 
     let size = fs_err::metadata(&file).map(|m| m.len()).unwrap_or(0);
@@ -477,7 +516,7 @@ async fn remove_file(file: PathBuf, warning_non_existent: bool) -> miette::Resul
     let result = tokio_fs::remove_file(&file).await;
     if let Err(e) = result {
         tracing::info!("Failed to remove file {:?}: {}", file, e);
-        Ok(0)
+        0
     } else {
         eprintln!(
             "{} {} ({})",
@@ -485,6 +524,6 @@ async fn remove_file(file: PathBuf, warning_non_existent: bool) -> miette::Resul
             file.display(),
             human_bytes(size as f64)
         );
-        Ok(size)
+        size
     }
 }

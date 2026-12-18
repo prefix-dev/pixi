@@ -10,20 +10,19 @@ use chrono::{DateTime, Local};
 use clap::Parser;
 use fancy_display::FancyDisplay;
 use itertools::Itertools;
-use miette::IntoDiagnostic;
-use pixi_config::{ConfigCliTls, DetectorDecision, consent_origin};
+use pixi_config::{CacheDirError, ConfigCliTls, DetectorDecision, consent_origin};
 use pixi_consts::consts;
 use pixi_core::environment::{PlatformData, RequiredPlatform};
 use pixi_core::host::{
-    DenyAll, DetectedValue, DetectionSource, HostDetection, HostDetector, SkipReason, WantedNames,
-    consent_key_argument,
+    DenyAll, DetectedValue, DetectionSource, HostDetectError, HostDetection, HostDetector,
+    HostProbeError, SkipReason, WantedNames, consent_key_argument,
 };
 use pixi_core::workspace::{
     errors::SkippedPlatform,
     grouped_environment::GroupedEnvironment,
     platform_selection::{DiagnosticSelector, PlatformSelectionSource},
 };
-use pixi_global::{BinDir, EnvRoot};
+use pixi_global::{BinDir, EnvRoot, common::GlobalDirError, project::ManifestDirError};
 use pixi_manifest::platform::subdir_default_virtual_packages;
 use pixi_manifest::toml::inline_virtual_package_specs;
 use pixi_manifest::{EnvironmentName, FeatureName, PixiPlatformName};
@@ -35,7 +34,8 @@ use pixi_utils::{
     tls::Certificates,
 };
 use rattler_conda_types::GenericVirtualPackage;
-use rattler_networking::authentication_storage;
+use rattler_conda_types::ParseChannelError;
+use rattler_networking::authentication_storage::{self, backends::file::FileStorageError};
 use rattler_virtual_package_detectors::merge_results;
 use serde::Serialize;
 use serde_with::{DisplayFromStr, serde_as};
@@ -667,31 +667,70 @@ impl Display for Info {
     }
 }
 
+/// An error from `pixi info`.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum InfoCommandError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    CacheDir(#[from] CacheDirError),
+
+    #[error("failed to compute the directory sizes")]
+    DirectorySizes(#[source] tokio::task::JoinError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    GlobalDir(#[from] GlobalDirError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    GlobalManifestDir(#[from] ManifestDirError),
+
+    #[error(transparent)]
+    AuthenticationStorage(#[from] FileStorageError),
+
+    #[error("failed to serialize the info as JSON")]
+    SerializeJson(#[source] serde_json::Error),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Stdout(#[from] crate::shared::stdout::StdoutError),
+}
+
+/// Detecting the host for `pixi info` failed; reported inside the info.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+enum DetectHostError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Probe(#[from] HostProbeError),
+
+    #[error(transparent)]
+    Channel(#[from] ParseChannelError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Detect(#[from] HostDetectError),
+}
+
 /// Returns the size of a directory
-fn dir_size(path: impl Into<PathBuf>) -> miette::Result<String> {
-    fn dir_size(mut dir: fs_err::ReadDir) -> miette::Result<u64> {
+fn dir_size(path: impl Into<PathBuf>) -> std::io::Result<String> {
+    fn dir_size(mut dir: fs_err::ReadDir) -> std::io::Result<u64> {
         dir.try_fold(0, |acc, file| {
-            let file = file.into_diagnostic()?;
-            let size = match file.metadata().into_diagnostic()? {
-                data if data.is_dir() => {
-                    dir_size(fs_err::read_dir(file.path()).into_diagnostic()?)?
-                }
+            let file = file?;
+            let size = match file.metadata()? {
+                data if data.is_dir() => dir_size(fs_err::read_dir(file.path())?)?,
                 data => data.len(),
             };
             Ok(acc + size)
         })
     }
 
-    let size = dir_size(fs_err::read_dir(path.into()).into_diagnostic()?)?;
+    let size = dir_size(fs_err::read_dir(path.into())?)?;
     Ok(format!("{} MiB", size / 1024 / 1024))
 }
 
 /// Returns last update time of file, formatted: DD-MM-YYYY H:M:S
-fn last_updated(path: impl Into<PathBuf>) -> miette::Result<String> {
-    let time = fs_err::metadata(path.into())
-        .into_diagnostic()?
-        .modified()
-        .into_diagnostic()?;
+fn last_updated(path: impl Into<PathBuf>) -> std::io::Result<String> {
+    let time = fs_err::metadata(path.into())?.modified()?;
     let formatted_time = DateTime::<Local>::from(time)
         .format("%d-%m-%Y %H:%M:%S")
         .to_string();
@@ -705,30 +744,31 @@ fn last_updated(path: impl Into<PathBuf>) -> miette::Result<String> {
 async fn detect_host(
     workspace: Option<&pixi_core::Workspace>,
     config: &pixi_config::Config,
-) -> miette::Result<HostDetection> {
+) -> Result<HostDetection, DetectHostError> {
     let detected = match workspace {
-        Some(workspace) => workspace
-            .detect_host_with_all_detectors()
-            .await
-            .map_err(miette::Report::new),
+        Some(workspace) => workspace.detect_host_with_all_detectors().await?,
         None => {
             let channel_config = config.global_channel_config();
             let channels = config
                 .default_channels()
                 .into_iter()
                 .map(|channel| channel.into_base_url(channel_config))
-                .collect::<Result<Vec<_>, _>>()
-                .into_diagnostic()?;
+                .collect::<Result<Vec<_>, _>>()?;
             HostDetector::new(config.clone(), Arc::new(DenyAll), None)?
                 .detect(&channels, WantedNames::All)
-                .await
-                .map_err(miette::Report::new)
+                .await?
         }
-    }?;
+    };
     Ok(detected)
 }
 
 pub async fn execute(args: Args) -> miette::Result<()> {
+    Box::pin(execute_inner(args))
+        .await
+        .map_err(miette::Report::new)
+}
+
+async fn execute_inner(args: Args) -> Result<(), InfoCommandError> {
     let source = args.config_source.source();
     let tls_config = pixi_config::Config::from(args.tls);
     let workspace = crate::workspace_locator()
@@ -752,7 +792,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             })
         })
         .await
-        .into_diagnostic()?
+        .map_err(InfoCommandError::DirectorySizes)?
     } else {
         (None, None)
     };
@@ -785,7 +825,10 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let (host, mut virtual_package_detection_error) =
         match detect_host(workspace.as_ref(), &config).await {
             Ok(host) => (host, None),
-            Err(error) => (HostDetection::builtin(), Some(format!("{error:?}"))),
+            Err(error) => (
+                HostDetection::builtin(),
+                Some(format!("{:?}", miette::Report::new(error))),
+            ),
         };
     let virtual_packages = match host.platform() {
         Ok(platform) => merge_results(
@@ -933,9 +976,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     } else if let Some(auth_file) = config.authentication_override_file() {
         auth_file.to_owned()
     } else {
-        authentication_storage::backends::file::FileStorage::new()
-            .into_diagnostic()?
-            .path
+        authentication_storage::backends::file::FileStorage::new()?.path
     };
 
     let info = Info {
@@ -955,7 +996,9 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     };
 
     if args.json {
-        crate::shared::stdout::println(serde_json::to_string_pretty(&info).into_diagnostic()?)?;
+        crate::shared::stdout::println(
+            serde_json::to_string_pretty(&info).map_err(InfoCommandError::SerializeJson)?,
+        )?;
     } else {
         crate::shared::stdout::println(info)?;
     }
