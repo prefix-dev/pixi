@@ -1,7 +1,10 @@
 use crate::cli_config::{
     LockFileUpdateConfig, NoInstallConfig, ScriptWorkspaceConfig, script_lock_file_usage,
 };
-use crate::shared::tree::{Dependency, Package, PackageId, PackageSource, print_requested_tree};
+use crate::shared::tree::{
+    Dependency, DirectRequirement, Package, PackageId, PackageSource, RequirementKind,
+    print_requested_tree,
+};
 use ahash::HashSet;
 use clap::Parser;
 use console::Color;
@@ -14,7 +17,7 @@ use pixi_core::lock_file::{
 };
 use pixi_core::workspace::Environment;
 use pixi_core::workspace::platform_selection::{PrefixPolicy, resolve_operational_platform};
-use pixi_manifest::{FeaturesExt, PixiPlatform, PixiPlatformName};
+use pixi_manifest::{FeaturesExt, HasFeaturesIter, PixiPlatform, PixiPlatformName, SpecType};
 use pixi_uv_conversions::to_marker_environment;
 use pypi_modifiers::pypi_marker_env::determine_marker_environment;
 use rattler_conda_types::PackageName;
@@ -137,6 +140,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let builder = DependencyMapBuilder::new(&environment, platform, &locked_deps);
     let mut dep_map = builder.build();
     let direct_deps = builder.direct_dependencies(&environment, platform, &dep_map);
+    builder.add_requested_in(&environment, platform, &mut dep_map);
     add_dev_sources(&environment, platform, &command_dispatcher, &mut dep_map).await;
 
     if !environment.is_default() {
@@ -381,6 +385,77 @@ impl<'a> DependencyMapBuilder<'a> {
         project_dependency_ids
     }
 
+    /// Records on each package of `dep_map` the features that request it.
+    ///
+    /// `combined_dependencies` merges the features of the environment, so this
+    /// reads each feature on its own. A PyPI dependency that a conda package
+    /// provides is recorded on that conda package.
+    pub fn add_requested_in(
+        &self,
+        environment: &Environment<'_>,
+        platform: &PixiPlatform,
+        dep_map: &mut HashMap<PackageId, Package>,
+    ) {
+        let mut record = |id: PackageId, requirement: DirectRequirement| {
+            if let Some(package) = dep_map.get_mut(&id)
+                && !package.requested_in.contains(&requirement)
+            {
+                package.requested_in.push(requirement);
+            }
+        };
+        for feature in environment
+            .features()
+            .filter(|f| environment.feature_supports_platform(f, Some(platform)))
+        {
+            let feature_name = feature.name.to_string();
+            for spec_type in [SpecType::Run, SpecType::Host, SpecType::Build] {
+                let Some(deps) = feature.dependencies(spec_type, Some(platform)) else {
+                    continue;
+                };
+                for name in deps.names() {
+                    record(
+                        PackageId {
+                            name: name.as_normalized().to_string(),
+                            source: PackageSource::Conda,
+                        },
+                        DirectRequirement {
+                            feature: feature_name.clone(),
+                            kind: RequirementKind::Run,
+                        },
+                    );
+                }
+            }
+            let Some(deps) = feature.pypi_dependencies(Some(platform)) else {
+                continue;
+            };
+            for name in deps.names() {
+                let name = name.as_normalized().as_dist_info_name().into_owned();
+                let ids: Vec<PackageId> = match self.conda_by_pypi_name.get(&name) {
+                    Some(conda_names) => conda_names
+                        .iter()
+                        .map(|conda_name| PackageId {
+                            name: conda_name.clone(),
+                            source: PackageSource::Conda,
+                        })
+                        .collect(),
+                    None => vec![PackageId {
+                        name,
+                        source: PackageSource::Pypi,
+                    }],
+                };
+                for id in ids {
+                    record(
+                        id,
+                        DirectRequirement {
+                            feature: feature_name.clone(),
+                            kind: RequirementKind::Pypi,
+                        },
+                    );
+                }
+            }
+        }
+    }
+
     pub fn build(&self) -> HashMap<PackageId, Package> {
         let mut out = HashMap::new();
         for &package in self.locked_deps {
@@ -399,6 +474,7 @@ impl<'a> DependencyMapBuilder<'a> {
                 dependencies,
                 needed_by: Vec::new(),
                 dev_sources: Vec::new(),
+                requested_in: Vec::new(),
                 source,
             };
             out.insert(package.id(), package);
@@ -512,14 +588,41 @@ async fn add_dev_sources(
 ) {
     match resolve_environment_dev_dependencies(environment, platform, command_dispatcher).await {
         Ok(dev_requirements) => {
+            // The features that declare each `[dev]` entry.
+            let mut features_by_source: HashMap<String, Vec<String>> = HashMap::new();
+            for feature in environment
+                .features()
+                .filter(|f| environment.feature_supports_platform(f, Some(platform)))
+            {
+                let Some(dev_dependencies) = feature.dev_dependencies(Some(platform)) else {
+                    continue;
+                };
+                for name in dev_dependencies.names() {
+                    features_by_source
+                        .entry(name.as_source().to_string())
+                        .or_default()
+                        .push(feature.name.to_string());
+                }
+            }
             for (name, requirement) in dev_requirements {
                 let id = PackageId {
                     name: name.as_normalized().to_string(),
                     source: PackageSource::Conda,
                 };
-                if let Some(package) = dep_map.get_mut(&id) {
-                    package.dev_sources = requirement.sources;
+                let Some(package) = dep_map.get_mut(&id) else {
+                    continue;
+                };
+                for source in &requirement.sources {
+                    for feature in features_by_source.get(source).into_iter().flatten() {
+                        package.requested_in.push(DirectRequirement {
+                            feature: feature.clone(),
+                            kind: RequirementKind::Dev {
+                                source: source.clone(),
+                            },
+                        });
+                    }
                 }
+                package.dev_sources = requirement.sources;
             }
         }
         Err(err) => {

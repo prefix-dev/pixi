@@ -34,6 +34,37 @@ pub struct Dependency {
     pub via_extras: Vec<String>,
 }
 
+/// A feature of the manifest that requests a package directly.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DirectRequirement {
+    pub feature: String,
+    #[serde(flatten)]
+    pub kind: RequirementKind,
+}
+
+/// The table of a feature that requests a package.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum RequirementKind {
+    Run,
+    Pypi,
+    /// A dependency of the source package of a `[dev]` entry.
+    Dev {
+        source: String,
+    },
+}
+
+impl std::fmt::Display for DirectRequirement {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "[feature: '{}']", self.feature)?;
+        match &self.kind {
+            RequirementKind::Run => Ok(()),
+            RequirementKind::Pypi => write!(f, " (pypi)"),
+            RequirementKind::Dev { source } => write!(f, " (dev: {source})"),
+        }
+    }
+}
+
 /// Represents a view of a Package with only the fields required for the tree visualization.
 #[derive(Debug, Clone)]
 pub struct Package {
@@ -45,6 +76,8 @@ pub struct Package {
     pub source: PackageSource,
     /// The `[dev]` entries whose source packages require this package.
     pub dev_sources: Vec<String>,
+    /// The features that request this package directly.
+    pub requested_in: Vec<DirectRequirement>,
 }
 
 impl Package {
@@ -72,6 +105,8 @@ pub struct TreeNode {
     pub is_explicit: bool,
     /// The `[dev]` entries whose source packages require this package.
     pub dev_sources: Vec<String>,
+    /// The features that request this package directly.
+    pub requested_in: Vec<DirectRequirement>,
     pub via_extras: Vec<String>,
     pub is_deduplicated: bool,
     #[serde(flatten)]
@@ -304,6 +339,7 @@ fn dependency_nodes(
                 kind: None,
                 is_explicit: false,
                 dev_sources: Vec::new(),
+                requested_in: Vec::new(),
                 via_extras: edge.via_extras.clone(),
                 is_deduplicated,
                 children: Children::Dependencies(Vec::new()),
@@ -316,6 +352,10 @@ fn dependency_nodes(
 
 /// Builds a tree with the packages matching `regex` as roots and the packages
 /// that depend on them below them.
+///
+/// Packages that the manifest or a `[dev]` entry requests are followed by the
+/// features that request them, so that the tree shows why the matching
+/// package is installed.
 ///
 /// `inverted_dep_map` must have its `needed_by` fields filled via
 /// [`build_reverse_dependency_map`].
@@ -400,6 +440,7 @@ fn package_node(
         kind: Some(package.source),
         is_explicit: direct_deps.contains(&package.id()),
         dev_sources: package.dev_sources.clone(),
+        requested_in: package.requested_in.clone(),
         via_extras,
         is_deduplicated,
         children,
@@ -427,52 +468,93 @@ pub fn print_tree(handle: &mut impl Write, tree: &Tree) -> std::io::Result<()> {
                 } else {
                     ""
                 };
-                print_node(handle, &format!("{symbol} "), root, note)?;
+                print_node(handle, &format!("{symbol} "), root, note, false)?;
                 let prefix = if last {
                     UTF8_SYMBOLS.empty
                 } else {
                     UTF8_SYMBOLS.down
                 };
-                print_children(handle, &format!("{prefix} "), root)?;
+                print_children(handle, &format!("{prefix} "), root, false)?;
             }
         }
-        Tree::Inverted { roots } => {
+        Tree::Inverted { roots, .. } => {
             for root in roots {
-                print_node(handle, "\n", root, "")?;
-                print_children(handle, "", root)?;
+                print_node(handle, "\n", root, "", true)?;
+                print_children(handle, "", root, true)?;
             }
         }
     }
     Ok(())
 }
 
-fn print_children(handle: &mut impl Write, prefix: &str, node: &TreeNode) -> std::io::Result<()> {
+/// Prints the children of `node`. With `show_requests`, the features that
+/// request the node come first, each as the end of a branch, unless the node
+/// is deduplicated.
+fn print_children(
+    handle: &mut impl Write,
+    prefix: &str,
+    node: &TreeNode,
+    show_requests: bool,
+) -> std::io::Result<()> {
+    // A deduplicated node was shown with its requests earlier.
+    let requests = if show_requests && !node.is_deduplicated {
+        node.requested_in.as_slice()
+    } else {
+        &[]
+    };
     let children = node.children.nodes();
+    let count = requests.len() + children.len();
+    for (index, request) in requests.iter().enumerate() {
+        let symbol = if index == count - 1 {
+            UTF8_SYMBOLS.ell
+        } else {
+            UTF8_SYMBOLS.tee
+        };
+        write_or_exit(writeln!(
+            handle,
+            "{prefix}{symbol} {}",
+            console::style(request).fg(Color::Green)
+        ))?;
+    }
     for (index, child) in children.iter().enumerate() {
-        let last = index == children.len() - 1;
+        let last = requests.len() + index == count - 1;
         let (symbol, continuation) = if last {
             (UTF8_SYMBOLS.ell, UTF8_SYMBOLS.empty)
         } else {
             (UTF8_SYMBOLS.tee, UTF8_SYMBOLS.down)
         };
-        print_node(handle, &format!("{prefix}{symbol} "), child, "")?;
-        print_children(handle, &format!("{prefix}{continuation} "), child)?;
+        print_node(
+            handle,
+            &format!("{prefix}{symbol} "),
+            child,
+            "",
+            show_requests,
+        )?;
+        print_children(
+            handle,
+            &format!("{prefix}{continuation} "),
+            child,
+            show_requests,
+        )?;
     }
     Ok(())
 }
 
+/// Prints one line for `node`. With `show_requests`, the `[dev]` entries that
+/// require the node are left to its request lines.
 fn print_node(
     handle: &mut impl Write,
     prefix: &str,
     node: &TreeNode,
     note: &str,
+    show_requests: bool,
 ) -> std::io::Result<()> {
     let extras_label = if node.via_extras.is_empty() {
         String::new()
     } else {
         format!("(extra: {})", node.via_extras.join(", "))
     };
-    let dev_label = if node.dev_sources.is_empty() {
+    let dev_label = if show_requests || node.dev_sources.is_empty() {
         String::new()
     } else {
         format!(" (dev: {})", node.dev_sources.join(", "))
@@ -560,6 +642,7 @@ mod tests {
             needed_by: Vec::new(),
             source,
             dev_sources: Vec::new(),
+            requested_in: Vec::new(),
         }
     }
 
@@ -599,7 +682,53 @@ mod tests {
         dep_map.get_mut(&conda_id("c")).unwrap().dev_sources =
             vec!["mypkg".into(), "otherpkg".into()];
         dep_map.get_mut(&conda_id("e")).unwrap().dev_sources = vec!["mypkg".into()];
+        let request = |feature: &str, kind: RequirementKind| DirectRequirement {
+            feature: feature.into(),
+            kind,
+        };
+        dep_map.get_mut(&conda_id("a")).unwrap().requested_in =
+            vec![request("default", RequirementKind::Run)];
+        dep_map.get_mut(&conda_id("b")).unwrap().requested_in = vec![
+            request("default", RequirementKind::Run),
+            request("test", RequirementKind::Run),
+        ];
+        dep_map
+            .get_mut(&PackageId {
+                name: "d".into(),
+                source: PackageSource::Pypi,
+            })
+            .unwrap()
+            .requested_in = vec![request("default", RequirementKind::Pypi)];
+        dep_map.get_mut(&conda_id("c")).unwrap().requested_in = vec![request(
+            "default",
+            RequirementKind::Dev {
+                source: "mypkg".into(),
+            },
+        )];
         (dep_map, direct_deps)
+    }
+
+    fn inverted(pattern: &str) -> Tree {
+        let (dep_map, direct_deps) = graph();
+        build_inverted_dependency_tree(
+            &build_reverse_dependency_map(&dep_map),
+            &direct_deps,
+            pattern,
+        )
+        .unwrap()
+    }
+
+    fn render_text(tree: &Tree) -> String {
+        console::set_colors_enabled(false);
+        let mut text = Vec::new();
+        print_tree(&mut text, tree).unwrap();
+        String::from_utf8(text)
+            .unwrap()
+            .trim_start()
+            .lines()
+            .map(str::trim_end)
+            .collect::<Vec<_>>()
+            .join("\n")
     }
 
     fn render(tree: &Tree) -> String {
@@ -660,6 +789,25 @@ mod tests {
         )
         .unwrap();
         insta::assert_snapshot!(render(&tree));
+    }
+
+    /// Branches climb past direct dependencies, and cycles end in `(*)`.
+    #[test]
+    fn inverted_tree_climbs_past_direct_dependencies() {
+        let tree = inverted("^c$");
+        insta::assert_snapshot!(render_text(&tree), @r"
+        c 1.0
+        ├── [feature: 'default'] (dev: mypkg)
+        ├── a 1.0
+        │   ├── [feature: 'default']
+        │   └── c 1.0  (*)
+        ├── b 1.0
+        │   ├── [feature: 'default']
+        │   ├── [feature: 'test']
+        │   └── a 1.0  (*)
+        └── d 1.0
+            └── [feature: 'default'] (pypi)
+        ");
     }
 
     #[test]
