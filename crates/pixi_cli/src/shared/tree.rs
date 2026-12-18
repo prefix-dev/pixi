@@ -158,6 +158,17 @@ impl Tree {
             Tree::Dependencies { roots, .. } | Tree::Inverted { roots, .. } => roots,
         }
     }
+
+    /// Whether the tree stops after [`MAX_PATHS`] paths.
+    pub fn is_cut_short(&self) -> bool {
+        matches!(
+            self,
+            Tree::Inverted {
+                is_cut_short: true,
+                ..
+            }
+        )
+    }
 }
 
 /// The most paths an inverted tree shows. Without deduplication, a low-level
@@ -218,16 +229,7 @@ pub fn print_requested_tree(
     invert: Option<&InvertOptions>,
     json: bool,
 ) -> Result<(), TreeError> {
-    let tree = match (regex, invert) {
-        // clap only accepts `--invert` together with a regex.
-        (Some(regex), Some(options)) => build_inverted_dependency_tree(
-            &build_reverse_dependency_map(dep_map),
-            direct_deps,
-            regex,
-            options,
-        )?,
-        _ => build_dependency_tree(dep_map, direct_deps, regex)?,
-    };
+    let tree = build_requested_tree(dep_map, direct_deps, regex, invert)?;
 
     let mut handle = std::io::stdout().lock();
     if json {
@@ -237,15 +239,36 @@ pub fn print_requested_tree(
     }
     .map_err(TreeError::Write)?;
 
-    if let Tree::Inverted {
-        is_cut_short: true, ..
-    } = tree
-    {
-        tracing::warn!(
-            "showing the first {MAX_PATHS} paths, there are more; use --depth or a narrower pattern to see the rest"
-        );
+    if tree.is_cut_short() {
+        warn_cut_short();
     }
     Ok(())
+}
+
+/// Builds the tree requested on the command line: inverted with `invert`,
+/// which clap only accepts together with a regex.
+pub fn build_requested_tree(
+    dep_map: &HashMap<PackageId, Package>,
+    direct_deps: &HashSet<PackageId>,
+    regex: Option<&str>,
+    invert: Option<&InvertOptions>,
+) -> Result<Tree, TreeError> {
+    match (regex, invert) {
+        (Some(regex), Some(options)) => build_inverted_dependency_tree(
+            &build_reverse_dependency_map(dep_map),
+            direct_deps,
+            regex,
+            options,
+        ),
+        _ => build_dependency_tree(dep_map, direct_deps, regex),
+    }
+}
+
+/// Warns that an inverted tree stops after [`MAX_PATHS`] paths.
+pub fn warn_cut_short() {
+    tracing::warn!(
+        "showing the first {MAX_PATHS} paths, there are more; use --depth or a narrower pattern to see the rest"
+    );
 }
 
 /// Builds a tree with the direct dependencies as roots and their transitive
@@ -673,7 +696,7 @@ pub fn print_tree_json(handle: &mut impl Write, tree: &Tree) -> std::io::Result<
 }
 
 /// Exits gracefully if the reader closed the pipe, e.g. `pixi tree | head`.
-fn write_or_exit(result: std::io::Result<()>) -> std::io::Result<()> {
+pub fn write_or_exit(result: std::io::Result<()>) -> std::io::Result<()> {
     if let Err(e) = &result
         && e.kind() == std::io::ErrorKind::BrokenPipe
     {
