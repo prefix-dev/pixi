@@ -19,6 +19,13 @@ expression: render(&tree)
       "mypkg",
       "otherpkg"
     ],
+    "requested_in": [
+      {
+        "feature": "default",
+        "kind": "dev",
+        "source": "mypkg"
+      }
+    ],
     "via_extras": [],
     "is_deduplicated": false,
     "dependencies": [
@@ -28,6 +35,12 @@ expression: render(&tree)
         "kind": "conda",
         "is_explicit": true,
         "dev_sources": [],
+        "requested_in": [
+          {
+            "feature": "default",
+            "kind": "run"
+          }
+        ],
         "via_extras": [],
         "is_deduplicated": false,
         "dependencies": [
@@ -37,6 +50,16 @@ expression: render(&tree)
             "kind": "conda",
             "is_explicit": true,
             "dev_sources": [],
+            "requested_in": [
+              {
+                "feature": "default",
+                "kind": "run"
+              },
+              {
+                "feature": "test",
+                "kind": "host"
+              }
+            ],
             "via_extras": [],
             "is_deduplicated": false,
             "dependencies": [
@@ -48,6 +71,13 @@ expression: render(&tree)
                 "dev_sources": [
                   "mypkg",
                   "otherpkg"
+                ],
+                "requested_in": [
+                  {
+                    "feature": "default",
+                    "kind": "dev",
+                    "source": "mypkg"
+                  }
                 ],
                 "via_extras": [],
                 "is_deduplicated": true,
@@ -64,6 +94,13 @@ expression: render(&tree)
               "mypkg",
               "otherpkg"
             ],
+            "requested_in": [
+              {
+                "feature": "default",
+                "kind": "dev",
+                "source": "mypkg"
+              }
+            ],
             "via_extras": [],
             "is_deduplicated": true,
             "dependencies": []
@@ -74,6 +111,7 @@ expression: render(&tree)
             "kind": null,
             "is_explicit": false,
             "dev_sources": [],
+            "requested_in": [],
             "via_extras": [],
             "is_deduplicated": false,
             "dependencies": []

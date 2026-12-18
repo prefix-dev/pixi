@@ -86,6 +86,7 @@ pub async fn execute(args: Args) -> Result<(), GlobalCommandError> {
                     .collect(),
                 needed_by: Vec::new(),
                 dev_sources: Vec::new(),
+                requested_in: Vec::new(),
                 source: PackageSource::Conda, // Global environments can only manage Conda packages
             };
             (package.id(), package)

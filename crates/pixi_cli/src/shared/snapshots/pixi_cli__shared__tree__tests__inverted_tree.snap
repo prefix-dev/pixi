@@ -4,11 +4,16 @@ expression: render(&tree)
 ---
 
 b 1.0 
+├── [default] run
+├── [test] host
 └── a 1.0 
+    ├── [default] run
     └── c 1.0  (dev: mypkg, otherpkg)
+        ├── [default] dev: mypkg
         ├── a 1.0  (*)
         ├── b 1.0  (*)
         └── d 1.0 
+            └── [default] pypi
 
 c 1.0  (dev: mypkg, otherpkg) (*)
 
@@ -19,6 +24,16 @@ c 1.0  (dev: mypkg, otherpkg) (*)
     "kind": "conda",
     "is_explicit": true,
     "dev_sources": [],
+    "requested_in": [
+      {
+        "feature": "default",
+        "kind": "run"
+      },
+      {
+        "feature": "test",
+        "kind": "host"
+      }
+    ],
     "via_extras": [],
     "is_deduplicated": false,
     "required_by": [
@@ -28,6 +43,12 @@ c 1.0  (dev: mypkg, otherpkg) (*)
         "kind": "conda",
         "is_explicit": true,
         "dev_sources": [],
+        "requested_in": [
+          {
+            "feature": "default",
+            "kind": "run"
+          }
+        ],
         "via_extras": [],
         "is_deduplicated": false,
         "required_by": [
@@ -40,6 +61,13 @@ c 1.0  (dev: mypkg, otherpkg) (*)
               "mypkg",
               "otherpkg"
             ],
+            "requested_in": [
+              {
+                "feature": "default",
+                "kind": "dev",
+                "source": "mypkg"
+              }
+            ],
             "via_extras": [],
             "is_deduplicated": false,
             "required_by": [
@@ -49,6 +77,12 @@ c 1.0  (dev: mypkg, otherpkg) (*)
                 "kind": "conda",
                 "is_explicit": true,
                 "dev_sources": [],
+                "requested_in": [
+                  {
+                    "feature": "default",
+                    "kind": "run"
+                  }
+                ],
                 "via_extras": [],
                 "is_deduplicated": true,
                 "required_by": []
@@ -59,6 +93,16 @@ c 1.0  (dev: mypkg, otherpkg) (*)
                 "kind": "conda",
                 "is_explicit": true,
                 "dev_sources": [],
+                "requested_in": [
+                  {
+                    "feature": "default",
+                    "kind": "run"
+                  },
+                  {
+                    "feature": "test",
+                    "kind": "host"
+                  }
+                ],
                 "via_extras": [],
                 "is_deduplicated": true,
                 "required_by": []
@@ -69,6 +113,12 @@ c 1.0  (dev: mypkg, otherpkg) (*)
                 "kind": "pypi",
                 "is_explicit": true,
                 "dev_sources": [],
+                "requested_in": [
+                  {
+                    "feature": "default",
+                    "kind": "pypi"
+                  }
+                ],
                 "via_extras": [],
                 "is_deduplicated": false,
                 "required_by": []
@@ -87,6 +137,13 @@ c 1.0  (dev: mypkg, otherpkg) (*)
     "dev_sources": [
       "mypkg",
       "otherpkg"
+    ],
+    "requested_in": [
+      {
+        "feature": "default",
+        "kind": "dev",
+        "source": "mypkg"
+      }
     ],
     "via_extras": [],
     "is_deduplicated": true,
