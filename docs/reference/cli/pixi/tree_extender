@@ -109,11 +109,13 @@ The inverted tree takes these options:
 
 - `--no-dedupe` shows the packages that depend on a package every time it appears, instead of once followed by `(*)`, so that every path is shown.
   A package already on the path ends the branch with `(*)`, which breaks cycles.
-  Because a low-level package can be reached through billions of paths, the tree stops after 10,000 paths and prints a warning.
+
+Because a low-level package can be reached through billions of paths, the inverted tree stops after 10,000 paths and prints a warning.
 
 Use `--json` to get the same tree as JSON, for example for consumption by other tools.
 Each node has the same fields, nested under `dependencies`, or under `required_by` with `--invert`.
 A package whose subtree was already shown earlier has `is_deduplicated` set to `true` and no children, like the `(*)` marker above.
+With `--no-dedupe`, `is_deduplicated` instead marks a package that is already on the path.
 Every direct dependency, or every package matching the regex, is listed at the top level, even if it was already shown below another one.
 
 ```shell

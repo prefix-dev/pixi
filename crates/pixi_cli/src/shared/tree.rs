@@ -228,9 +228,7 @@ pub fn print_requested_tree(
         is_cut_short: true, ..
     } = tree
     {
-        tracing::warn!(
-            "showing the first {MAX_PATHS} paths, there are more; use a narrower pattern to see the rest"
-        );
+        tracing::warn!("stopped after {MAX_PATHS} paths");
     }
     Ok(())
 }
@@ -958,6 +956,42 @@ mod tests {
         };
         assert!(is_cut_short);
         assert_eq!(roots.iter().map(leaves).sum::<usize>(), MAX_PATHS);
+    }
+
+    /// Without deduplication, a root that already appeared below an earlier
+    /// root is expanded again instead of ending in `(*)`.
+    #[test]
+    fn inverted_tree_without_dedupe_expands_every_root() {
+        let tree = inverted("^[bc]$", InvertOptions { no_dedupe: true });
+        insta::assert_snapshot!(render_text(&tree), @r"
+        b 1.0
+        ├── [feature: 'default']
+        ├── [feature: 'test']
+        └── a 1.0
+            ├── [feature: 'default']
+            └── c 1.0
+                ├── [feature: 'default'] (dev: mypkg)
+                ├── [feature: 'default'] (dev: otherpkg)
+                ├── a 1.0  (*)
+                ├── b 1.0  (*)
+                └── d 1.0
+                    └── [feature: 'default'] (pypi)
+
+        c 1.0
+        ├── [feature: 'default'] (dev: mypkg)
+        ├── [feature: 'default'] (dev: otherpkg)
+        ├── a 1.0
+        │   ├── [feature: 'default']
+        │   └── c 1.0  (*)
+        ├── b 1.0
+        │   ├── [feature: 'default']
+        │   ├── [feature: 'test']
+        │   └── a 1.0
+        │       ├── [feature: 'default']
+        │       └── c 1.0  (*)
+        └── d 1.0
+            └── [feature: 'default'] (pypi)
+        ");
     }
 
     #[test]
