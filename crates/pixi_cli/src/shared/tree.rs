@@ -156,15 +156,31 @@ pub enum Tree {
         transitive_roots: bool,
     },
     /// Packages with the packages that depend on them below them.
-    Inverted { roots: Vec<TreeNode> },
+    Inverted {
+        roots: Vec<TreeNode>,
+        /// The tree stops after [`MAX_PATHS`] paths.
+        is_cut_short: bool,
+    },
 }
 
 impl Tree {
     pub fn roots(&self) -> &[TreeNode] {
         match self {
-            Tree::Dependencies { roots, .. } | Tree::Inverted { roots } => roots,
+            Tree::Dependencies { roots, .. } | Tree::Inverted { roots, .. } => roots,
         }
     }
+}
+
+/// The most paths an inverted tree shows. Without deduplication, a low-level
+/// package such as `libgcc` can be reached through billions of paths.
+pub const MAX_PATHS: usize = 10_000;
+
+/// How an inverted tree walks from a package to the packages that depend on it.
+#[derive(Debug, Clone, Default)]
+pub struct InvertOptions {
+    /// Show the dependents of a package every time it appears, instead of
+    /// once followed by `(*)`.
+    pub no_dedupe: bool,
 }
 
 /// An error from building or printing a dependency tree.
@@ -199,16 +215,17 @@ pub fn print_requested_tree(
     dep_map: &HashMap<PackageId, Package>,
     direct_deps: &HashSet<PackageId>,
     regex: Option<&str>,
-    invert: bool,
+    invert: Option<&InvertOptions>,
     json: bool,
     feature_labels: FeatureLabels,
 ) -> Result<(), TreeError> {
-    let tree = match regex {
+    let tree = match (regex, invert) {
         // clap only accepts `--invert` together with a regex.
-        Some(regex) if invert => build_inverted_dependency_tree(
+        (Some(regex), Some(options)) => build_inverted_dependency_tree(
             &build_reverse_dependency_map(dep_map),
             direct_deps,
             regex,
+            options,
         )?,
         _ => build_dependency_tree(dep_map, direct_deps, regex)?,
     };
@@ -219,7 +236,17 @@ pub fn print_requested_tree(
     } else {
         print_tree(&mut handle, &tree, feature_labels)
     }
-    .map_err(TreeError::Write)
+    .map_err(TreeError::Write)?;
+
+    if let Tree::Inverted {
+        is_cut_short: true, ..
+    } = tree
+    {
+        tracing::warn!(
+            "showing the first {MAX_PATHS} paths, there are more; use a narrower pattern to see the rest"
+        );
+    }
+    Ok(())
 }
 
 /// Builds a tree with the direct dependencies as roots and their transitive
@@ -381,6 +408,7 @@ pub fn build_inverted_dependency_tree(
     inverted_dep_map: &HashMap<PackageId, Package>,
     direct_deps: &HashSet<PackageId>,
     pattern: &str,
+    options: &InvertOptions,
 ) -> Result<Tree, TreeError> {
     let regex = Regex::new(pattern).map_err(TreeError::InvalidRegex)?;
 
@@ -393,56 +421,82 @@ pub fn build_inverted_dependency_tree(
     }
     root_names.sort();
 
-    let mut visited = HashSet::new();
-    let roots = root_names
-        .into_iter()
-        .map(|name| {
-            let package = &inverted_dep_map[name];
-            let is_deduplicated = !visited.insert(name.clone());
-            let children = if is_deduplicated {
-                Vec::new()
-            } else {
-                dependent_nodes(package, inverted_dep_map, direct_deps, &mut visited)
-            };
-            package_node(
-                package,
-                direct_deps,
-                Vec::new(),
-                is_deduplicated,
-                Children::RequiredBy(children),
-            )
-        })
-        .collect();
+    let mut walk = InvertedWalk {
+        dep_map: inverted_dep_map,
+        direct_deps,
+        options,
+        visited: HashSet::new(),
+        ancestors: Vec::new(),
+        paths: 0,
+        is_cut_short: false,
+    };
+    let mut roots = Vec::new();
+    for name in root_names {
+        if walk.paths >= MAX_PATHS {
+            walk.is_cut_short = true;
+            break;
+        }
+        roots.push(walk.node(&inverted_dep_map[name]));
+    }
 
-    Ok(Tree::Inverted { roots })
+    Ok(Tree::Inverted {
+        roots,
+        is_cut_short: walk.is_cut_short,
+    })
 }
 
-fn dependent_nodes(
-    package: &Package,
-    inverted_dep_map: &HashMap<PackageId, Package>,
-    direct_deps: &HashSet<PackageId>,
-    visited: &mut HashSet<PackageId>,
-) -> Vec<TreeNode> {
-    let mut nodes = Vec::with_capacity(package.needed_by.len());
-    for id in &package.needed_by {
-        let Some(dependent) = inverted_dep_map.get(id) else {
-            continue;
-        };
-        let is_deduplicated = !visited.insert(id.clone());
-        let children = if is_deduplicated {
-            Vec::new()
+/// The state of building an inverted tree.
+struct InvertedWalk<'a> {
+    dep_map: &'a HashMap<PackageId, Package>,
+    direct_deps: &'a HashSet<PackageId>,
+    options: &'a InvertOptions,
+    /// The packages already expanded, when deduplicating.
+    visited: HashSet<PackageId>,
+    /// The packages on the path from the root to the current node, which stop
+    /// cycles when not deduplicating.
+    ancestors: Vec<PackageId>,
+    /// The number of branches ended so far.
+    paths: usize,
+    is_cut_short: bool,
+}
+
+impl<'a> InvertedWalk<'a> {
+    /// Builds the node of `package`.
+    fn node(&mut self, package: &'a Package) -> TreeNode {
+        let id = package.id();
+        let is_deduplicated = if self.options.no_dedupe {
+            self.ancestors.contains(&id)
         } else {
-            dependent_nodes(dependent, inverted_dep_map, direct_deps, visited)
+            !self.visited.insert(id.clone())
         };
-        nodes.push(package_node(
-            dependent,
-            direct_deps,
+        let mut children = Vec::new();
+        if !is_deduplicated {
+            let dep_map = self.dep_map;
+            self.ancestors.push(id);
+            for dependent_id in &package.needed_by {
+                let Some(dependent) = dep_map.get(dependent_id) else {
+                    continue;
+                };
+                if self.paths >= MAX_PATHS {
+                    self.is_cut_short = true;
+                    break;
+                }
+                children.push(self.node(dependent));
+            }
+            self.ancestors.pop();
+        }
+        if children.is_empty() {
+            self.paths += 1;
+        }
+
+        package_node(
+            package,
+            self.direct_deps,
             Vec::new(),
             is_deduplicated,
             Children::RequiredBy(children),
-        ));
+        )
     }
-    nodes
 }
 
 fn package_node(
@@ -752,12 +806,13 @@ mod tests {
         (dep_map, direct_deps)
     }
 
-    fn inverted(pattern: &str) -> Tree {
+    fn inverted(pattern: &str, options: InvertOptions) -> Tree {
         let (dep_map, direct_deps) = graph();
         build_inverted_dependency_tree(
             &build_reverse_dependency_map(&dep_map),
             &direct_deps,
             pattern,
+            &options,
         )
         .unwrap()
     }
@@ -830,6 +885,7 @@ mod tests {
             &build_reverse_dependency_map(&dep_map),
             &direct_deps,
             "^[bc]$",
+            &InvertOptions::default(),
         )
         .unwrap();
         insta::assert_snapshot!(render(&tree));
@@ -838,7 +894,7 @@ mod tests {
     /// Branches climb past direct dependencies, and cycles end in `(*)`.
     #[test]
     fn inverted_tree_climbs_past_direct_dependencies() {
-        let tree = inverted("^c$");
+        let tree = inverted("^c$", InvertOptions::default());
         insta::assert_snapshot!(render_text(&tree, FeatureLabels::Show), @r"
         c 1.0
         ├── [feature: 'default'] (dev: mypkg)
@@ -859,7 +915,7 @@ mod tests {
     /// dependency types on their own line, as in the tree without `--invert`.
     #[test]
     fn inverted_tree_without_feature_labels() {
-        let tree = inverted("^c$");
+        let tree = inverted("^c$", InvertOptions::default());
         insta::assert_snapshot!(render_text(&tree, FeatureLabels::Hide), @r"
         c 1.0  (dev: mypkg, otherpkg)
         ├── a 1.0
@@ -884,6 +940,76 @@ mod tests {
         assert!(!String::from_utf8(json).unwrap().contains("requested_in"));
     }
 
+    /// Without deduplication, `a` is expanded below both `c` and `b`, and only
+    /// a package already on the path ends a branch with `(*)`.
+    #[test]
+    fn inverted_tree_without_dedupe() {
+        let tree = inverted("^c$", InvertOptions { no_dedupe: true });
+        insta::assert_snapshot!(render_text(&tree, FeatureLabels::Show), @r"
+        c 1.0
+        ├── [feature: 'default'] (dev: mypkg)
+        ├── [feature: 'default'] (dev: otherpkg)
+        ├── a 1.0
+        │   ├── [feature: 'default']
+        │   └── c 1.0  (*)
+        ├── b 1.0
+        │   ├── [feature: 'default']
+        │   ├── [feature: 'test']
+        │   └── a 1.0
+        │       ├── [feature: 'default']
+        │       └── c 1.0  (*)
+        └── d 1.0
+            └── [feature: 'default'] (pypi)
+        ");
+    }
+
+    /// Each package matching `x0` is reached through 2^14 paths, of which the
+    /// tree shows the first `MAX_PATHS`.
+    #[test]
+    fn inverted_tree_stops_after_max_paths() {
+        let levels = 14;
+        let mut dep_map = HashMap::new();
+        for level in 0..=levels {
+            for side in ["a", "b"] {
+                let deps: Vec<(String, &[&str])> = if level == 0 {
+                    Vec::new()
+                } else {
+                    vec![
+                        (format!("x{}a", level - 1), &[]),
+                        (format!("x{}b", level - 1), &[]),
+                    ]
+                };
+                let deps: Vec<(&str, &[&str])> =
+                    deps.iter().map(|(n, e)| (n.as_str(), *e)).collect();
+                let p = package(&format!("x{level}{side}"), PackageSource::Conda, &deps);
+                dep_map.insert(p.id(), p);
+            }
+        }
+        let tree = build_inverted_dependency_tree(
+            &build_reverse_dependency_map(&dep_map),
+            &HashSet::new(),
+            "^x0a$",
+            &InvertOptions { no_dedupe: true },
+        )
+        .unwrap();
+
+        fn leaves(node: &TreeNode) -> usize {
+            match node.children.nodes() {
+                [] => 1,
+                children => children.iter().map(leaves).sum(),
+            }
+        }
+        let Tree::Inverted {
+            roots,
+            is_cut_short,
+        } = &tree
+        else {
+            panic!("expected an inverted tree");
+        };
+        assert!(is_cut_short);
+        assert_eq!(roots.iter().map(leaves).sum::<usize>(), MAX_PATHS);
+    }
+
     #[test]
     fn inverted_tree_without_match() {
         let (dep_map, direct_deps) = graph();
@@ -891,6 +1017,7 @@ mod tests {
             &build_reverse_dependency_map(&dep_map),
             &direct_deps,
             "^nope$",
+            &InvertOptions::default(),
         )
         .unwrap_err();
         assert!(matches!(error, TreeError::NoMatch(_)), "{error:?}");
