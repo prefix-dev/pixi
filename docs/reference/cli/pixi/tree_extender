@@ -74,7 +74,8 @@ A regex pattern can be specified to filter the tree to just those that show a sp
 ```
 
 Additionally, the tree can be inverted, and it can show which packages depend on a regex pattern.
-The packages specified in the manifest will also be highlighted (in this case `cffconvert` and `pre-commit` would be).
+Every package that the manifest requests is followed by the features and tables that request it, such as `[feature: 'default']` for `[dependencies]` or `[feature: 'test'] (pypi)` for the `pypi-dependencies` of the `test` feature.
+So the tree shows why the matching package is installed.
 
 ```shell
 ➜ pixi tree -i yaml
@@ -82,22 +83,27 @@ The packages specified in the manifest will also be highlighted (in this case `c
 ruamel.yaml v0.18.6
 ├── pykwalify v1.8.0
 │   └── cffconvert v2.0.0
+│       └── [feature: 'default']
 └── cffconvert v2.0.0
+    └── [feature: 'default']
 
 pyyaml v6.0.1
 └── pre-commit v3.3.3
+    └── [feature: 'default']
 
 ruamel.yaml.clib v0.2.8
 └── ruamel.yaml v0.18.6
     ├── pykwalify v1.8.0
     │   └── cffconvert v2.0.0
+    │       └── [feature: 'default']
     └── cffconvert v2.0.0
+        └── [feature: 'default']
 
 yaml v0.2.5
 └── pyyaml v6.0.1
     └── pre-commit v3.3.3
+        └── [feature: 'default']
 ```
-
 
 Use `--json` to get the same tree as JSON, for example for consumption by other tools.
 Each node has the same fields, nested under `dependencies`, or under `required_by` with `--invert`.
@@ -133,6 +139,8 @@ Every direct dependency, or every package matching the regex, is listed at the t
 Packages required by a source package in the [`[dev]` table](../../../build/dev.md) are listed at the top level too, labelled with the entries that require them, such as `(dev: my-package)`.
 The `dev_sources` field of each node lists these entries.
 Packages that nothing requires are also listed at the top level, so that every package in the environment appears in the tree.
+
+`requested_in` lists the features that request a package directly, each with a `feature` and a `kind`: `run` for conda dependencies, `pypi`, or `dev` with the `source` entry of the `[dev]` table.
 
 !!! warning
     Use `-v` to show which `pypi` packages are not yet parsed correctly. The `extras` and `markers` parsing is still under development.
