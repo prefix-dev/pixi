@@ -99,7 +99,7 @@ fn severity_midpoint(severity: SeverityRating) -> f64 {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 #[serde(tag = "status", rename_all = "kebab-case")]
 pub enum ThreatSourceStatus {
-    /// No client was configured for the source.
+    /// No fallback client was configured for missing data.
     #[default]
     Disabled,
     /// The source was fetched; `date` is the data's publication date when
@@ -110,8 +110,8 @@ pub enum ThreatSourceStatus {
     },
     /// No match has a CVE, so the source was not consulted.
     Skipped,
-    /// The source could not be fetched. Vulnerability matches carry no data
-    /// from it, which leaves an audit that needs it incomplete.
+    /// The fallback failed. Matches keep any data supplied by Basilisk,
+    /// but an audit that needs the source is incomplete.
     Failed { error: String },
 }
 
@@ -122,8 +122,7 @@ pub struct ThreatDataStatus {
     pub kev: ThreatSourceStatus,
 }
 
-/// The threat-data clients an audit may consult. A source left out
-/// contributes no data, like one that failed.
+/// Clients for threat data not already included in Basilisk advisories.
 #[derive(Default, Clone, Copy)]
 pub struct ThreatSources<'a> {
     pub epss: Option<&'a EpssClient>,

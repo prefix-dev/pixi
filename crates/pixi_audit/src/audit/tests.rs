@@ -1212,6 +1212,119 @@ fn threat_clients(base: &Url) -> (EpssClient, KevClient) {
     )
 }
 
+fn enriched_document() -> serde_json::Value {
+    let mut doc = vuln_doc();
+    doc["id"] = serde_json::json!("CVE-2026-1234");
+    doc["aliases"] = serde_json::json!(["BSLK-1"]);
+    doc["database_specific"] = serde_json::json!({"basilisk": {"priority_signals": {
+        "epss": {"score": 0.02, "percentile": 0.75, "score_date": "2026-09-01"},
+        "kev": {
+            "vendor_project": "OpenSSL", "product": "OpenSSL",
+            "vulnerability_name": "OpenSSL buffer overflow",
+            "date_added": "2026-08-01", "due_date": null,
+            "required_action": "Apply updates", "known_ransomware_campaign_use": true,
+            "catalog_date": "2026-09-02"
+        }
+    }}});
+    doc
+}
+
+#[tokio::test]
+async fn basilisk_signals_do_not_need_external_feeds() {
+    let base = spawn_mock_serving(enriched_document()).await;
+    // Both fallback endpoints would return 404.
+    let (epss, kev) = threat_clients(&base);
+    let report = super::audit(
+        &test_client(base),
+        &clean_osv_client().await,
+        packages(),
+        &[],
+        ThreatSources {
+            epss: Some(&epss),
+            kev: Some(&kev),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        report.threat_data,
+        ThreatDataStatus {
+            epss: ThreatSourceStatus::Loaded {
+                date: Some("2026-09-01".into())
+            },
+            kev: ThreatSourceStatus::Loaded {
+                date: Some("2026-09-02".into())
+            },
+        }
+    );
+    let m = &report.matches[0];
+    assert_eq!(m.epss[0].percentile, 0.75);
+    assert_eq!(
+        m.kev[0].known_ransomware_campaign_use,
+        RansomwareCampaignUse::Known
+    );
+    assert!(crate::Policy::default().fails_match(m));
+}
+
+#[tokio::test]
+async fn only_missing_cves_are_sent_to_first_and_a_failed_catalog_keeps_known_entries() {
+    let mut doc = enriched_document();
+    doc["aliases"] = serde_json::json!(["CVE-2026-7777"]);
+    let base = spawn_mock_serving(doc).await;
+    let feeds = spawn(Router::new().route("/data/v1/epss", get(
+        |axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>| async move {
+            assert_eq!(params["cve"], "CVE-2026-7777");
+            Json(serde_json::json!({"data": [{
+                "cve": "CVE-2026-7777", "epss": "0.1", "percentile": "0.95", "date": "2026-09-02"
+            }]}))
+        }
+    ))).await;
+    let (epss, kev) = threat_clients(&feeds);
+    let report = super::audit(
+        &test_client(base),
+        &clean_osv_client().await,
+        packages(),
+        &[],
+        ThreatSources {
+            epss: Some(&epss),
+            kev: Some(&kev),
+        },
+    )
+    .await
+    .unwrap();
+    let m = &report.matches[0];
+    assert_eq!(m.epss.len(), 2);
+    assert_eq!(m.kev.len(), 1);
+    assert_eq!(m.kev[0].cve, "CVE-2026-1234");
+    assert!(matches!(
+        report.threat_data.kev,
+        ThreatSourceStatus::Failed { .. }
+    ));
+}
+
+#[tokio::test]
+async fn unusable_basilisk_signals_fall_back_to_the_feeds() {
+    let mut doc = enriched_document();
+    let signals = &mut doc["database_specific"]["basilisk"]["priority_signals"];
+    signals["epss"]["percentile"] = serde_json::json!(1.1);
+    signals["kev"] = serde_json::Value::Null;
+    let (epss, kev) = threat_clients(&spawn_threat_mock().await);
+    let report = super::audit(
+        &test_client(spawn_mock_serving(doc).await),
+        &clean_osv_client().await,
+        packages(),
+        &[],
+        ThreatSources {
+            epss: Some(&epss),
+            kev: Some(&kev),
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.matches[0].epss[0].percentile, 0.9);
+    assert_eq!(report.matches[0].kev[0].cve, "CVE-2026-1234");
+}
+
 #[tokio::test]
 async fn threat_data_is_attached_to_match_and_ranks_them() {
     let base = spawn_mock().await;

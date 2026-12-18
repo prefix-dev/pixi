@@ -1,6 +1,7 @@
 //! OSV advisory interpretation, including Basilisk fix metadata.
 
 use serde::Deserialize;
+use threat_feeds::{EpssScore, KevEntry, RansomwareCampaignUse};
 
 use crate::{
     report::{
@@ -20,9 +21,50 @@ struct BasiliskFixMetadata {
     source_event_index: Option<usize>,
 }
 
-/// The `basilisk` block of an affected entry's `database_specific`.
+/// The `basilisk` block of a document or affected entry.
 fn basilisk_block(database_specific: Option<&serde_json::Value>) -> Option<&serde_json::Value> {
     database_specific?.get("basilisk")
+}
+
+/// Basilisk joins both feeds on the document's canonical CVE, not its aliases.
+/// Decode each signal independently so an invalid one falls back to its feed.
+pub(crate) fn priority_signals(doc: &OsvVulnerability) -> Option<&serde_json::Value> {
+    basilisk_block(doc.database_specific.as_ref())?.get("priority_signals")
+}
+
+pub(crate) fn epss_score(cve: &str, signals: &serde_json::Value) -> Option<EpssScore> {
+    let epss = signals.get("epss")?;
+    let score = epss["score"].as_f64()?;
+    let percentile = epss["percentile"].as_f64()?;
+    if !(0.0..=1.0).contains(&score) || !(0.0..=1.0).contains(&percentile) {
+        return None;
+    }
+    Some(EpssScore {
+        cve: cve.to_owned(),
+        epss: score,
+        percentile,
+        date: epss["score_date"].as_str()?.to_owned(),
+    })
+}
+
+pub(crate) fn kev_entry(cve: &str, signals: &serde_json::Value) -> Option<(String, KevEntry)> {
+    let kev = signals.get("kev")?;
+    let entry = KevEntry {
+        cve: cve.to_owned(),
+        vendor_project: kev["vendor_project"].as_str()?.to_owned(),
+        product: kev["product"].as_str()?.to_owned(),
+        vulnerability_name: kev["vulnerability_name"].as_str()?.to_owned(),
+        date_added: kev["date_added"].as_str()?.to_owned(),
+        required_action: kev["required_action"].as_str()?.to_owned(),
+        due_date: kev["due_date"].as_str().unwrap_or_default().to_owned(),
+        known_ransomware_campaign_use: if kev["known_ransomware_campaign_use"].as_bool()? {
+            RansomwareCampaignUse::Known
+        } else {
+            RansomwareCampaignUse::Unknown
+        },
+        notes: String::new(),
+    };
+    Some((kev["catalog_date"].as_str()?.to_owned(), entry))
 }
 
 fn reported_fixes(affected: &OsvAffected) -> impl Iterator<Item = BasiliskFixMetadata> {
