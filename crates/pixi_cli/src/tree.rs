@@ -397,10 +397,11 @@ impl<'a> DependencyMapBuilder<'a> {
         dep_map: &mut HashMap<PackageId, Package>,
     ) {
         let mut record = |id: PackageId, requirement: DirectRequirement| {
-            if let Some(package) = dep_map.get_mut(&id)
-                && !package.requested_in.contains(&requirement)
-            {
-                package.requested_in.push(requirement);
+            if let Some(package) = dep_map.get_mut(&id) {
+                let requested_in = package.requested_in.get_or_insert_default();
+                if !requested_in.contains(&requirement) {
+                    requested_in.push(requirement);
+                }
             }
         };
         for feature in environment
@@ -474,7 +475,7 @@ impl<'a> DependencyMapBuilder<'a> {
                 dependencies,
                 needed_by: Vec::new(),
                 dev_sources: Vec::new(),
-                requested_in: Vec::new(),
+                requested_in: Some(Vec::new()),
                 source,
             };
             out.insert(package.id(), package);
@@ -620,12 +621,15 @@ async fn add_dev_sources(
                     };
                     for (feature, spelling) in features_by_source.get(&source).into_iter().flatten()
                     {
-                        package.requested_in.push(DirectRequirement {
-                            feature: feature.clone(),
-                            kind: RequirementKind::Dev {
-                                source: spelling.clone(),
-                            },
-                        });
+                        package
+                            .requested_in
+                            .get_or_insert_default()
+                            .push(DirectRequirement {
+                                feature: feature.clone(),
+                                kind: RequirementKind::Dev {
+                                    source: spelling.clone(),
+                                },
+                            });
                     }
                 }
                 package.dev_sources = requirement.sources;

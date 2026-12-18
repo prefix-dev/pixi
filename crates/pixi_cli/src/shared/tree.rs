@@ -76,8 +76,9 @@ pub struct Package {
     pub source: PackageSource,
     /// The `[dev]` entries whose source packages require this package.
     pub dev_sources: Vec<String>,
-    /// The features that request this package directly.
-    pub requested_in: Vec<DirectRequirement>,
+    /// The features that request this package directly, or `None` where
+    /// requests aren't tracked, such as in global environments.
+    pub requested_in: Option<Vec<DirectRequirement>>,
 }
 
 impl Package {
@@ -105,8 +106,10 @@ pub struct TreeNode {
     pub is_explicit: bool,
     /// The `[dev]` entries whose source packages require this package.
     pub dev_sources: Vec<String>,
-    /// The features that request this package directly.
-    pub requested_in: Vec<DirectRequirement>,
+    /// The features that request this package directly, or `None` where
+    /// requests aren't tracked, such as in global environments.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub requested_in: Option<Vec<DirectRequirement>>,
     pub via_extras: Vec<String>,
     pub is_deduplicated: bool,
     #[serde(flatten)]
@@ -339,7 +342,8 @@ fn dependency_nodes(
                 kind: None,
                 is_explicit: false,
                 dev_sources: Vec::new(),
-                requested_in: Vec::new(),
+                // Tracked like the requests of the package that requires it.
+                requested_in: package.requested_in.as_ref().map(|_| Vec::new()),
                 via_extras: edge.via_extras.clone(),
                 is_deduplicated,
                 children: Children::Dependencies(Vec::new()),
@@ -498,7 +502,7 @@ fn print_children(
 ) -> std::io::Result<()> {
     // A deduplicated node was shown with its requests earlier.
     let requests = if show_requests && !node.is_deduplicated {
-        node.requested_in.as_slice()
+        node.requested_in.as_deref().unwrap_or_default()
     } else {
         &[]
     };
@@ -642,7 +646,7 @@ mod tests {
             needed_by: Vec::new(),
             source,
             dev_sources: Vec::new(),
-            requested_in: Vec::new(),
+            requested_in: Some(Vec::new()),
         }
     }
 
@@ -687,18 +691,18 @@ mod tests {
             kind,
         };
         dep_map.get_mut(&conda_id("a")).unwrap().requested_in =
-            vec![request("default", RequirementKind::Run)];
-        dep_map.get_mut(&conda_id("b")).unwrap().requested_in = vec![
+            Some(vec![request("default", RequirementKind::Run)]);
+        dep_map.get_mut(&conda_id("b")).unwrap().requested_in = Some(vec![
             request("default", RequirementKind::Run),
             request("test", RequirementKind::Run),
-        ];
+        ]);
         dep_map
             .get_mut(&PackageId {
                 name: "d".into(),
                 source: PackageSource::Pypi,
             })
             .unwrap()
-            .requested_in = vec![request("default", RequirementKind::Pypi)];
+            .requested_in = Some(vec![request("default", RequirementKind::Pypi)]);
         let dev = |source: &str| {
             request(
                 "default",
@@ -707,8 +711,9 @@ mod tests {
                 },
             )
         };
-        dep_map.get_mut(&conda_id("c")).unwrap().requested_in = vec![dev("mypkg"), dev("otherpkg")];
-        dep_map.get_mut(&conda_id("e")).unwrap().requested_in = vec![dev("mypkg")];
+        dep_map.get_mut(&conda_id("c")).unwrap().requested_in =
+            Some(vec![dev("mypkg"), dev("otherpkg")]);
+        dep_map.get_mut(&conda_id("e")).unwrap().requested_in = Some(vec![dev("mypkg")]);
         (dep_map, direct_deps)
     }
 
@@ -813,6 +818,20 @@ mod tests {
         └── d 1.0
             └── [feature: 'default'] (pypi)
         ");
+    }
+
+    /// Without tracked requests, as in global environments, the JSON nodes
+    /// have no `requested_in` field.
+    #[test]
+    fn json_omits_untracked_requests() {
+        let (mut dep_map, direct_deps) = graph();
+        for package in dep_map.values_mut() {
+            package.requested_in = None;
+        }
+        let tree = build_dependency_tree(&dep_map, &direct_deps, None).unwrap();
+        let mut json = Vec::new();
+        print_tree_json(&mut json, &tree).unwrap();
+        assert!(!String::from_utf8(json).unwrap().contains("requested_in"));
     }
 
     #[test]
