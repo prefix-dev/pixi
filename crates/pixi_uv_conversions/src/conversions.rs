@@ -6,7 +6,7 @@ use std::{
 use crate::GitUrlWithPrefix;
 use crate::git_url::decode_windows_drive_letter;
 use pep440_rs::VersionSpecifiers;
-use pixi_config::{PyPIConfig, PyPIProxyIndex};
+use pixi_config::{Config, PyPIProxyIndex};
 use pixi_git::{git::GitReference as PixiGitReference, sha::GitSha as PixiGitSha};
 use pixi_manifest::pypi::{
     ResolvedPypiExcludeNewer,
@@ -168,12 +168,15 @@ fn to_uv_proxy_index(proxy: &PyPIProxyIndex) -> Result<ProxyIndex, ProxyIndexErr
 }
 
 /// Parse request policies once per uv context.
-pub fn to_uv_proxy_indexes(config: &PyPIConfig) -> Result<Vec<UvProxyIndex>, ProxyIndexError> {
+pub fn to_uv_proxy_indexes(config: &Config) -> Result<Vec<UvProxyIndex>, ProxyIndexError> {
     let mut names = HashSet::new();
     let mut upstreams = HashSet::new();
     let mut proxies = Vec::new();
 
-    for proxy in &config.proxy_index {
+    if config.pypi_config.proxy_index.is_empty() {
+        return Ok(proxies);
+    }
+    for proxy in &config.pypi_config.proxy_index {
         // Unnamed proxies do not participate in name-based credential lookup.
         if let Some(name) = &proxy.name
             && (name.is_empty() || !names.insert(name))

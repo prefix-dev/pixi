@@ -260,7 +260,7 @@ impl UvResolutionContext {
             shared_state: UniversalState::default(),
             extra_middleware: ExtraMiddleware(uv_middlewares(config, client.clone())?),
             proxies: config.get_proxies().map_err(ReqwestClientError::Proxy)?,
-            proxy_indexes: to_uv_proxy_indexes(&config.pypi_config)?,
+            proxy_indexes: to_uv_proxy_indexes(config)?,
             tls_no_verify: config.tls_no_verify(),
             client: client.into_client(),
             use_system_certs: should_use_system_certs_for_uv(config),
