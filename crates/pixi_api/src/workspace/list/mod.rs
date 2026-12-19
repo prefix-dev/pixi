@@ -171,7 +171,7 @@ pub async fn list(
                 &uv_context.proxy_indexes,
                 pypi_dependencies
                     .iter_specs()
-                    .filter_map(|(_, spec)| spec.index().map(|url| url.as_str())),
+                    .filter_map(|(_, spec)| spec.registry_index().map(|index| index.route())),
             )?;
             let record = python_record
                 .record()

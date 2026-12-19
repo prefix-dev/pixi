@@ -510,15 +510,26 @@ pub async fn resolve_pypi(
         .ok_or_else(|| SolveError::UnknownPlatform(platform.clone()))?;
     let marker_environment = determine_marker_environment(pixi_platform, python_record.as_ref())?;
 
-    let requirements = dependencies
-        .into_iter()
-        .flat_map(|(name, req)| {
-            req.into_iter()
-                .map(move |r| as_uv_req(&r, name.as_ref(), project_root))
-        })
-        .filter_ok(|uv_req| uv_req.evaluate_markers(Some(&marker_environment), &uv_req.extras))
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(SolveError::Requirement)?;
+    // Keep package-specific file prefixes only for active requirements.
+    let mut requirements = Vec::with_capacity(dependencies.len());
+    let mut explicit_indexes = Vec::new();
+    for (name, specs) in &dependencies {
+        for spec in specs {
+            let req =
+                as_uv_req(spec, name.as_ref(), project_root).map_err(SolveError::Requirement)?;
+            if !req.evaluate_markers(Some(&marker_environment), &req.extras) {
+                continue;
+            }
+
+            // Preserve the manifest metadata that uv's requirement URL omits.
+            if !context.proxy_indexes.is_empty()
+                && let Some(index) = spec.registry_index()
+            {
+                explicit_indexes.push(index.route());
+            }
+            requirements.push(req);
+        }
+    }
 
     // Determine the tags for this particular solve.
     let tags = get_pypi_tags(pixi_platform, python_record.as_ref())?;
@@ -580,22 +591,11 @@ pub async fn resolve_pypi(
         })
         .collect::<Result<Vec<_>, _>>()?;
 
-    // Include only registry pins from the active requirements, overrides and constraints.
-    let explicit_indexes = requirements
-        .iter()
-        .chain(&dependency_overrides)
-        .chain(&pypi_constraints)
-        .filter_map(|req| match &req.source {
-            RequirementSource::Registry {
-                index: Some(index), ..
-            } => Some(index.url.url().as_str()),
-            _ => None,
-        });
     let index_locations = pypi_options_to_index_locations(
         pypi_options,
         project_root,
         &context.proxy_indexes,
-        explicit_indexes,
+        explicit_indexes.into_iter(),
     )?;
 
     // Create build options

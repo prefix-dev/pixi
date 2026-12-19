@@ -211,21 +211,23 @@ fn index_locations<'a>(
     mut indexes: Vec<Index>,
     flat_indexes: Vec<Index>,
     proxies: &[UvProxyIndex],
-    explicit_indexes: impl Iterator<Item = &'a str>,
+    explicit_indexes: impl Iterator<Item = (&'a str, Option<&'a url::Url>)>,
 ) -> Result<IndexLocations, ConvertFlatIndexLocationError> {
     // A find-links-only environment has no implicit PyPI index.
     let no_index = indexes.is_empty() && !flat_indexes.is_empty();
     let implicit_pypi = !no_index && !indexes.iter().any(|index| index.default);
     let mut proxy_indexes = Vec::new();
 
-    // Package-specific indexes must never enter the search path for other packages.
-    let explicit = if proxies.is_empty() {
-        HashSet::new()
-    } else {
-        explicit_indexes
-            .map(|url| url.trim_end_matches('/'))
-            .collect()
-    };
+    // A package pin must not add its registry to the general search path.
+    if proxies.is_empty() {
+        return Ok(IndexLocations::new(
+            indexes,
+            vec![],
+            flat_indexes,
+            no_index,
+        )?);
+    }
+    let explicit: Vec<_> = explicit_indexes.collect();
 
     for proxy in proxies {
         let target = proxy.upstream.as_str().trim_end_matches('/');
@@ -241,7 +243,10 @@ fn index_locations<'a>(
             // uv resolves this to its implicit PyPI default.
             proxy_indexes.push(proxy.mirror.clone());
             continue;
-        } else if explicit.contains(target) {
+        } else if explicit
+            .iter()
+            .any(|(url, _)| url.trim_end_matches('/') == target)
+        {
             let url = VerbatimUrl::from_url(SafeUrl::from_url(proxy.upstream.clone()));
             let mut index = Index::from_extra_index_url(IndexUrl::from(url));
             index.explicit = true;
@@ -268,10 +273,10 @@ fn index_locations<'a>(
 
 /// Convert the subset of pypi-options to index locations
 pub fn pypi_options_to_index_locations<'a>(
-    options: &PypiOptions,
+    options: &'a PypiOptions,
     base_path: &Path,
     proxies: &[UvProxyIndex],
-    explicit_indexes: impl Iterator<Item = &'a str>,
+    explicit_indexes: impl Iterator<Item = (&'a str, Option<&'a url::Url>)>,
 ) -> Result<IndexLocations, ConvertFlatIndexLocationError> {
     // Check if the base path is absolute
     // Otherwise uv might panic
@@ -325,24 +330,30 @@ pub fn pypi_options_to_index_locations<'a>(
         vec![]
     };
 
+    // Dependency overrides may pin a transitive package to its own index.
+    let overrides = options
+        .dependency_overrides
+        .iter()
+        .flat_map(|map| map.values())
+        .filter_map(|spec| spec.registry_index().map(|index| index.route()));
     index_locations(
         index.chain(extra_indexes).collect(),
         flat_indexes,
         proxies,
-        explicit_indexes,
+        explicit_indexes.chain(overrides),
     )
 }
 
 /// Convert locked indexes to IndexLocations
 ///
 /// The lock file only stores the URLs of the indexes, so the per-index
-/// `exclude-newer` overrides are taken from the manifest.
+/// `exclude-newer` overrides and file prefixes come from the manifest.
 pub fn locked_indexes_to_index_locations<'a>(
     indexes: Option<&rattler_lock::PypiIndexes>,
-    options: &PypiOptions,
+    options: &'a PypiOptions,
     base_path: &Path,
     proxies: &[UvProxyIndex],
-    explicit_indexes: impl Iterator<Item = &'a str>,
+    explicit_indexes: impl Iterator<Item = (&'a str, Option<&'a url::Url>)>,
 ) -> Result<IndexLocations, ConvertFlatIndexLocationError> {
     // Recover the selected upstreams for old locks only when routing is needed.
     let Some(indexes) = indexes else {

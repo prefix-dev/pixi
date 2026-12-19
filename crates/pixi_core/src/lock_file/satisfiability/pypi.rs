@@ -654,7 +654,7 @@ async fn read_local_package_metadata(
         dependencies
             .iter()
             .flat_map(|deps| deps.iter_specs())
-            .filter_map(|(_, spec)| spec.index().map(|url| url.as_str())),
+            .filter_map(|(_, spec)| spec.registry_index().map(|index| index.route())),
     )
     .map_err(|e| {
         PlatformUnsat::FailedToReadLocalMetadata(

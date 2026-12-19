@@ -617,14 +617,31 @@ impl<'a> PyPIEnvironmentUpdater<'a> {
 
         let tags = get_pypi_tags(self.config.platform, python_record.package_record())?;
 
+        // Only activate pins present in the locked wheel records.
+        let proxies = &self.context_config.uv_context.proxy_indexes;
+        let mut locked = HashSet::new();
+        if !proxies.is_empty() {
+            locked.extend(
+                pypi_records
+                    .iter()
+                    .filter_map(|record| record.index_url.as_ref())
+                    .map(|url| url.as_str().trim_end_matches('/')),
+            );
+        }
+
+        // Use the manifest for file prefixes, including pins from solve-group peers.
+        let pins = self
+            .build_config
+            .pinned_indexes
+            .iter()
+            .filter(|index| locked.contains(index.url.as_str().trim_end_matches('/')))
+            .map(|index| index.route());
         let index_locations = locked_indexes_to_index_locations(
             self.context_config.pypi_indexes,
             self.build_config.group_options,
             self.config.lock_file_dir,
-            &self.context_config.uv_context.proxy_indexes,
-            pypi_records
-                .iter()
-                .filter_map(|record| record.index_url.as_ref().map(|url| url.as_str())),
+            proxies,
+            locked.iter().copied().map(|url| (url, None)).chain(pins),
         )?;
 
         // Warn once per plan; direct URLs and local dependencies do not need an index.
