@@ -510,6 +510,9 @@ fn merge_extra_indexes(
                     url: index.url.to_string(),
                 });
             }
+            Some(existing) if existing.artifact_base_url != index.artifact_base_url => {
+                return Err(PypiOptionsMergeError::ConflictingArtifactBases);
+            }
             Some(_) => {}
             None => merged.push(index.clone()),
         }
@@ -519,6 +522,8 @@ fn merge_extra_indexes(
 
 #[derive(Error, Debug)]
 pub enum PypiOptionsMergeError {
+    #[error("conflicting `artifact-base-url` settings for the same extra index")]
+    ConflictingArtifactBases,
     #[error(
         "multiple primary pypi indexes are not supported, found both {first} and {second} across multiple pypi options"
     )]
