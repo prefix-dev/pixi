@@ -20,14 +20,11 @@ impl<'de> toml_span::Deserialize<'de> for PypiIndex {
         // The same table syntax is accepted for primary and pinned indexes.
         let mut th = TableHelper::new(value)?;
         let url = th.required::<TomlFromStr<Url>>("url")?.into_inner();
-        let artifact_base_url = th
-            .optional::<TomlFromStr<Url>>("artifact-base-url")
+        let artifact_url = th
+            .optional::<TomlFromStr<Url>>("artifact-url")
             .map(|url| Box::new(url.into_inner()));
         th.finalize(None)?;
-        Ok(Self {
-            url,
-            artifact_base_url,
-        })
+        Ok(Self { url, artifact_url })
     }
 }
 
@@ -325,10 +322,10 @@ impl From<PixiPypiSpec> for toml_edit::Value {
 
         fn insert_index(table: &mut toml_edit::InlineTable, index: &Option<PypiIndex>) {
             let Some(index) = index else { return };
-            if let Some(base) = &index.artifact_base_url {
+            if let Some(base) = &index.artifact_url {
                 let mut entry = toml_edit::InlineTable::new();
                 entry.insert("url", index.url.as_str().into());
-                entry.insert("artifact-base-url", base.as_str().into());
+                entry.insert("artifact-url", base.as_str().into());
                 table.insert("index", entry.into());
             } else {
                 table.insert("index", index.url.as_str().into());

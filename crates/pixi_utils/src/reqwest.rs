@@ -493,12 +493,12 @@ fn check_proxy_index_mirrors(config: &Config) -> Result<(), ReqwestClientError> 
     for (position, proxy) in config.pypi_config.proxy_index.iter().enumerate() {
         let upstream = &proxy.proxy_for;
         // Custom prefixes are checked after applying manifest precedence.
-        let upstream_files = (proxy.upstream_artifact_base_url.is_none()
+        let upstream_files = (proxy.upstream_artifact_url.is_none()
             && upstream.as_str().trim_end_matches('/') == consts::DEFAULT_PYPI_INDEX_URL.as_str())
         .then(|| &*PYPI_FILES);
 
         // Only source prefixes trigger the HTTP middleware.
-        let endpoints = [upstream, &proxy.url, &proxy.artifact_base_url];
+        let endpoints = [upstream, &proxy.url, &proxy.artifact_url];
         for endpoint in endpoints.into_iter().chain(upstream_files) {
             if let Some(mirror) = config
                 .mirror_map()

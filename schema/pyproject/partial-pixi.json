@@ -1217,15 +1217,15 @@
     },
     "ExtraIndexInlineTable": {
       "title": "ExtraIndexInlineTable",
-      "description": "An extra PyPI index with an optional per-index `exclude-newer` override.",
+      "description": "An extra PyPI index with optional `artifact-url` and `exclude-newer` settings.",
       "type": "object",
       "required": [
         "url"
       ],
       "additionalProperties": false,
       "properties": {
-        "artifact-base-url": {
-          "title": "Artifact-Base-Url",
+        "artifact-url": {
+          "title": "Artifact-Url",
           "description": "The upstream file prefix used to restore canonical URLs when proxying this index",
           "type": "string",
           "minLength": 1,
@@ -2604,8 +2604,8 @@
       ],
       "additionalProperties": false,
       "properties": {
-        "artifact-base-url": {
-          "title": "Artifact-Base-Url",
+        "artifact-url": {
+          "title": "Artifact-Url",
           "description": "The upstream file prefix used to restore canonical URLs when proxying this index",
           "type": "string",
           "minLength": 1,
@@ -2668,7 +2668,7 @@
         },
         "extra-index-urls": {
           "title": "Extra-Index-Urls",
-          "description": "Additional PyPI registries that should be used as extra indexes. Each entry may be a URL string or an inline table with optional `artifact-base-url` and `exclude-newer` settings.",
+          "description": "Additional PyPI registries that should be used as extra indexes. Each entry may be a URL string or an inline table with optional `artifact-url` and `exclude-newer` settings.",
           "type": "array",
           "items": {
             "anyOf": [
@@ -2689,6 +2689,12 @@
               {
                 "exclude-newer": "0d",
                 "url": "https://internal/simple"
+              }
+            ],
+            [
+              {
+                "artifact-url": "https://files.example.com/packages/",
+                "url": "https://example.com/simple"
               }
             ]
           ]

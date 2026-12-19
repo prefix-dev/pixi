@@ -688,7 +688,7 @@ class PyPIIndexInlineTable(StrictBaseModel):
     """A PyPI index and the canonical location of its package files."""
 
     url: NonEmptyStr = Field(description="The Simple API URL")
-    artifact_base_url: NonEmptyStr | None = Field(
+    artifact_url: NonEmptyStr | None = Field(
         None,
         description="The upstream file prefix used to restore canonical URLs when proxying this index",
         examples=["https://files.example.com/packages/"],
@@ -1211,7 +1211,7 @@ class FindLinksURL(StrictBaseModel):
 
 
 class ExtraIndexInlineTable(PyPIIndexInlineTable):
-    """An extra PyPI index with an optional per-index `exclude-newer` override."""
+    """An extra PyPI index with optional `artifact-url` and `exclude-newer` settings."""
 
     url: NonEmptyStr = Field(
         description="The extra index URL",
@@ -1255,10 +1255,16 @@ class PyPIOptions(StrictBaseModel):
     extra_index_urls: list[ExtraIndex] | None = Field(
         None,
         description="Additional PyPI registries that should be used as extra indexes. "
-        "Each entry may be a URL string or an inline table with optional `artifact-base-url` and `exclude-newer` settings.",
+        "Each entry may be a URL string or an inline table with optional `artifact-url` and `exclude-newer` settings.",
         examples=[
             ["https://pypi.org/simple"],
             [{"url": "https://internal/simple", "exclude-newer": "0d"}],
+            [
+                {
+                    "url": "https://example.com/simple",
+                    "artifact-url": "https://files.example.com/packages/",
+                }
+            ],
         ],
     )
     find_links: list[FindLinksPath | FindLinksURL] | None = Field(

@@ -156,7 +156,7 @@ impl NoBinary {
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct PypiExtraIndex {
     /// Canonical prefix for files served by the upstream index.
-    pub artifact_base_url: Option<Url>,
+    pub artifact_url: Option<Url>,
     /// The extra index URL.
     pub url: Url,
     /// Overrides the workspace-level `exclude-newer` cutoff for packages served
@@ -171,7 +171,7 @@ impl PypiExtraIndex {
     pub fn from_url(url: Url) -> Self {
         Self {
             url,
-            artifact_base_url: None,
+            artifact_url: None,
             exclude_newer: None,
         }
     }
@@ -182,7 +182,7 @@ impl Serialize for PypiExtraIndex {
     where
         S: Serializer,
     {
-        if self.exclude_newer.is_none() && self.artifact_base_url.is_none() {
+        if self.exclude_newer.is_none() && self.artifact_url.is_none() {
             return self.url.serialize(serializer);
         }
 
@@ -190,8 +190,8 @@ impl Serialize for PypiExtraIndex {
         use serde::ser::SerializeMap;
         let mut map = serializer.serialize_map(None)?;
         map.serialize_entry("url", &self.url)?;
-        if let Some(base) = &self.artifact_base_url {
-            map.serialize_entry("artifact-base-url", base)?;
+        if let Some(base) = &self.artifact_url {
+            map.serialize_entry("artifact-url", base)?;
         }
         if let Some(cutoff) = &self.exclude_newer {
             map.serialize_entry("exclude-newer", cutoff)?;
@@ -510,8 +510,8 @@ fn merge_extra_indexes(
                     url: index.url.to_string(),
                 });
             }
-            Some(existing) if existing.artifact_base_url != index.artifact_base_url => {
-                return Err(PypiOptionsMergeError::ConflictingArtifactBases);
+            Some(existing) if existing.artifact_url != index.artifact_url => {
+                return Err(PypiOptionsMergeError::ConflictingArtifactUrls);
             }
             Some(_) => {}
             None => merged.push(index.clone()),
@@ -522,8 +522,8 @@ fn merge_extra_indexes(
 
 #[derive(Error, Debug)]
 pub enum PypiOptionsMergeError {
-    #[error("conflicting `artifact-base-url` settings for the same extra index")]
-    ConflictingArtifactBases,
+    #[error("conflicting `artifact-url` settings for the same extra index")]
+    ConflictingArtifactUrls,
     #[error(
         "multiple primary pypi indexes are not supported, found both {first} and {second} across multiple pypi options"
     )]

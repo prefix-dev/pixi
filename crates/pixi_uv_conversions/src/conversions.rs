@@ -94,11 +94,11 @@ pub enum ConvertFlatIndexLocationError {
     #[error(transparent)]
     ProxyIndexConfig(#[from] ProxyIndexConfigError),
     #[error(
-        "set `artifact-base-url` in the manifest or `upstream-artifact-base-url` in the proxy configuration for index '{0}'"
+        "set `artifact-url` in the manifest or `upstream-artifact-url` in the proxy configuration for index '{0}'"
     )]
-    MissingArtifactBase(String),
-    #[error("conflicting `artifact-base-url` values for index '{0}'")]
-    ConflictingArtifactBases(String),
+    MissingArtifactUrl(String),
+    #[error("conflicting `artifact-url` values for index '{0}'")]
+    ConflictingArtifactUrls(String),
     #[error(
         "mirror URL '{mirror}' overlaps with the upstream file prefix for proxied index '{index}'"
     )]
@@ -147,14 +147,14 @@ pub fn pypi_options_to_build_options(
 #[derive(Clone, Debug)]
 pub struct UvProxyIndex {
     upstream: url::Url,
-    upstream_artifact_base_url: Option<url::Url>,
+    upstream_artifact_url: Option<url::Url>,
     mirror_prefixes: std::sync::Arc<[url::Url]>,
     mirror: ProxyIndex,
 }
 
 impl UvProxyIndex {
     /// Validate only selected routes, after the manifest and local config meet.
-    fn artifact_base<'a>(
+    fn artifact_url<'a>(
         &self,
         mut bases: impl Iterator<Item = &'a url::Url>,
     ) -> Result<Option<SafeUrl<Stripped>>, ConvertFlatIndexLocationError> {
@@ -166,16 +166,16 @@ impl UvProxyIndex {
         };
 
         // Only fall back to local configuration when no manifest entry supplies a prefix.
-        let Some(base) = bases.next().or(self.upstream_artifact_base_url.as_ref()) else {
+        let Some(base) = bases.next().or(self.upstream_artifact_url.as_ref()) else {
             if self.upstream.as_str().trim_end_matches('/') == PYPI_URL.as_str() {
                 return Ok(None);
             }
-            return Err(Error::MissingArtifactBase(display(&self.upstream)));
+            return Err(Error::MissingArtifactUrl(display(&self.upstream)));
         };
 
         // Reject ambiguous rewrites and overlapping global HTTP mirrors.
         if bases.any(|other| other != base) {
-            return Err(Error::ConflictingArtifactBases(display(&self.upstream)));
+            return Err(Error::ConflictingArtifactUrls(display(&self.upstream)));
         }
         if let Some(mirror) = self
             .mirror_prefixes
@@ -198,7 +198,7 @@ fn to_uv_proxy_index(proxy: &PyPIProxyIndex) -> Result<ProxyIndex, ProxyIndexErr
         ProxyIndexUpstream::Url(IndexUrl::from(VerbatimUrl::from_url(SafeUrl::from_url(
             proxy.proxy_for.clone(),
         )))),
-        SafeUrl::from_url(proxy.artifact_base_url.clone()).with_policy(Stripped),
+        SafeUrl::from_url(proxy.artifact_url.clone()).with_policy(Stripped),
     );
     mirror.name = proxy.name.as_deref().map(str::parse).transpose()?;
 
@@ -241,7 +241,7 @@ pub fn to_uv_proxy_indexes(config: &Config) -> Result<Vec<UvProxyIndex>, ProxyIn
 
         proxies.push(UvProxyIndex {
             upstream: proxy.proxy_for.clone(),
-            upstream_artifact_base_url: proxy.upstream_artifact_base_url.clone(),
+            upstream_artifact_url: proxy.upstream_artifact_url.clone(),
             mirror_prefixes: mirror_prefixes.clone(),
             mirror: to_uv_proxy_index(proxy)?,
         });
@@ -277,7 +277,7 @@ fn index_locations<'a>(
         .extra_index_urls
         .iter()
         .flatten()
-        .map(|index| (index.url.as_str(), index.artifact_base_url.as_ref()));
+        .map(|index| (index.url.as_str(), index.artifact_url.as_ref()));
 
     for proxy in proxies {
         let target = proxy.upstream.as_str().trim_end_matches('/');
@@ -303,7 +303,7 @@ fn index_locations<'a>(
             .chain(explicit.iter().copied())
             .filter(|(url, _)| url.trim_end_matches('/') == target)
             .filter_map(|(_, base)| base);
-        let base = proxy.artifact_base(bases)?;
+        let base = proxy.artifact_url(bases)?;
 
         // Let uv supply implicit PyPI unless a custom prefix needs an index to own it.
         if let Some(index) = upstream {
@@ -1517,12 +1517,12 @@ mod tests {
             extra_index_urls: Some(vec![
                 PypiExtraIndex::from_url("https://inherit/simple".parse().unwrap()),
                 PypiExtraIndex {
-                    artifact_base_url: None,
+                    artifact_url: None,
                     url: "https://zero/simple".parse().unwrap(),
                     exclude_newer: Some(ExcludeNewer::from_str("0d").unwrap()),
                 },
                 PypiExtraIndex {
-                    artifact_base_url: None,
+                    artifact_url: None,
                     url: "https://custom/simple".parse().unwrap(),
                     exclude_newer: Some(ExcludeNewer::from_str("2025-01-01").unwrap()),
                 },
