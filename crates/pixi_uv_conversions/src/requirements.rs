@@ -99,9 +99,9 @@ pub fn as_uv_req(
     let source = match &req.source {
         PixiPypiSource::Registry { version, index } => RequirementSource::Registry {
             specifier: manifest_version_to_version_specifiers(version)?,
-            index: index.clone().map(|url| {
+            index: index.as_ref().map(|index| {
                 uv_distribution_types::IndexMetadata::from(uv_distribution_types::IndexUrl::from(
-                    VerbatimUrl::from_url(SafeUrl::from_url(url)),
+                    VerbatimUrl::from_url(SafeUrl::from_url(index.url.clone())),
                 ))
             }),
             conflict: None,

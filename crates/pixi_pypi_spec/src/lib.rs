@@ -72,7 +72,7 @@ pub enum PixiPypiSource {
     Registry {
         version: VersionOrStar,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        index: Option<Url>,
+        index: Option<PypiIndex>,
     },
     /// From a git repository.
     Git {
@@ -137,7 +137,7 @@ impl PixiPypiSource {
     /// Returns the custom index URL if this is a Registry source.
     pub fn index(&self) -> Option<&Url> {
         match self {
-            PixiPypiSource::Registry { index, .. } => index.as_ref(),
+            PixiPypiSource::Registry { index, .. } => index.as_ref().map(|index| &index.url),
             _ => None,
         }
     }
@@ -328,6 +328,14 @@ impl PixiPypiSpec {
         self.source.editable()
     }
 
+    /// Include file routing metadata for package-specific indexes.
+    pub fn registry_index(&self) -> Option<&PypiIndex> {
+        match &self.source {
+            PixiPypiSource::Registry { index, .. } => index.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Returns the custom index URL if specified.
     pub fn index(&self) -> Option<&Url> {
         self.source.index()
@@ -501,7 +509,7 @@ mod tests {
     fn test_as_version_for_registry() {
         let spec = PixiPypiSpec::new(PixiPypiSource::Registry {
             version: VersionOrStar::Star,
-            index: Some(Url::parse("https://pypi.example.com").unwrap()),
+            index: Some(Url::parse("https://pypi.example.com").unwrap().into()),
         });
         assert!(spec.as_version().is_some());
         assert_eq!(spec.as_version().unwrap(), &VersionOrStar::Star);
@@ -524,7 +532,7 @@ mod tests {
         let index_url = Url::parse("https://pypi.example.com").unwrap();
         let spec = PixiPypiSpec::new(PixiPypiSource::Registry {
             version: VersionOrStar::Star,
-            index: Some(index_url.clone()),
+            index: Some(index_url.clone().into()),
         });
         assert_eq!(spec.index(), Some(&index_url));
 

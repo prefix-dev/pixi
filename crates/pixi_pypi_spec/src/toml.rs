@@ -100,7 +100,7 @@ struct RawPyPiRequirement {
     pub subdirectory: Option<String>,
 
     // Pinned index
-    pub index: Option<Url>,
+    pub index: Option<PypiIndex>,
 }
 
 impl RawPyPiRequirement {
@@ -236,9 +236,7 @@ impl<'de> toml_span::Deserialize<'de> for RawPyPiRequirement {
 
         let subdirectory = th.optional("subdirectory");
 
-        let index = th
-            .optional::<TomlFromStr<_>>("index")
-            .map(TomlFromStr::into_inner);
+        let index = th.optional("index");
 
         let marker = th
             .optional::<TomlFromStr<_>>("env-markers")
@@ -325,12 +323,15 @@ impl From<PixiPypiSpec> for toml_edit::Value {
             }
         }
 
-        fn insert_index(table: &mut toml_edit::InlineTable, index: &Option<Url>) {
-            if let Some(index) = index {
-                table.insert(
-                    "index",
-                    toml_edit::Value::String(toml_edit::Formatted::new(index.to_string())),
-                );
+        fn insert_index(table: &mut toml_edit::InlineTable, index: &Option<PypiIndex>) {
+            let Some(index) = index else { return };
+            if let Some(base) = &index.artifact_base_url {
+                let mut entry = toml_edit::InlineTable::new();
+                entry.insert("url", index.url.as_str().into());
+                entry.insert("artifact-base-url", base.as_str().into());
+                table.insert("index", entry.into());
+            } else {
+                table.insert("index", index.url.as_str().into());
             }
         }
 
