@@ -22,7 +22,8 @@
 //!
 //! Like most build tools, this compares file size and modification time only,
 //! so a build that overwrites an installed file and restores both goes
-//! unnoticed. The change time is not used: it also changes whenever the
+//! unnoticed. The permissions of directories are compared too, as a build
+//! that makes one read-only would break the install of the next build. The change time is not used: it also changes whenever the
 //! package cache links the same file into another environment. Writes after
 //! the build returned, such as by a server the build started, go unnoticed
 //! too.
@@ -45,7 +46,9 @@ const PREFIX_CHANGES_FILE: &str = "prefix-changes.json";
 /// a build changed it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum EntryState {
-    Directory,
+    Directory {
+        mode: u32,
+    },
     File {
         len: u64,
         modified: Option<SystemTime>,
@@ -64,7 +67,9 @@ impl EntryState {
                 target: fs_err::read_link(path)?,
             }
         } else if file_type.is_dir() {
-            EntryState::Directory
+            EntryState::Directory {
+                mode: directory_mode(metadata),
+            }
         } else if file_type.is_file() {
             EntryState::File {
                 len: metadata.len(),
@@ -74,6 +79,18 @@ impl EntryState {
             EntryState::Other
         })
     }
+}
+
+#[cfg(unix)]
+fn directory_mode(metadata: &Metadata) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    metadata.permissions().mode() & 0o7777
+}
+
+/// Windows ignores the read-only attribute of directories.
+#[cfg(not(unix))]
+fn directory_mode(_metadata: &Metadata) -> u32 {
+    0
 }
 
 /// The entries of a prefix, by their path relative to the prefix.
@@ -95,7 +112,7 @@ impl PrefixSnapshot {
                 let path = entry.path();
                 let state = EntryState::read(&path, &fs_err::symlink_metadata(&path)?)?;
                 let relative = relative.join(entry.file_name());
-                if state == EntryState::Directory {
+                if matches!(state, EntryState::Directory { .. }) {
                     pending.push(relative.clone());
                 }
                 entries.insert(relative, state);
@@ -143,7 +160,7 @@ impl PrefixSnapshot {
                     return Ok(PrefixDiff::Changed(relative));
                 }
                 seen += 1;
-                if state == EntryState::Directory {
+                if matches!(state, EntryState::Directory { .. }) {
                     pending.push(relative);
                 }
             }
@@ -235,8 +252,8 @@ impl TrackedPrefixes {
     /// that does not undo what it did. Returns why the prefixes were removed,
     /// if they were.
     pub fn reset(&self) -> io::Result<Option<RecreateReason>> {
-        let changes = match fs_err::read_to_string(&self.changes_file) {
-            Ok(content) => serde_json::from_str(&content).ok(),
+        let changes = match fs_err::read(&self.changes_file) {
+            Ok(content) => serde_json::from_slice(&content).ok(),
             Err(err) if err.kind() == io::ErrorKind::NotFound => {
                 if !self.any_prefix_exists()? {
                     // A new build directory, nothing to undo.
@@ -267,7 +284,7 @@ impl TrackedPrefixes {
         if reason.is_some() {
             for prefix in &self.prefixes {
                 tracing::debug!("removing {}, to install it again", prefix.display());
-                remove_path(prefix)?;
+                remove_path(prefix, prefix)?;
             }
         }
         Ok(reason)
@@ -306,7 +323,7 @@ impl TrackedPrefixes {
                         path.display()
                     )));
                 }
-                remove_path(&prefix.join(path))?;
+                remove_path(&prefix.join(path), prefix)?;
             }
         }
         Ok(())
@@ -372,19 +389,64 @@ fn is_directory_link(_metadata: &Metadata) -> bool {
     false
 }
 
-/// Removes a file, symlink or directory tree. Succeeds if it does not exist.
-fn remove_path(path: &Path) -> io::Result<()> {
-    let result = match fs_err::symlink_metadata(path) {
-        Ok(metadata) if metadata.is_dir() => fs_err::remove_dir_all(path),
-        // Removes the link only, not what it points to.
-        Ok(metadata) if is_directory_link(&metadata) => fs_err::remove_dir(path),
-        Ok(_) => fs_err::remove_file(path),
-        Err(err) => Err(err),
+/// Removes a file, symlink or directory tree in `prefix`. Succeeds if it does
+/// not exist.
+#[cfg_attr(not(unix), expect(unused_variables))]
+fn remove_path(path: &Path, prefix: &Path) -> io::Result<()> {
+    let result = match remove_entry(path) {
+        // A build can leave directories that cannot be removed from, or
+        // listed, such as a read-only copy of its sources.
+        #[cfg(unix)]
+        Err(err) if err.kind() == io::ErrorKind::PermissionDenied => {
+            if let Some(parent) = path.parent().filter(|parent| parent.starts_with(prefix)) {
+                make_directory_removable(parent)?;
+            }
+            make_directories_removable(path)?;
+            remove_entry(path)
+        }
+        result => result,
     };
     match result {
         Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
         result => result,
     }
+}
+
+fn remove_entry(path: &Path) -> io::Result<()> {
+    match fs_err::symlink_metadata(path) {
+        Ok(metadata) if metadata.is_dir() => fs_err::remove_dir_all(path),
+        // Removes the link only, not what it points to.
+        Ok(metadata) if is_directory_link(&metadata) => fs_err::remove_dir(path),
+        Ok(_) => fs_err::remove_file(path),
+        Err(err) => Err(err),
+    }
+}
+
+/// Lets the owner list and remove the entries of the directories in the tree
+/// at `path`, without following symlinks. Files need no permissions to be
+/// removed, so they are left alone.
+#[cfg(unix)]
+fn make_directories_removable(path: &Path) -> io::Result<()> {
+    if !fs_err::symlink_metadata(path)?.is_dir() {
+        return Ok(());
+    }
+    make_directory_removable(path)?;
+    for entry in fs_err::read_dir(path)? {
+        make_directories_removable(&entry?.path())?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn make_directory_removable(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let mut permissions = fs_err::symlink_metadata(path)?.permissions();
+    let mode = permissions.mode();
+    if mode & 0o700 != 0o700 {
+        permissions.set_mode(mode | 0o700);
+        fs_err::set_permissions(path, permissions)?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -433,6 +495,14 @@ mod tests {
         }
     }
 
+    /// Lets the temporary directory be removed after a failed test too.
+    #[cfg(unix)]
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            let _ = make_directories_removable(&self.build_directory);
+        }
+    }
+
     /// What a build installing the package into `$PREFIX` leaves behind.
     fn install_package(prefix: &Path) {
         fs_err::create_dir_all(prefix.join("include/pkg")).unwrap();
@@ -475,6 +545,74 @@ mod tests {
         assert!(fixture.host.join("conda-meta/dep-1-0.json").exists());
         assert!(fixture.build.join("lib/libdep.so").exists());
         assert_eq!(fixture.changes(), Some(PrefixChanges::Unknown));
+    }
+
+    /// Sets the mode of the directory at `path`.
+    #[cfg(unix)]
+    fn set_mode(path: &Path, mode: u32) {
+        use std::os::unix::fs::PermissionsExt;
+        fs_err::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn read_only_directories_added_by_a_build_are_removed() {
+        let fixture = Fixture::new();
+        let prefixes = fixture.prefixes();
+
+        let snapshots = prefixes.begin_build().unwrap();
+        install_package(&fixture.host);
+        let sources = fixture.host.join("share/pkg/src");
+        fs_err::create_dir_all(sources.join("unlisted")).unwrap();
+        fs_err::write(sources.join("unlisted/file.c"), "pkg").unwrap();
+        fs_err::write(sources.join("file.c"), "pkg").unwrap();
+        set_mode(&sources.join("unlisted"), 0o000);
+        set_mode(&sources, 0o555);
+        prefixes.finish_build(&snapshots).unwrap();
+
+        assert_eq!(prefixes.reset().unwrap(), None);
+        assert!(!fixture.host.join("share").exists());
+        assert!(fixture.host.join("lib/libdep.so").exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prefixes_are_recreated_if_a_build_made_an_installed_directory_read_only() {
+        let fixture = Fixture::new();
+        let prefixes = fixture.prefixes();
+
+        let snapshots = prefixes.begin_build().unwrap();
+        set_mode(&fixture.host.join("lib"), 0o555);
+        prefixes.finish_build(&snapshots).unwrap();
+
+        assert_eq!(
+            prefixes.reset().unwrap(),
+            Some(RecreateReason::Changed {
+                prefix: fixture.host.clone(),
+                path: PathBuf::from("lib"),
+            })
+        );
+        assert!(!fixture.host.exists());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn prefixes_with_read_only_directories_are_recreated() {
+        let fixture = Fixture::new();
+        let prefixes = fixture.prefixes();
+
+        let snapshots = prefixes.begin_build().unwrap();
+        fs_err::write(fixture.host.join("lib/libdep.so"), "overwritten").unwrap();
+        set_mode(&fixture.host.join("lib"), 0o555);
+        set_mode(&fixture.host, 0o555);
+        prefixes.finish_build(&snapshots).unwrap();
+
+        assert!(matches!(
+            prefixes.reset().unwrap(),
+            Some(RecreateReason::Changed { .. })
+        ));
+        assert!(!fixture.host.exists());
+        assert!(!fixture.build.exists());
     }
 
     #[test]

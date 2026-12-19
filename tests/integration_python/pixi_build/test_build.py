@@ -292,6 +292,38 @@ def test_rebuild_does_not_see_files_of_previous_build(
 
 @pytest.mark.slow
 @pytest.mark.skipif(CURRENT_PLATFORM.startswith("win"), reason="the build script is a bash script")
+def test_rebuild_removes_read_only_directories_of_previous_build(
+    pixi: Path, simple_workspace: Workspace
+) -> None:
+    """A build can leave a directory in the host prefix that its files
+    cannot be removed from. The next build still starts without them."""
+    name = simple_workspace.recipe["package"]["name"]
+    share = f"$PREFIX/share/{name}"
+
+    def build_script(file_name: str) -> list[str]:
+        return [
+            f'if [ -e "{share}" ]; then echo "stale files in the host prefix"; exit 1; fi',
+            f'mkdir -p "{share}"',
+            f'echo built > "{share}/{file_name}"',
+            f'chmod a-w "{share}"',
+        ]
+
+    simple_workspace.recipe["build"] = {"script": build_script("first.txt")}
+    simple_workspace.write_files()
+    install(pixi, simple_workspace, expect_build=True)
+    assert_build_only_added_files(simple_workspace)
+
+    simple_workspace.recipe["build"] = {"script": build_script("second.txt")}
+    simple_workspace.write_files()
+    install(pixi, simple_workspace, expect_build=True)
+    assert_build_only_added_files(simple_workspace)
+
+    installed = simple_workspace.workspace_dir.joinpath(".pixi", "envs", "default", "share", name)
+    assert sorted(path.name for path in installed.iterdir()) == ["second.txt"]
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(CURRENT_PLATFORM.startswith("win"), reason="the build script is a bash script")
 def test_rebuild_resets_host_prefix_of_untracked_build_directory(
     pixi: Path, simple_workspace: Workspace
 ) -> None:

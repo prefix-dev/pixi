@@ -42,11 +42,11 @@ pub enum SourceBuildError {
     CreateBuildEnvironmentDirectory(#[source] Arc<std::io::Error>),
 
     #[error(
-        "failed to remove what the previous build left in the build and host prefixes of {}",
+        "failed to reset the build and host prefixes of {} for the next build",
         directory.display()
     )]
     #[diagnostic(help(
-        "a process started by the previous build may still be using a file in them; stop it, or remove the directory"
+        "a process started by the previous build may still be using a file in them, or the build left directories owned by another user or immutable files; stop the process, or remove the directory"
     ))]
     ResetBuildPrefixes {
         directory: PathBuf,
