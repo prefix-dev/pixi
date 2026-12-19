@@ -93,11 +93,15 @@ pub enum ConvertFlatIndexLocationError {
     NotAbsolute(PathBuf),
     #[error(transparent)]
     ProxyIndexConfig(#[from] ProxyIndexConfigError),
-    #[error("set `artifact-base-url` in the manifest for proxied index '{0}'")]
+    #[error(
+        "set `artifact-base-url` in the manifest or `upstream-artifact-base-url` in the proxy configuration for index '{0}'"
+    )]
     MissingArtifactBase(String),
     #[error("conflicting `artifact-base-url` values for index '{0}'")]
     ConflictingArtifactBases(String),
-    #[error("mirror URL '{mirror}' overlaps with `artifact-base-url` for proxied index '{index}'")]
+    #[error(
+        "mirror URL '{mirror}' overlaps with the upstream file prefix for proxied index '{index}'"
+    )]
     ArtifactMirrorConflict { mirror: String, index: String },
 }
 
@@ -143,6 +147,7 @@ pub fn pypi_options_to_build_options(
 #[derive(Clone, Debug)]
 pub struct UvProxyIndex {
     upstream: url::Url,
+    upstream_artifact_base_url: Option<url::Url>,
     mirror_prefixes: std::sync::Arc<[url::Url]>,
     mirror: ProxyIndex,
 }
@@ -159,7 +164,9 @@ impl UvProxyIndex {
                 .with_policy(Stripped)
                 .to_string()
         };
-        let Some(base) = bases.next() else {
+
+        // Only fall back to local configuration when no manifest entry supplies a prefix.
+        let Some(base) = bases.next().or(self.upstream_artifact_base_url.as_ref()) else {
             if self.upstream.as_str().trim_end_matches('/') == PYPI_URL.as_str() {
                 return Ok(None);
             }
@@ -234,6 +241,7 @@ pub fn to_uv_proxy_indexes(config: &Config) -> Result<Vec<UvProxyIndex>, ProxyIn
 
         proxies.push(UvProxyIndex {
             upstream: proxy.proxy_for.clone(),
+            upstream_artifact_base_url: proxy.upstream_artifact_base_url.clone(),
             mirror_prefixes: mirror_prefixes.clone(),
             mirror: to_uv_proxy_index(proxy)?,
         });
@@ -273,29 +281,20 @@ fn index_locations<'a>(
 
     for proxy in proxies {
         let target = proxy.upstream.as_str().trim_end_matches('/');
-        let pypi = target == PYPI_URL.as_str();
+        let implicit = implicit_pypi && target == PYPI_URL.as_str();
 
         // The original index owns the prefix used to restore canonical file URLs.
         let upstream = indexes
             .iter_mut()
             .find(|index| index.raw_url().as_str().trim_end_matches('/') == target);
-        let index = if let Some(index) = upstream {
-            index
-        } else if implicit_pypi && pypi {
-            // uv resolves this to its implicit PyPI default.
-            proxy_indexes.push(proxy.mirror.clone());
-            continue;
-        } else if explicit
-            .iter()
-            .any(|(url, _)| url.trim_end_matches('/') == target)
+        if upstream.is_none()
+            && !implicit
+            && !explicit
+                .iter()
+                .any(|(url, _)| url.trim_end_matches('/') == target)
         {
-            let url = VerbatimUrl::from_url(SafeUrl::from_url(proxy.upstream.clone()));
-            let mut index = Index::from_extra_index_url(IndexUrl::from(url));
-            index.explicit = true;
-            indexes.push_mut(index)
-        } else {
             continue;
-        };
+        }
 
         // Restore file prefixes from the manifest even when indexes came from a lock.
         let bases = primary
@@ -304,7 +303,24 @@ fn index_locations<'a>(
             .chain(explicit.iter().copied())
             .filter(|(url, _)| url.trim_end_matches('/') == target)
             .filter_map(|(_, base)| base);
-        index.artifact_base_url = proxy.artifact_base(bases)?;
+        let base = proxy.artifact_base(bases)?;
+
+        // Let uv supply implicit PyPI unless a custom prefix needs an index to own it.
+        if let Some(index) = upstream {
+            index.artifact_base_url = base;
+        } else if !implicit || base.is_some() {
+            let url = IndexUrl::from(VerbatimUrl::from_url(SafeUrl::from_url(
+                proxy.upstream.clone(),
+            )));
+            let mut index = if implicit {
+                Index::from_index_url(url)
+            } else {
+                Index::from_extra_index_url(url)
+            };
+            index.explicit = !implicit;
+            index.artifact_base_url = base;
+            indexes.push(index);
+        }
         proxy_indexes.push(proxy.mirror.clone());
     }
 

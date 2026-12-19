@@ -1443,6 +1443,9 @@ pub struct PyPIProxyIndex {
     pub name: Option<String>,
     /// Upstream Simple API URL.
     pub proxy_for: Url,
+    /// Canonical file prefix when the manifest omits `artifact-base-url`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_artifact_base_url: Option<Url>,
     /// Mirror's Simple API URL.
     pub url: Url,
     /// Prefix for package files served by the mirror.
