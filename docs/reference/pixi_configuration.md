@@ -471,24 +471,34 @@ pypi-proxy = true
 name = "anything"
 proxy-for = "https://pypi.org/simple/"
 url = "https://mirrors.example.com/pypi/web/simple/"
-artifact-base-url = "https://mirrors.example.com/pypi/web/packages/"
+artifact-url = "https://mirrors.example.com/pypi/web/packages/"
 ```
 
 Set `proxy-for` to the URL of the upstream Simple API.
 The optional `name` parameter is used to identify the proxy for credential lookups; if provided, its value must be unique.
-Set `url` to the Simple API of the mirror, and set `artifact-base-url` to the prefix of the file links returned by that API, the mirror must preserve the path under the file prefix.
+Set `url` to the Simple API of the mirror, and set `artifact-url` to the prefix of the file links returned by that API, the mirror must preserve the path under the file prefix.
 For PyPI, uv knows that the upstream prefix is `https://files.pythonhosted.org/packages/`.
 
-For a private index, also set `upstream-artifact-base-url` to the original file prefix.
+For other indexes, declare the upstream file prefix in the [project manifest](pixi_manifest.md#alternative-registries)
+or set `upstream-artifact-url` on the proxy in your global `config.toml`.
+The manifest takes precedence. A global fallback lets projects keep plain URL strings, including package-specific `index` values.
 The index and its files can be hosted on different domains.
+
+```toml title="pixi.toml"
+[pypi-options]
+extra-index-urls = [
+    { url = "https://pypi.example.com/simple/", artifact-url = "https://cdn.example.com/packages/" },
+]
+```
 
 ```toml title="config.toml"
 [[pypi-config.proxy-index]]
 name = "corp-mirror"
 proxy-for = "https://pypi.example.com/simple/"
-upstream-artifact-base-url = "https://cdn.example.com/packages/"
+# Optional fallback for projects that omit the upstream file prefix.
+upstream-artifact-url = "https://cdn.example.com/packages/"
 url = "https://mirror.example.com/simple/"
-artifact-base-url = "https://mirror.example.com/packages/"
+artifact-url = "https://mirror.example.com/packages/"
 authenticate = "always"
 cache-control = { api = "max-age=600", files = "max-age=86400" }
 ```

@@ -712,6 +712,25 @@ Often you might want to use an alternative or extra index for your workspace. Th
    This is similar to the `--find-links` option in `pip`. These are merged across features into an
    environment.
 
+When using a [PyPI proxy](pixi_configuration.md#pypi-proxies), `artifact-url` specifies the
+upstream file prefix used to restore original file URLs in `pixi.lock`. If omitted, Pixi uses
+`upstream-artifact-url` from the matching proxy in `config.toml`. PyPI also has a built-in default.
+The mirror's own file prefix belongs in `config.toml`.
+
+`index-url`, `extra-index-urls` entries and package-specific `index` values accept either a URL string
+or an inline table. A package-specific index remains private to that package.
+
+```toml
+[pypi-options]
+index-url = { url = "https://primary.example.com/simple/", artifact-url = "https://primary.example.com/files/" }
+extra-index-urls = [
+    { url = "https://corp.example.com/simple/", artifact-url = "https://cdn.example.com/packages/", exclude-newer = "0d" },
+]
+
+[pypi-dependencies]
+internal = { version = "*", index = { url = "https://private.example.com/simple/", artifact-url = "https://private.example.com/files/" } }
+```
+
 An example:
 
 ```toml
