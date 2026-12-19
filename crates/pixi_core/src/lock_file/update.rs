@@ -1481,8 +1481,21 @@ impl<'p> LockFileDerivedData<'p> {
                     let pypi_indexes = self.locked_env(environment)?.pypi_indexes().cloned();
                     let index_strategy = environment.pypi_options().index_strategy.clone();
                     // Per-index overrides and legacy index defaults belong to the solve group.
-                    let group_options =
-                        GroupedEnvironment::from(environment.clone()).pypi_options();
+                    let group = GroupedEnvironment::from(environment.clone());
+                    let group_options = group.pypi_options();
+                    let dependencies = (!uv_context.proxy_indexes.is_empty())
+                        .then(|| group.pypi_dependencies(Some(best_declared_platform)));
+                    let pinned_indexes = dependencies
+                        .iter()
+                        .flat_map(|deps| deps.iter_specs().map(|(_, spec)| spec))
+                        .chain(
+                            group_options
+                                .dependency_overrides
+                                .iter()
+                                .flat_map(|map| map.values()),
+                        )
+                        .filter_map(|spec| spec.registry_index())
+                        .collect();
                     let pypi_exclude_newer = environment.pypi_exclude_newer_config_resolved();
                     let skip_wheel_filename_check =
                         environment.pypi_options().skip_wheel_filename_check;
@@ -1501,6 +1514,7 @@ impl<'p> LockFileDerivedData<'p> {
                         no_binary: &no_binary,
                         index_strategy: index_strategy.as_ref(),
                         group_options: &group_options,
+                        pinned_indexes,
                         exclude_newer: &pypi_exclude_newer,
                         skip_wheel_filename_check,
                         link_mode: Some(derive_link_mode(

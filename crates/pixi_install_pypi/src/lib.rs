@@ -370,6 +370,8 @@ pub struct PyPIBuildConfig<'a> {
     pub no_build: &'a NoBuild,
     pub no_binary: &'a NoBinary,
     pub index_strategy: Option<&'a pixi_manifest::pypi::pypi_options::IndexStrategy>,
+    /// Package-specific indexes from the solve group.
+    pub pinned_indexes: Vec<&'a pixi_manifest::pypi::pypi_options::PypiIndex>,
     /// Solve-group indexes and per-index overrides missing from the lock file.
     pub group_options: &'a pixi_manifest::pypi::pypi_options::PypiOptions,
     pub exclude_newer: &'a ResolvedPypiExcludeNewer,
