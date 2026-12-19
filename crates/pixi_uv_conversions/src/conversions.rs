@@ -281,7 +281,8 @@ pub fn pypi_options_to_index_locations<'a>(
     // Convert the index to a `IndexUrl`
     let index = options
         .index_url
-        .clone()
+        .as_ref()
+        .map(|index| index.url.clone())
         .map(SafeUrl::from_url)
         .map(VerbatimUrl::from_url)
         .map(IndexUrl::from)

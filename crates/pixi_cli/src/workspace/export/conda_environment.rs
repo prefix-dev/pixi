@@ -214,7 +214,7 @@ fn build_env_yaml(
             }
         }
         if let Some(ref index_url) = pypi_options.index_url {
-            pip_dependencies.insert(0, format!("--index-url {index_url}"));
+            pip_dependencies.insert(0, format!("--index-url {}", index_url.url));
         }
 
         env_yaml
@@ -380,7 +380,7 @@ fn build_env_yaml_from_lock_file(
             }
         }
         if let Some(ref index_url) = pypi_options.index_url {
-            pip_dependencies.insert(0, format!("--index-url {index_url}"));
+            pip_dependencies.insert(0, format!("--index-url {}", index_url.url));
         }
 
         env_yaml

@@ -4,20 +4,23 @@ expression: options
 ---
 PypiOptions {
     index_url: Some(
-        Url {
-            scheme: "https",
-            cannot_be_a_base: false,
-            username: "",
-            password: None,
-            host: Some(
-                Domain(
-                    "pypi.org",
+        PypiIndex {
+            url: Url {
+                scheme: "https",
+                cannot_be_a_base: false,
+                username: "",
+                password: None,
+                host: Some(
+                    Domain(
+                        "pypi.org",
+                    ),
                 ),
-            ),
-            port: None,
-            path: "/simple",
-            query: None,
-            fragment: None,
+                port: None,
+                path: "/simple",
+                query: None,
+                fragment: None,
+            },
+            artifact_base_url: None,
         },
     ),
     extra_index_urls: Some(

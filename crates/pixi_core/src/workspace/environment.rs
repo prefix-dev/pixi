@@ -1511,7 +1511,7 @@ mod tests {
 
         let foo_opts = manifest.environment("foo").unwrap().pypi_options();
         assert_eq!(
-            foo_opts.index_url.unwrap().to_string(),
+            foo_opts.index_url.unwrap().url.to_string(),
             "https://mypypi.org/simple"
         );
         assert_eq!(
@@ -1538,7 +1538,7 @@ mod tests {
         let foo_bar_opts = manifest.environment("foobar").unwrap().pypi_options();
 
         assert_eq!(
-            foo_bar_opts.index_url.unwrap().to_string(),
+            foo_bar_opts.index_url.unwrap().url.to_string(),
             "https://mypypi.org/simple"
         );
 
@@ -1618,7 +1618,7 @@ mod tests {
 
         let build_opts = manifest.environment("build").unwrap().pypi_options();
         assert_eq!(
-            build_opts.index_url.unwrap().to_string(),
+            build_opts.index_url.unwrap().url.to_string(),
             "https://private.example.com/simple/"
         );
     }
@@ -1648,7 +1648,7 @@ mod tests {
 
         let opts = manifest.environment("custom").unwrap().pypi_options();
         assert_eq!(
-            opts.index_url.unwrap().to_string(),
+            opts.index_url.unwrap().url.to_string(),
             "https://feature.example.com/simple/"
         );
     }
@@ -1678,7 +1678,7 @@ mod tests {
 
         let opts = manifest.environment("ab").unwrap().pypi_options();
         assert_eq!(
-            opts.index_url.unwrap().to_string(),
+            opts.index_url.unwrap().url.to_string(),
             "https://shared.example.com/simple/"
         );
     }

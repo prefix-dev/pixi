@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use indexmap::IndexMap;
 use indexmap::IndexSet;
 use pep508_rs::PackageName;
+pub use pixi_pypi_spec::PypiIndex;
 use pixi_pypi_spec::{PixiPypiSpec, PypiPackageName};
 use pixi_spec::ExcludeNewer;
 use serde::{Serialize, Serializer, ser::SerializeSeq};
@@ -200,7 +201,7 @@ impl Serialize for PypiExtraIndex {
 #[serde(rename_all = "kebab-case")]
 pub struct PypiOptions {
     /// The index URL to use as the primary pypi index
-    pub index_url: Option<Url>,
+    pub index_url: Option<PypiIndex>,
     /// Any extra indexes to use, that will be searched after the primary index
     pub extra_index_urls: Option<Vec<PypiExtraIndex>>,
     /// Flat indexes also called `--find-links` in pip
@@ -242,7 +243,7 @@ impl PypiOptions {
         skip_wheel_filename_check: Option<bool>,
     ) -> Self {
         Self {
-            index_url: index,
+            index_url: index.map(Into::into),
             extra_index_urls: extra_indexes,
             find_links: flat_indexes,
             no_build_isolation,
@@ -277,7 +278,7 @@ impl PypiOptions {
             .map(|index| &index.url);
         find_links
             .chain(extra_indexes)
-            .chain(std::iter::once(self.index_url.as_ref()).flatten())
+            .chain(self.index_url.iter().map(|index| &index.url))
     }
 
     /// Merges two `PypiOptions` together, according to the following rules
@@ -290,8 +291,8 @@ impl PypiOptions {
         // Single-assignment fields with conflict detection
         let index = merge_single_option(&self.index_url, &other.index_url, |a, b| {
             PypiOptionsMergeError::MultiplePrimaryIndexes {
-                first: a.to_string(),
-                second: b.to_string(),
+                first: a.url.to_string(),
+                second: b.url.to_string(),
             }
         })?;
 
@@ -408,6 +409,7 @@ impl From<PypiOptions> for rattler_lock::PypiIndexes {
     fn from(value: PypiOptions) -> Self {
         let primary_index = value
             .index_url
+            .map(|index| index.url)
             .unwrap_or(pixi_consts::consts::DEFAULT_PYPI_INDEX_URL.clone());
         Self {
             indexes: std::iter::once(primary_index)
@@ -613,7 +615,7 @@ mod tests {
     fn test_merge_pypi_options() {
         // Create the first set of options
         let opts = PypiOptions {
-            index_url: Some(Url::parse("https://example.com/pypi").unwrap()),
+            index_url: Some(Url::parse("https://example.com/pypi").unwrap().into()),
             extra_index_urls: Some(vec![PypiExtraIndex::from_url(
                 Url::parse("https://example.com/extra").unwrap(),
             )]),
@@ -794,7 +796,7 @@ mod tests {
     fn test_error_on_multiple_primary_indexes() {
         // Create the first set of options
         let opts = PypiOptions {
-            index_url: Some(Url::parse("https://example.com/pypi").unwrap()),
+            index_url: Some(Url::parse("https://example.com/pypi").unwrap().into()),
             extra_index_urls: None,
             find_links: None,
             no_build_isolation: NoBuildIsolation::default(),
@@ -808,7 +810,7 @@ mod tests {
 
         // Create the second set of options
         let opts2 = PypiOptions {
-            index_url: Some(Url::parse("https://example.com/pypi2").unwrap()),
+            index_url: Some(Url::parse("https://example.com/pypi2").unwrap().into()),
             extra_index_urls: None,
             find_links: None,
             no_build_isolation: NoBuildIsolation::default(),
