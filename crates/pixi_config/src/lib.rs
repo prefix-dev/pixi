@@ -1421,6 +1421,19 @@ pub struct PyPIProxyCacheControl {
     pub files: Option<String>,
 }
 
+/// A mirror prefix can cover an entire host, an index, or a subtree of its files.
+pub fn prefixes_overlap(left: &Url, right: &Url) -> bool {
+    fn contains(base: &str, path: &str) -> bool {
+        path.strip_prefix(base.trim_end_matches('/'))
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('/'))
+    }
+
+    left.scheme() == right.scheme()
+        && left.host() == right.host()
+        && left.port() == right.port()
+        && (contains(left.path(), right.path()) || contains(right.path(), left.path()))
+}
+
 /// A runtime mirror for the Simple API and package files of one index.
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case", deny_unknown_fields)]

@@ -483,19 +483,6 @@ impl LazyReqwestClient {
     }
 }
 
-/// A mirror prefix can cover an entire host, an index, or a subtree of its files.
-fn prefixes_overlap(left: &url::Url, right: &url::Url) -> bool {
-    fn contains(base: &str, path: &str) -> bool {
-        path.strip_prefix(base.trim_end_matches('/'))
-            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('/'))
-    }
-
-    left.scheme() == right.scheme()
-        && left.host() == right.host()
-        && left.port() == right.port()
-        && (contains(left.path(), right.path()) || contains(right.path(), left.path()))
-}
-
 /// Reject overlapping rewrites on both sides of uv's proxy route.
 fn check_proxy_index_mirrors(config: &Config) -> Result<(), ReqwestClientError> {
     // uv supplies this prefix internally for PyPI, even when omitted in config.toml.
@@ -516,7 +503,7 @@ fn check_proxy_index_mirrors(config: &Config) -> Result<(), ReqwestClientError> 
             if let Some(mirror) = config
                 .mirror_map()
                 .keys()
-                .find(|url| prefixes_overlap(url, endpoint))
+                .find(|url| pixi_config::prefixes_overlap(url, endpoint))
             {
                 // Identify both entries without exposing embedded credentials.
                 let proxy = proxy
