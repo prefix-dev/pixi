@@ -292,7 +292,9 @@ pub fn pypi_options_to_index_locations<'a>(
     // Convert to list of extra indexes, carrying any per-index `exclude-newer`
     // override onto the uv `Index`.
     let extra_indexes = options.extra_index_urls.clone().into_iter().flatten().map(
-        |PypiExtraIndex { url, exclude_newer }| {
+        |PypiExtraIndex {
+             url, exclude_newer, ..
+         }| {
             let index_url = IndexUrl::from(VerbatimUrl::from_url(SafeUrl::from_url(url)));
             let mut index = Index::from_extra_index_url(index_url);
             index.exclude_newer = to_index_exclude_newer_override(exclude_newer);
@@ -1438,10 +1440,12 @@ mod tests {
             extra_index_urls: Some(vec![
                 PypiExtraIndex::from_url("https://inherit/simple".parse().unwrap()),
                 PypiExtraIndex {
+                    artifact_base_url: None,
                     url: "https://zero/simple".parse().unwrap(),
                     exclude_newer: Some(ExcludeNewer::from_str("0d").unwrap()),
                 },
                 PypiExtraIndex {
+                    artifact_base_url: None,
                     url: "https://custom/simple".parse().unwrap(),
                     exclude_newer: Some(ExcludeNewer::from_str("2025-01-01").unwrap()),
                 },

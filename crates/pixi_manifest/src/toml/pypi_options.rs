@@ -35,19 +35,23 @@ impl<'de> toml_span::Deserialize<'de> for PypiExtraIndex {
                     span: value.span,
                     line_info: None,
                 })?;
-                Ok(PypiExtraIndex {
-                    url,
-                    exclude_newer: None,
-                })
+                Ok(PypiExtraIndex::from_url(url))
             }
             inner @ ValueInner::Table(_) => {
                 let mut th = TableHelper::new(&mut Value::with_span(inner, value.span))?;
                 let url = th.required::<TomlFromStr<_>>("url")?.into_inner();
+                let artifact_base_url = th
+                    .optional::<TomlFromStr<Url>>("artifact-base-url")
+                    .map(TomlFromStr::into_inner);
                 let exclude_newer = th
                     .optional::<TomlFromStr<ExcludeNewer>>("exclude-newer")
                     .map(TomlFromStr::into_inner);
                 th.finalize(None)?;
-                Ok(PypiExtraIndex { url, exclude_newer })
+                Ok(PypiExtraIndex {
+                    url,
+                    exclude_newer,
+                    artifact_base_url,
+                })
             }
             other => Err(expected("a string or table", other, value.span).into()),
         }
