@@ -684,12 +684,26 @@ class PyPIUrlRequirement(_PyPIRequirement):
     )
 
 
+class PyPIIndexInlineTable(StrictBaseModel):
+    """A PyPI index and the canonical location of its package files."""
+
+    url: NonEmptyStr = Field(description="The Simple API URL")
+    artifact_base_url: NonEmptyStr | None = Field(
+        None,
+        description="The upstream file prefix used to restore canonical URLs when proxying this index",
+        examples=["https://files.example.com/packages/"],
+    )
+
+
+PyPIIndex = NonEmptyStr | PyPIIndexInlineTable
+
+
 class PyPIVersion(_PyPIRequirement):
     version: NonEmptyStr | None = Field(
         None,
         description="The version of the package in [PEP 440](https://www.python.org/dev/peps/pep-0440/) format",
     )
-    index: NonEmptyStr | None = Field(
+    index: PyPIIndex | None = Field(
         None,
         description="The index to fetch the package from",
     )
@@ -1196,7 +1210,7 @@ class FindLinksURL(StrictBaseModel):
     )
 
 
-class ExtraIndexInlineTable(StrictBaseModel):
+class ExtraIndexInlineTable(PyPIIndexInlineTable):
     """An extra PyPI index with an optional per-index `exclude-newer` override."""
 
     url: NonEmptyStr = Field(
@@ -1233,7 +1247,7 @@ class S3Options(StrictBaseModel):
 class PyPIOptions(StrictBaseModel):
     """Options that determine the behavior of PyPI package resolution and installation"""
 
-    index_url: NonEmptyStr | None = Field(
+    index_url: PyPIIndex | None = Field(
         None,
         description="PyPI registry that should be used as the primary index",
         examples=["https://pypi.org/simple"],
@@ -1241,7 +1255,7 @@ class PyPIOptions(StrictBaseModel):
     extra_index_urls: list[ExtraIndex] | None = Field(
         None,
         description="Additional PyPI registries that should be used as extra indexes. "
-        "Each entry may be a URL string or an inline table with a per-index `exclude-newer` override.",
+        "Each entry may be a URL string or an inline table with optional `artifact-base-url` and `exclude-newer` settings.",
         examples=[
             ["https://pypi.org/simple"],
             [{"url": "https://internal/simple", "exclude-newer": "0d"}],
