@@ -93,6 +93,12 @@ pub enum ConvertFlatIndexLocationError {
     NotAbsolute(PathBuf),
     #[error(transparent)]
     ProxyIndexConfig(#[from] ProxyIndexConfigError),
+    #[error("set `artifact-base-url` in the manifest for proxied index '{0}'")]
+    MissingArtifactBase(String),
+    #[error("conflicting `artifact-base-url` values for index '{0}'")]
+    ConflictingArtifactBases(String),
+    #[error("mirror URL '{mirror}' overlaps with `artifact-base-url` for proxied index '{index}'")]
+    ArtifactMirrorConflict { mirror: String, index: String },
 }
 
 /// Invalid runtime proxy declarations in Pixi's merged configuration.
@@ -100,8 +106,6 @@ pub enum ConvertFlatIndexLocationError {
 pub enum ProxyIndexError {
     #[error("invalid proxy index name")]
     ProxyIndexName(#[from] IndexNameError),
-    #[error("non-PyPI proxies require `upstream-artifact-base-url`")]
-    MissingUpstreamArtifactBase,
     #[error("proxy index names must be nonempty and unique")]
     InvalidProxyNames,
     #[error("invalid proxy request policy: {0}")]
@@ -139,8 +143,45 @@ pub fn pypi_options_to_build_options(
 #[derive(Clone, Debug)]
 pub struct UvProxyIndex {
     upstream: url::Url,
-    upstream_artifact_base_url: Option<SafeUrl<Stripped>>,
+    mirror_prefixes: std::sync::Arc<[url::Url]>,
     mirror: ProxyIndex,
+}
+
+impl UvProxyIndex {
+    /// Validate only selected routes, after the manifest and local config meet.
+    fn artifact_base<'a>(
+        &self,
+        mut bases: impl Iterator<Item = &'a url::Url>,
+    ) -> Result<Option<SafeUrl<Stripped>>, ConvertFlatIndexLocationError> {
+        use ConvertFlatIndexLocationError as Error;
+        let display = |url: &url::Url| {
+            SafeUrl::from_url(url.clone())
+                .with_policy(Stripped)
+                .to_string()
+        };
+        let Some(base) = bases.next() else {
+            if self.upstream.as_str().trim_end_matches('/') == PYPI_URL.as_str() {
+                return Ok(None);
+            }
+            return Err(Error::MissingArtifactBase(display(&self.upstream)));
+        };
+
+        // Reject ambiguous rewrites and overlapping global HTTP mirrors.
+        if bases.any(|other| other != base) {
+            return Err(Error::ConflictingArtifactBases(display(&self.upstream)));
+        }
+        if let Some(mirror) = self
+            .mirror_prefixes
+            .iter()
+            .find(|url| pixi_config::prefixes_overlap(url, base))
+        {
+            return Err(Error::ArtifactMirrorConflict {
+                mirror: display(mirror),
+                index: display(&self.upstream),
+            });
+        }
+        Ok(Some(SafeUrl::from_url(base.clone()).with_policy(Stripped)))
+    }
 }
 
 /// Let uv deserialize its request policies, including its HTTP header and status code validation.
@@ -176,6 +217,7 @@ pub fn to_uv_proxy_indexes(config: &Config) -> Result<Vec<UvProxyIndex>, ProxyIn
     if config.pypi_config.proxy_index.is_empty() {
         return Ok(proxies);
     }
+    let mirror_prefixes: std::sync::Arc<[_]> = config.mirror_map().keys().cloned().collect();
     for proxy in &config.pypi_config.proxy_index {
         // Unnamed proxies do not participate in name-based credential lookup.
         if let Some(name) = &proxy.name
@@ -184,22 +226,15 @@ pub fn to_uv_proxy_indexes(config: &Config) -> Result<Vec<UvProxyIndex>, ProxyIn
             return Err(ProxyIndexError::InvalidProxyNames);
         }
 
-        // uv uses the first proxy per upstream. Keep the matching file prefix with it.
+        // uv uses the first proxy per upstream.
         let key = proxy.proxy_for.as_str().trim_end_matches('/');
         if !upstreams.insert(key) {
             continue;
         }
-        if key != PYPI_URL.as_str() && proxy.upstream_artifact_base_url.is_none() {
-            return Err(ProxyIndexError::MissingUpstreamArtifactBase);
-        }
 
-        // Only the canonical index receives the upstream file prefix.
         proxies.push(UvProxyIndex {
             upstream: proxy.proxy_for.clone(),
-            upstream_artifact_base_url: proxy
-                .upstream_artifact_base_url
-                .clone()
-                .map(|url| SafeUrl::from_url(url).with_policy(Stripped)),
+            mirror_prefixes: mirror_prefixes.clone(),
             mirror: to_uv_proxy_index(proxy)?,
         });
     }
@@ -208,6 +243,7 @@ pub fn to_uv_proxy_indexes(config: &Config) -> Result<Vec<UvProxyIndex>, ProxyIn
 
 /// Apply runtime proxies only to indexes selected by the manifest or lock file.
 fn index_locations<'a>(
+    options: &PypiOptions,
     mut indexes: Vec<Index>,
     flat_indexes: Vec<Index>,
     proxies: &[UvProxyIndex],
@@ -228,6 +264,12 @@ fn index_locations<'a>(
         )?);
     }
     let explicit: Vec<_> = explicit_indexes.collect();
+    let primary = options.index_url.iter().map(|index| index.route());
+    let extra = options
+        .extra_index_urls
+        .iter()
+        .flatten()
+        .map(|index| (index.url.as_str(), index.artifact_base_url.as_ref()));
 
     for proxy in proxies {
         let target = proxy.upstream.as_str().trim_end_matches('/');
@@ -255,11 +297,14 @@ fn index_locations<'a>(
             continue;
         };
 
-        // Preserve the canonical prefix when uv restores URLs returned by the mirror.
-        index
-            .artifact_base_url
-            .clone_from(&proxy.upstream_artifact_base_url);
-
+        // Restore file prefixes from the manifest even when indexes came from a lock.
+        let bases = primary
+            .clone()
+            .chain(extra.clone())
+            .chain(explicit.iter().copied())
+            .filter(|(url, _)| url.trim_end_matches('/') == target)
+            .filter_map(|(_, base)| base);
+        index.artifact_base_url = proxy.artifact_base(bases)?;
         proxy_indexes.push(proxy.mirror.clone());
     }
 
@@ -337,6 +382,7 @@ pub fn pypi_options_to_index_locations<'a>(
         .flat_map(|map| map.values())
         .filter_map(|spec| spec.registry_index().map(|index| index.route()));
     index_locations(
+        options,
         index.chain(extra_indexes).collect(),
         flat_indexes,
         proxies,
@@ -412,6 +458,7 @@ pub fn locked_indexes_to_index_locations<'a>(
         .collect();
 
     index_locations(
+        options,
         index.chain(extra_indexes).collect(),
         flat_indexes,
         proxies,
