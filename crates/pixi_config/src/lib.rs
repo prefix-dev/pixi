@@ -205,6 +205,12 @@ static CONFIG_OPTION_DESCRIPTIONS: &[ConfigOptionDescription] = &[
         default: "false",
     },
     ConfigOptionDescription {
+        key: "experimental.pypi-proxy",
+        description: "Enable runtime PyPI proxy indexes configured under pypi-config.proxy-index.",
+        value_type: "bool",
+        default: "false",
+    },
+    ConfigOptionDescription {
         key: "experimental.use-environment-activation-cache",
         description: "Cache activated environment variables between commands.",
         value_type: "bool",
@@ -323,6 +329,12 @@ static CONFIG_OPTION_DESCRIPTIONS: &[ConfigOptionDescription] = &[
         description: "Keyring provider used to fetch PyPI credentials.",
         value_type: "one of `disabled`, `subprocess`",
         default: "\"disabled\"",
+    },
+    ConfigOptionDescription {
+        key: "pypi-config.proxy-index",
+        description: "Runtime Python index mirrors with optional authentication, ignored HTTP status codes and cache settings.",
+        value_type: "array of tables",
+        default: "[]",
     },
     ConfigOptionDescription {
         key: "repodata-config",
@@ -1390,6 +1402,64 @@ pub enum KeyringProvider {
     Subprocess,
 }
 
+/// Authentication policy for a proxy's Simple API.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum PyPIProxyAuth {
+    Auto,
+    Always,
+    Never,
+}
+
+/// Cache-Control overrides for the proxy's API and package downloads.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct PyPIProxyCacheControl {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<String>,
+}
+
+/// A mirror prefix can cover an entire host, an index, or a subtree of its files.
+pub fn prefixes_overlap(left: &Url, right: &Url) -> bool {
+    fn contains(base: &str, path: &str) -> bool {
+        path.strip_prefix(base.trim_end_matches('/'))
+            .is_some_and(|suffix| suffix.is_empty() || suffix.starts_with('/'))
+    }
+
+    left.scheme() == right.scheme()
+        && left.host() == right.host()
+        && left.port() == right.port()
+        && (contains(left.path(), right.path()) || contains(right.path(), left.path()))
+}
+
+/// A runtime mirror for the Simple API and package files of one index.
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case", deny_unknown_fields)]
+pub struct PyPIProxyIndex {
+    /// Unique name used for credential lookup.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Upstream Simple API URL.
+    pub proxy_for: Url,
+    /// Canonical file prefix when the manifest omits `artifact-url`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_artifact_url: Option<Url>,
+    /// Mirror's Simple API URL.
+    pub url: Url,
+    /// Prefix for package files served by the mirror.
+    pub artifact_url: Url,
+
+    /// Request policies are optional so uv can supply its own defaults.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub authenticate: Option<PyPIProxyAuth>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ignore_error_codes: Option<Vec<u16>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_control: Option<PyPIProxyCacheControl>,
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, Default, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub struct PyPIConfig {
@@ -1401,6 +1471,9 @@ pub struct PyPIConfig {
     #[serde(default)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub extra_index_urls: Vec<Url>,
+    /// Runtime mirrors, keyed by the upstream Simple API URL.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub proxy_index: Vec<PyPIProxyIndex>,
     /// Whether to use the `keyring` executable to look up credentials.
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1516,6 +1589,10 @@ pub struct ExperimentalConfig {
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub conda_script: Option<bool>,
+
+    /// Opt into runtime PyPI proxy indexes, whose configuration may still change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pypi_proxy: Option<bool>,
 }
 
 impl ExperimentalConfig {
@@ -1525,6 +1602,7 @@ impl ExperimentalConfig {
                 .use_environment_activation_cache
                 .or(self.use_environment_activation_cache),
             conda_script: other.conda_script.or(self.conda_script),
+            pypi_proxy: other.pypi_proxy.or(self.pypi_proxy),
         }
     }
     pub fn use_environment_activation_cache(&self) -> bool {
@@ -1535,8 +1613,14 @@ impl ExperimentalConfig {
         self.conda_script.unwrap_or(false)
     }
 
+    pub fn pypi_proxy(&self) -> bool {
+        self.pypi_proxy.unwrap_or(false)
+    }
+
     pub fn is_default(&self) -> bool {
-        self.use_environment_activation_cache.is_none() && self.conda_script.is_none()
+        self.use_environment_activation_cache.is_none()
+            && self.conda_script.is_none()
+            && self.pypi_proxy.is_none()
     }
 }
 
@@ -1548,7 +1632,17 @@ pub use rattler_config::config::concurrency::{
 
 impl PyPIConfig {
     /// Merge the given PyPIConfig into the current one.
-    pub fn merge(self, other: Self) -> Self {
+    pub fn merge(mut self, other: Self) -> Self {
+        // Higher layers replace only proxies for the same Simple API endpoint.
+        self.proxy_index.retain(|old| {
+            !other.proxy_index.iter().any(|new| {
+                new.proxy_for.as_str().trim_end_matches('/')
+                    == old.proxy_for.as_str().trim_end_matches('/')
+            })
+        });
+        self.proxy_index.extend(other.proxy_index);
+
+        // Extra indexes remain additive across configuration layers.
         let extra_index_urls = self
             .extra_index_urls
             .into_iter()
@@ -1558,6 +1652,7 @@ impl PyPIConfig {
         Self {
             index_url: other.index_url.or(self.index_url),
             extra_index_urls,
+            proxy_index: self.proxy_index,
             keyring_provider: other.keyring_provider.or(self.keyring_provider),
             allow_insecure_host: self
                 .allow_insecure_host
@@ -1581,9 +1676,7 @@ impl PyPIConfig {
     }
 
     fn is_default(&self) -> bool {
-        self.index_url.is_none()
-            && self.extra_index_urls.is_empty()
-            && self.keyring_provider.is_none()
+        self == &Self::default()
     }
 }
 
@@ -2068,6 +2161,7 @@ impl From<ConfigCli> for Config {
                     None
                 },
                 conda_script: None,
+                pypi_proxy: None,
             },
             pinning_strategy: cli.pinning_strategy,
             allow_symbolic_links: cli.no_symbolic_links.then_some(false),
@@ -2232,7 +2326,7 @@ pub enum ConfigError {
     Untrusted(#[source] SystemConfigError),
     #[error("failed to parse config file '{}'", .1.display())]
     #[diagnostic(help("{FIX_CONFIG_HELP}"))]
-    ParseError(#[source] ParseConfigError, PathBuf),
+    ParseError(#[source] Box<ParseConfigError>, PathBuf),
     #[error("invalid config file '{}'", .1.display())]
     #[diagnostic(help("{FIX_CONFIG_HELP}"))]
     ValidationError(#[source] ConfigValidationError, PathBuf),
@@ -2460,7 +2554,7 @@ impl Config {
 
     fn parse_tool(s: &str, path: &Path) -> Result<Config, ConfigError> {
         let (mut config, unused_keys) = Config::from_toml(s, Some(path))
-            .map_err(|e| ConfigError::ParseError(e, path.to_path_buf()))?;
+            .map_err(|e| ConfigError::ParseError(Box::new(e), path.to_path_buf()))?;
 
         if !unused_keys.is_empty() {
             tracing::warn!(
@@ -2512,7 +2606,7 @@ impl Config {
 
     fn parse_shared(s: &str, path: &Path) -> Result<Config, ConfigError> {
         let (base, unused_keys) = ConfigBase::<Config>::from_toml_str_shared(s)
-            .map_err(|e| ConfigError::ParseError(e.into(), path.to_path_buf()))?;
+            .map_err(|e| ConfigError::ParseError(Box::new(e.into()), path.to_path_buf()))?;
 
         // `rattler_config` folds the deprecated `tls-root-certs` spellings
         // into `system`, so read back what was actually written to keep
@@ -2730,6 +2824,7 @@ impl Config {
             "exclude-newer.exemptions.<package>.<field>",
             "experimental",
             "experimental.conda-script",
+            "experimental.pypi-proxy",
             "experimental.use-environment-activation-cache",
             "index-config",
             "index-config.base-url",
@@ -2750,6 +2845,7 @@ impl Config {
             "pypi-config.extra-index-urls",
             "pypi-config.index-url",
             "pypi-config.keyring-provider",
+            "pypi-config.proxy-index",
             "repodata-config",
             "repodata-config.disable-bzip2",
             "repodata-config.disable-sharded",
@@ -2960,6 +3056,11 @@ impl Config {
     /// Whether `conda-script` files may run without `--experimental`.
     pub fn experimental_conda_script(&self) -> bool {
         self.experimental.conda_script()
+    }
+
+    /// Whether runtime PyPI proxy indexes are enabled.
+    pub fn experimental_pypi_proxy(&self) -> bool {
+        self.experimental.pypi_proxy()
     }
 
     /// Retrieve the value for the max_concurrent_solves field.
@@ -3224,6 +3325,13 @@ impl Config {
                             .map_err(invalid_value(key))?
                             .unwrap_or_default();
                     }
+                    "proxy-index" => {
+                        self.pypi_config.proxy_index = value
+                            .map(|v| serde_json::from_str(&v))
+                            .transpose()
+                            .map_err(invalid_value(key))?
+                            .unwrap_or_default();
+                    }
                     "keyring-provider" => {
                         self.pypi_config.keyring_provider = value
                             .map(|v| {
@@ -3319,6 +3427,9 @@ impl Config {
                     }
                     "conda-script" => {
                         self.experimental.conda_script = parse_opt(value, key)?;
+                    }
+                    "pypi-proxy" => {
+                        self.experimental.pypi_proxy = parse_opt(value, key)?;
                     }
                     _ => return Err(err),
                 }
@@ -4454,6 +4565,7 @@ UNUSED = "unused"
             experimental: ExperimentalConfig {
                 use_environment_activation_cache: Some(true),
                 conda_script: None,
+                pypi_proxy: None,
             },
             loaded_from: Vec::from([PathBuf::from_str("test").unwrap()]),
             shell: ShellConfig {
@@ -4467,6 +4579,7 @@ UNUSED = "unused"
                     Url::parse("https://conda.anaconda.org/conda-forge").unwrap()
                 ]),
                 index_url: Some(Url::parse("https://conda.anaconda.org/conda-forge").unwrap()),
+                proxy_index: Vec::new(),
                 keyring_provider: Some(KeyringProvider::Subprocess),
             },
             s3_options: S3OptionsMap(IndexMap::from([(

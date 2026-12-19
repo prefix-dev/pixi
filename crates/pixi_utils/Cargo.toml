@@ -37,6 +37,7 @@ rattler_networking = { workspace = true, features = [
   "s3",
   "system-integration",
 ] }
+rattler_redaction = { workspace = true }
 rattler_shell = { workspace = true }
 reqwest = { workspace = true }
 reqwest-middleware = { workspace = true }

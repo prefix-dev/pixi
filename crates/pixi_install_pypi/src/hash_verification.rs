@@ -150,7 +150,9 @@ mod tests {
     fn strategy_for(records: &[InstallablePypiRecord]) -> (HashStrategy, RequiredDists) {
         // Relative path records resolve against the lock file directory, which is absolute.
         let lock_file_dir = std::env::current_dir().unwrap();
-        let required = RequiredDists::from_packages(records.iter(), &lock_file_dir).unwrap();
+        let required =
+            RequiredDists::from_packages(records.iter(), &lock_file_dir, &Default::default())
+                .unwrap();
         let strategy = LockedDistHashes::from_required_dists(&required).into_verify_strategy();
         (strategy, required)
     }

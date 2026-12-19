@@ -6,6 +6,7 @@ use std::{
 use crate::GitUrlWithPrefix;
 use crate::git_url::decode_windows_drive_letter;
 use pep440_rs::VersionSpecifiers;
+use pixi_config::{Config, PyPIProxyIndex};
 use pixi_git::{git::GitReference as PixiGitReference, sha::GitSha as PixiGitSha};
 use pixi_manifest::pypi::{
     ResolvedPypiExcludeNewer,
@@ -24,12 +25,13 @@ use uv_configuration::BuildOptions;
 use uv_configuration::TrustedHost;
 use uv_distribution_types::{
     ConfigSettingEntry, ConfigSettings, ExcludeNewerOverride, GitDirectorySourceDist, Index,
-    IndexLocations, IndexUrl, ProxyIndexConfigError,
+    IndexLocations, IndexNameError, IndexUrl, PYPI_URL, ProxyIndex, ProxyIndexConfigError,
+    ProxyIndexUpstream,
 };
 use uv_normalize::{InvalidNameError, PackageName};
 use uv_pep508::{VerbatimUrl, VerbatimUrlError};
 use uv_python_interpreter::PythonEnvironment;
-use uv_redacted::SafeUrl;
+use uv_redacted::{SafeUrl, policy::Stripped};
 
 use crate::{ConversionError, VersionError, WorkspaceAnchor};
 
@@ -91,6 +93,27 @@ pub enum ConvertFlatIndexLocationError {
     NotAbsolute(PathBuf),
     #[error(transparent)]
     ProxyIndexConfig(#[from] ProxyIndexConfigError),
+    #[error(
+        "set `artifact-url` in the manifest or `upstream-artifact-url` in the proxy configuration for index '{0}'"
+    )]
+    MissingArtifactUrl(String),
+    #[error("conflicting `artifact-url` values for index '{0}'")]
+    ConflictingArtifactUrls(String),
+    #[error(
+        "mirror URL '{mirror}' overlaps with the upstream file prefix for proxied index '{index}'"
+    )]
+    ArtifactMirrorConflict { mirror: String, index: String },
+}
+
+/// Invalid runtime proxy declarations in Pixi's merged configuration.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub enum ProxyIndexError {
+    #[error("invalid proxy index name")]
+    ProxyIndexName(#[from] IndexNameError),
+    #[error("proxy index names must be nonempty and unique")]
+    InvalidProxyNames,
+    #[error("invalid proxy request policy: {0}")]
+    Policy(#[from] serde_json::Error),
 }
 
 /// Convert PyPI options to build options
@@ -120,10 +143,201 @@ pub fn pypi_options_to_build_options(
     Ok(BuildOptions::new(uv_no_binary, uv_no_build))
 }
 
-/// Convert the subset of pypi-options to index locations
-pub fn pypi_options_to_index_locations(
+/// A validated mirror and the matching index settings for uv.
+#[derive(Clone, Debug)]
+pub struct UvProxyIndex {
+    upstream: url::Url,
+    upstream_artifact_url: Option<url::Url>,
+    mirror_prefixes: std::sync::Arc<[url::Url]>,
+    mirror: ProxyIndex,
+}
+
+impl UvProxyIndex {
+    /// Validate only selected routes, after the manifest and local config meet.
+    fn artifact_url<'a>(
+        &self,
+        mut bases: impl Iterator<Item = &'a url::Url>,
+    ) -> Result<Option<SafeUrl<Stripped>>, ConvertFlatIndexLocationError> {
+        use ConvertFlatIndexLocationError as Error;
+        let display = |url: &url::Url| {
+            SafeUrl::from_url(url.clone())
+                .with_policy(Stripped)
+                .to_string()
+        };
+
+        // Only fall back to local configuration when no manifest entry supplies a prefix.
+        let Some(base) = bases.next().or(self.upstream_artifact_url.as_ref()) else {
+            if self.upstream.as_str().trim_end_matches('/') == PYPI_URL.as_str() {
+                return Ok(None);
+            }
+            return Err(Error::MissingArtifactUrl(display(&self.upstream)));
+        };
+
+        // Reject ambiguous rewrites and overlapping global HTTP mirrors.
+        if bases.any(|other| other != base) {
+            return Err(Error::ConflictingArtifactUrls(display(&self.upstream)));
+        }
+        if let Some(mirror) = self
+            .mirror_prefixes
+            .iter()
+            .find(|url| pixi_config::prefixes_overlap(url, base))
+        {
+            return Err(Error::ArtifactMirrorConflict {
+                mirror: display(mirror),
+                index: display(&self.upstream),
+            });
+        }
+        Ok(Some(SafeUrl::from_url(base.clone()).with_policy(Stripped)))
+    }
+}
+
+/// Let uv deserialize its request policies, including its HTTP header and status code validation.
+fn to_uv_proxy_index(proxy: &PyPIProxyIndex) -> Result<ProxyIndex, ProxyIndexError> {
+    let mut mirror = ProxyIndex::new(
+        IndexUrl::from(VerbatimUrl::from_url(SafeUrl::from_url(proxy.url.clone()))),
+        ProxyIndexUpstream::Url(IndexUrl::from(VerbatimUrl::from_url(SafeUrl::from_url(
+            proxy.proxy_for.clone(),
+        )))),
+        SafeUrl::from_url(proxy.artifact_url.clone()).with_policy(Stripped),
+    );
+    mirror.name = proxy.name.as_deref().map(str::parse).transpose()?;
+
+    // Keep uv defaults for omitted policies, including the distinction between absent and [].
+    if let Some(auth) = proxy.authenticate {
+        mirror.authenticate = serde_json::from_value(serde_json::to_value(auth)?)?;
+    }
+    if let Some(codes) = &proxy.ignore_error_codes {
+        mirror.ignore_error_codes = Some(serde_json::from_value(serde_json::to_value(codes)?)?);
+    }
+    if let Some(cache) = &proxy.cache_control {
+        mirror.cache_control = Some(serde_json::from_value(serde_json::to_value(cache)?)?);
+    }
+    Ok(mirror)
+}
+
+/// Parse request policies once per uv context.
+pub fn to_uv_proxy_indexes(config: &Config) -> Result<Vec<UvProxyIndex>, ProxyIndexError> {
+    let mut names = HashSet::new();
+    let mut upstreams = HashSet::new();
+    let mut proxies = Vec::new();
+
+    if config.pypi_config.proxy_index.is_empty() {
+        return Ok(proxies);
+    }
+    let mirror_prefixes: std::sync::Arc<[_]> = config.mirror_map().keys().cloned().collect();
+    for proxy in &config.pypi_config.proxy_index {
+        // Unnamed proxies do not participate in name-based credential lookup.
+        if let Some(name) = &proxy.name
+            && (name.is_empty() || !names.insert(name))
+        {
+            return Err(ProxyIndexError::InvalidProxyNames);
+        }
+
+        // uv uses the first proxy per upstream.
+        let key = proxy.proxy_for.as_str().trim_end_matches('/');
+        if !upstreams.insert(key) {
+            continue;
+        }
+
+        proxies.push(UvProxyIndex {
+            upstream: proxy.proxy_for.clone(),
+            upstream_artifact_url: proxy.upstream_artifact_url.clone(),
+            mirror_prefixes: mirror_prefixes.clone(),
+            mirror: to_uv_proxy_index(proxy)?,
+        });
+    }
+    Ok(proxies)
+}
+
+/// Apply runtime proxies only to indexes selected by the manifest or lock file.
+fn index_locations<'a>(
     options: &PypiOptions,
+    mut indexes: Vec<Index>,
+    flat_indexes: Vec<Index>,
+    proxies: &[UvProxyIndex],
+    explicit_indexes: impl Iterator<Item = (&'a str, Option<&'a url::Url>)>,
+) -> Result<IndexLocations, ConvertFlatIndexLocationError> {
+    // A find-links-only environment has no implicit PyPI index.
+    let no_index = indexes.is_empty() && !flat_indexes.is_empty();
+    let implicit_pypi = !no_index && !indexes.iter().any(|index| index.default);
+    let mut proxy_indexes = Vec::new();
+
+    // A package pin must not add its registry to the general search path.
+    if proxies.is_empty() {
+        return Ok(IndexLocations::new(
+            indexes,
+            vec![],
+            flat_indexes,
+            no_index,
+        )?);
+    }
+    let explicit: Vec<_> = explicit_indexes.collect();
+    let primary = options.index_url.iter().map(|index| index.route());
+    let extra = options
+        .extra_index_urls
+        .iter()
+        .flatten()
+        .map(|index| (index.url.as_str(), index.artifact_url.as_ref()));
+
+    for proxy in proxies {
+        let target = proxy.upstream.as_str().trim_end_matches('/');
+        let implicit = implicit_pypi && target == PYPI_URL.as_str();
+
+        // The original index owns the prefix used to restore canonical file URLs.
+        let upstream = indexes
+            .iter_mut()
+            .find(|index| index.raw_url().as_str().trim_end_matches('/') == target);
+        if upstream.is_none()
+            && !implicit
+            && !explicit
+                .iter()
+                .any(|(url, _)| url.trim_end_matches('/') == target)
+        {
+            continue;
+        }
+
+        // Restore file prefixes from the manifest even when indexes came from a lock.
+        let bases = primary
+            .clone()
+            .chain(extra.clone())
+            .chain(explicit.iter().copied())
+            .filter(|(url, _)| url.trim_end_matches('/') == target)
+            .filter_map(|(_, base)| base);
+        let base = proxy.artifact_url(bases)?;
+
+        // Let uv supply implicit PyPI unless a custom prefix needs an index to own it.
+        if let Some(index) = upstream {
+            index.artifact_base_url = base;
+        } else if !implicit || base.is_some() {
+            let url = IndexUrl::from(VerbatimUrl::from_url(SafeUrl::from_url(
+                proxy.upstream.clone(),
+            )));
+            let mut index = if implicit {
+                Index::from_index_url(url)
+            } else {
+                Index::from_extra_index_url(url)
+            };
+            index.explicit = !implicit;
+            index.artifact_base_url = base;
+            indexes.push(index);
+        }
+        proxy_indexes.push(proxy.mirror.clone());
+    }
+
+    Ok(IndexLocations::new(
+        indexes,
+        proxy_indexes,
+        flat_indexes,
+        no_index,
+    )?)
+}
+
+/// Convert the subset of pypi-options to index locations
+pub fn pypi_options_to_index_locations<'a>(
+    options: &'a PypiOptions,
     base_path: &Path,
+    proxies: &[UvProxyIndex],
+    explicit_indexes: impl Iterator<Item = (&'a str, Option<&'a url::Url>)>,
 ) -> Result<IndexLocations, ConvertFlatIndexLocationError> {
     // Check if the base path is absolute
     // Otherwise uv might panic
@@ -136,7 +350,8 @@ pub fn pypi_options_to_index_locations(
     // Convert the index to a `IndexUrl`
     let index = options
         .index_url
-        .clone()
+        .as_ref()
+        .map(|index| index.url.clone())
         .map(SafeUrl::from_url)
         .map(VerbatimUrl::from_url)
         .map(IndexUrl::from)
@@ -146,7 +361,9 @@ pub fn pypi_options_to_index_locations(
     // Convert to list of extra indexes, carrying any per-index `exclude-newer`
     // override onto the uv `Index`.
     let extra_indexes = options.extra_index_urls.clone().into_iter().flatten().map(
-        |PypiExtraIndex { url, exclude_newer }| {
+        |PypiExtraIndex {
+             url, exclude_newer, ..
+         }| {
             let index_url = IndexUrl::from(VerbatimUrl::from_url(SafeUrl::from_url(url)));
             let mut index = Index::from_extra_index_url(index_url);
             index.exclude_newer = to_index_exclude_newer_override(exclude_newer);
@@ -174,28 +391,41 @@ pub fn pypi_options_to_index_locations(
         vec![]
     };
 
-    // we don't have support for an explicit `no_index` field in the `PypiIndexes`
-    // so we only set it if you want to use flat indexes only
-    let indexes: Vec<_> = index.chain(extra_indexes).collect();
-    let no_index = indexes.is_empty() && !flat_indexes.is_empty();
-
-    Ok(IndexLocations::new(
-        indexes,
-        Vec::new(),
+    // Dependency overrides may pin a transitive package to its own index.
+    let overrides = options
+        .dependency_overrides
+        .iter()
+        .flat_map(|map| map.values())
+        .filter_map(|spec| spec.registry_index().map(|index| index.route()));
+    index_locations(
+        options,
+        index.chain(extra_indexes).collect(),
         flat_indexes,
-        no_index,
-    )?)
+        proxies,
+        explicit_indexes.chain(overrides),
+    )
 }
 
 /// Convert locked indexes to IndexLocations
 ///
 /// The lock file only stores the URLs of the indexes, so the per-index
-/// `exclude-newer` overrides are taken from `extra_index_urls` of the manifest.
-pub fn locked_indexes_to_index_locations(
-    indexes: &rattler_lock::PypiIndexes,
-    extra_index_urls: &[PypiExtraIndex],
+/// `exclude-newer` overrides and file prefixes come from the manifest.
+pub fn locked_indexes_to_index_locations<'a>(
+    indexes: Option<&rattler_lock::PypiIndexes>,
+    options: &'a PypiOptions,
     base_path: &Path,
+    proxies: &[UvProxyIndex],
+    explicit_indexes: impl Iterator<Item = (&'a str, Option<&'a url::Url>)>,
 ) -> Result<IndexLocations, ConvertFlatIndexLocationError> {
+    // Recover the selected upstreams for old locks only when routing is needed.
+    let Some(indexes) = indexes else {
+        if proxies.is_empty() {
+            return Ok(IndexLocations::default());
+        }
+        return pypi_options_to_index_locations(options, base_path, proxies, explicit_indexes);
+    };
+    let extra_index_urls = options.extra_index_urls.as_deref().unwrap_or_default();
+
     // Check if the base path is absolute
     // Otherwise uv might panic
     if !base_path.is_absolute() {
@@ -243,17 +473,13 @@ pub fn locked_indexes_to_index_locations(
         .map(Index::from_find_links)
         .collect();
 
-    // we don't have support for an explicit `no_index` field in the `PypiIndexes`
-    // so we only set it if you want to use flat indexes only
-    let indexes: Vec<_> = index.chain(extra_indexes).collect();
-    let flat_index: Vec<_> = flat_indexes;
-    let no_index = indexes.is_empty() && !flat_index.is_empty();
-    Ok(IndexLocations::new(
-        indexes,
-        Vec::new(),
-        flat_index,
-        no_index,
-    )?)
+    index_locations(
+        options,
+        index.chain(extra_indexes).collect(),
+        flat_indexes,
+        proxies,
+        explicit_indexes,
+    )
 }
 
 #[derive(Clone)]
@@ -807,6 +1033,16 @@ pub fn configure_insecure_hosts_for_tls_bypass(
             }
         }
 
+        // A proxy can serve the Simple API and package files on different hosts.
+        for route in index_locations.proxy_routes() {
+            if let Some(host) = route.effective_url().host_str() {
+                push_host(host, &mut allow_insecure_hosts);
+            }
+            if let Some(host) = route.artifact_base_url().host_str() {
+                push_host(host, &mut allow_insecure_hosts);
+            }
+        }
+
         // Add hosts from find-links/flat indexes (if they are http/https)
         for flat_index in index_locations.flat_indexes() {
             if let Some(host) = flat_index.url().host_str() {
@@ -1281,10 +1517,12 @@ mod tests {
             extra_index_urls: Some(vec![
                 PypiExtraIndex::from_url("https://inherit/simple".parse().unwrap()),
                 PypiExtraIndex {
+                    artifact_url: None,
                     url: "https://zero/simple".parse().unwrap(),
                     exclude_newer: Some(ExcludeNewer::from_str("0d").unwrap()),
                 },
                 PypiExtraIndex {
+                    artifact_url: None,
                     url: "https://custom/simple".parse().unwrap(),
                     exclude_newer: Some(ExcludeNewer::from_str("2025-01-01").unwrap()),
                 },
@@ -1304,9 +1542,15 @@ mod tests {
         };
 
         for index_locations in [
-            pypi_options_to_index_locations(&options, &base_path).unwrap(),
-            locked_indexes_to_index_locations(&locked_indexes, &extra_index_urls, &base_path)
-                .unwrap(),
+            pypi_options_to_index_locations(&options, &base_path, &[], std::iter::empty()).unwrap(),
+            locked_indexes_to_index_locations(
+                Some(&locked_indexes),
+                &options,
+                &base_path,
+                &[],
+                std::iter::empty(),
+            )
+            .unwrap(),
         ] {
             let exclude_newer_for = |needle: &str| {
                 index_locations

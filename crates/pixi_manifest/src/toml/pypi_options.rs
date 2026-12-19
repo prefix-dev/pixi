@@ -35,19 +35,23 @@ impl<'de> toml_span::Deserialize<'de> for PypiExtraIndex {
                     span: value.span,
                     line_info: None,
                 })?;
-                Ok(PypiExtraIndex {
-                    url,
-                    exclude_newer: None,
-                })
+                Ok(PypiExtraIndex::from_url(url))
             }
             inner @ ValueInner::Table(_) => {
                 let mut th = TableHelper::new(&mut Value::with_span(inner, value.span))?;
                 let url = th.required::<TomlFromStr<_>>("url")?.into_inner();
+                let artifact_url = th
+                    .optional::<TomlFromStr<Url>>("artifact-url")
+                    .map(TomlFromStr::into_inner);
                 let exclude_newer = th
                     .optional::<TomlFromStr<ExcludeNewer>>("exclude-newer")
                     .map(TomlFromStr::into_inner);
                 th.finalize(None)?;
-                Ok(PypiExtraIndex { url, exclude_newer })
+                Ok(PypiExtraIndex {
+                    url,
+                    exclude_newer,
+                    artifact_url,
+                })
             }
             other => Err(expected("a string or table", other, value.span).into()),
         }
@@ -152,9 +156,7 @@ impl<'de> toml_span::Deserialize<'de> for PypiOptions {
     fn deserialize(value: &mut Value<'de>) -> Result<Self, DeserError> {
         let mut th = TableHelper::new(value)?;
 
-        let index_url = th
-            .optional::<TomlFromStr<_>>("index-url")
-            .map(TomlFromStr::into_inner);
+        let index_url = th.optional("index-url");
         let extra_index_urls = th.optional("extra-index-urls");
         let find_links = th.optional("find-links");
         let no_build_isolation = th.optional("no-build-isolation").unwrap_or_default();
@@ -321,7 +323,7 @@ mod test {
         assert_eq!(
             deserialized_options,
             PypiOptions {
-                index_url: Some(Url::parse("https://example.com/pypi").unwrap()),
+                index_url: Some(Url::parse("https://example.com/pypi").unwrap().into()),
                 extra_index_urls: Some(vec![PypiExtraIndex::from_url(
                     Url::parse("https://example.com/extra").unwrap()
                 )]),

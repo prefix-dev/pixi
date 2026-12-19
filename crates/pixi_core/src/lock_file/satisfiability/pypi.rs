@@ -644,13 +644,24 @@ async fn read_local_package_metadata(
         BuildCacheKey::new(ctx.environment.name().clone(), host_platform.name().clone());
     let cache = ctx.build_caches.entry(cache_key).or_default().clone();
 
-    let index_locations = pypi_options_to_index_locations(&pypi_options, ctx.project_root)
-        .map_err(|e| {
-            PlatformUnsat::FailedToReadLocalMetadata(
-                package_name.clone(),
-                format!("Failed to setup index locations: {e}"),
-            )
-        })?;
+    // Avoid collecting environment dependencies when no proxy can apply.
+    let dependencies = (!ctx.uv_context.proxy_indexes.is_empty())
+        .then(|| ctx.environment.pypi_dependencies(Some(ctx.platform)));
+    let index_locations = pypi_options_to_index_locations(
+        &pypi_options,
+        ctx.project_root,
+        &ctx.uv_context.proxy_indexes,
+        dependencies
+            .iter()
+            .flat_map(|deps| deps.iter_specs())
+            .filter_map(|(_, spec)| spec.registry_index().map(|index| index.route())),
+    )
+    .map_err(|e| {
+        PlatformUnsat::FailedToReadLocalMetadata(
+            package_name.clone(),
+            format!("failed to set up index locations: {e}"),
+        )
+    })?;
 
     let build_options = pypi_options_to_build_options(
         &pypi_options.no_build.clone().unwrap_or_default(),

@@ -1241,13 +1241,22 @@
     },
     "ExtraIndexInlineTable": {
       "title": "ExtraIndexInlineTable",
-      "description": "An extra PyPI index with an optional per-index `exclude-newer` override.",
+      "description": "An extra PyPI index with optional `artifact-url` and `exclude-newer` settings.",
       "type": "object",
       "required": [
         "url"
       ],
       "additionalProperties": false,
       "properties": {
+        "artifact-url": {
+          "title": "Artifact-Url",
+          "description": "The upstream file prefix used to restore canonical URLs when proxying this index",
+          "type": "string",
+          "minLength": 1,
+          "examples": [
+            "https://files.example.com/packages/"
+          ]
+        },
         "exclude-newer": {
           "title": "Exclude-Newer",
           "description": "Override the workspace-level `exclude-newer` cutoff for this index only; a zero duration such as `0d` lifts the cutoff entirely, including for releases without an upload time",
@@ -2610,6 +2619,32 @@
         }
       }
     },
+    "PyPIIndexInlineTable": {
+      "title": "PyPIIndexInlineTable",
+      "description": "A PyPI index and the canonical location of its package files.",
+      "type": "object",
+      "required": [
+        "url"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "artifact-url": {
+          "title": "Artifact-Url",
+          "description": "The upstream file prefix used to restore canonical URLs when proxying this index",
+          "type": "string",
+          "minLength": 1,
+          "examples": [
+            "https://files.example.com/packages/"
+          ]
+        },
+        "url": {
+          "title": "Url",
+          "description": "The Simple API URL",
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
     "PyPIOptions": {
       "title": "PyPIOptions",
       "description": "Options that determine the behavior of PyPI package resolution and installation",
@@ -2657,7 +2692,7 @@
         },
         "extra-index-urls": {
           "title": "Extra-Index-Urls",
-          "description": "Additional PyPI registries that should be used as extra indexes. Each entry may be a URL string or an inline table with a per-index `exclude-newer` override.",
+          "description": "Additional PyPI registries that should be used as extra indexes. Each entry may be a URL string or an inline table with optional `artifact-url` and `exclude-newer` settings.",
           "type": "array",
           "items": {
             "anyOf": [
@@ -2678,6 +2713,12 @@
               {
                 "exclude-newer": "0d",
                 "url": "https://internal/simple"
+              }
+            ],
+            [
+              {
+                "artifact-url": "https://files.example.com/packages/",
+                "url": "https://example.com/simple"
               }
             ]
           ]
@@ -2720,8 +2761,15 @@
         "index-url": {
           "title": "Index-Url",
           "description": "PyPI registry that should be used as the primary index",
-          "type": "string",
-          "minLength": 1,
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "$ref": "#/$defs/PyPIIndexInlineTable"
+            }
+          ],
           "examples": [
             "https://pypi.org/simple"
           ]
@@ -2890,8 +2938,15 @@
         "index": {
           "title": "Index",
           "description": "The index to fetch the package from",
-          "type": "string",
-          "minLength": 1
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1
+            },
+            {
+              "$ref": "#/$defs/PyPIIndexInlineTable"
+            }
+          ]
         },
         "version": {
           "title": "Version",
