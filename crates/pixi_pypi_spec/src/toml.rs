@@ -1,4 +1,4 @@
-use crate::{PixiPypiSource, PixiPypiSpec, VersionOrStar};
+use crate::{PixiPypiSource, PixiPypiSpec, PypiIndex, VersionOrStar};
 use itertools::Itertools;
 use pep508_rs::{ExtraName, MarkerTree};
 use pixi_spec::{GitReference, GitSpec, SubdirectoryError};
@@ -10,6 +10,26 @@ use thiserror::Error;
 use toml_span::de_helpers::TableHelper;
 use toml_span::{DeserError, Value};
 use url::Url;
+
+impl<'de> toml_span::Deserialize<'de> for PypiIndex {
+    fn deserialize(value: &mut Value<'de>) -> Result<Self, DeserError> {
+        if !matches!(value.as_ref(), toml_span::value::ValueInner::Table(_)) {
+            return TomlFromStr::<Url>::deserialize(value).map(|url| url.into_inner().into());
+        }
+
+        // The same table syntax is accepted for primary and pinned indexes.
+        let mut th = TableHelper::new(value)?;
+        let url = th.required::<TomlFromStr<Url>>("url")?.into_inner();
+        let artifact_base_url = th
+            .optional::<TomlFromStr<Url>>("artifact-base-url")
+            .map(|url| Box::new(url.into_inner()));
+        th.finalize(None)?;
+        Ok(Self {
+            url,
+            artifact_base_url,
+        })
+    }
+}
 
 #[derive(Error, Debug)]
 pub enum SpecConversion {

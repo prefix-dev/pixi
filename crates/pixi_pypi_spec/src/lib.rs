@@ -19,6 +19,44 @@ use url::Url;
 pub use name::PypiPackageName;
 pub use version_or_star::VersionOrStar;
 
+/// A primary or package-specific Simple API index and its canonical file prefix.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PypiIndex {
+    pub url: Url,
+    pub artifact_base_url: Option<Box<Url>>,
+}
+
+impl PypiIndex {
+    /// Borrow the index and file prefix for proxy routing.
+    pub fn route(&self) -> (&str, Option<&Url>) {
+        (self.url.as_str(), self.artifact_base_url.as_deref())
+    }
+}
+
+impl From<Url> for PypiIndex {
+    fn from(url: Url) -> Self {
+        Self {
+            url,
+            artifact_base_url: None,
+        }
+    }
+}
+
+impl Serialize for PypiIndex {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let Some(base) = &self.artifact_base_url else {
+            return self.url.serialize(serializer);
+        };
+
+        // Keep the shorthand for indexes without a file prefix.
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(2))?;
+        map.serialize_entry("url", &self.url)?;
+        map.serialize_entry("artifact-base-url", base)?;
+        map.end()
+    }
+}
+
 /// The source of a PyPI package - where/how to obtain it.
 ///
 /// This enum represents the different ways a package can be sourced:
