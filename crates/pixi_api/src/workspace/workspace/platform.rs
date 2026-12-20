@@ -165,18 +165,18 @@ pub async fn add_auto_detected<I: Interface>(
     // Content-based dedup when no explicit name is given:
     // an existing platform with the same definition *is*
     // this machine, regardless of name.
-    let existing = if !explicit_name {
-        workspace
-            .workspace()
-            .workspace_manifest()
-            .workspace
-            .platforms
-            .iter()
-            .find(|p| p.has_same_definition(&candidate))
-            .cloned()
-    } else {
-        None
-    };
+    let existing = (!explicit_name)
+        .then(|| {
+            workspace
+                .workspace()
+                .workspace_manifest()
+                .workspace
+                .platforms
+                .iter()
+                .find(|p| p.has_same_definition(&candidate))
+                .cloned()
+        })
+        .flatten();
 
     let (name, outcome) = match existing {
         // Bare form: adopt the existing entry.

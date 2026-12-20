@@ -706,6 +706,7 @@ impl PixiPlatform {
     ///   `--remove-virtual-package` pass that strips a default value
     ///   leaves it re-seeded from the subdir rather than absent.
     pub fn apply_edit(&mut self, edit: PlatformEdit) -> Result<(), PixiPlatformError> {
+        let target_subdir = edit.set_subdir.unwrap_or(self.subdir);
         let was_subdir = self.is_subdir_platform();
         if was_subdir {
             // Subdir platforms can only be changed by adding custom virtual packages.
@@ -714,7 +715,6 @@ impl PixiPlatform {
             // defaults. Without it the edit either restates a default
             // (no effect after the defaults re-merge), or tries to mutate
             // the immutable subdir baseline -- both are rejected.
-            let target_subdir = edit.set_subdir.unwrap_or(self.subdir);
             let has_customisation = edit
                 .insert_or_update_virtual_packages
                 .iter()
@@ -733,6 +733,10 @@ impl PixiPlatform {
         // would leave `__linux` and `__glibc` materialised on an osx
         // entry where they don't belong.
         let old_subdir = self.subdir;
+        check_virtual_packages_subdir_compatibility(
+            target_subdir,
+            &edit.insert_or_update_virtual_packages,
+        )?;
 
         let declared = self.virtual_packages.manifest_records_mut();
         if edit.clear_virtual_packages {
@@ -771,6 +775,7 @@ impl PixiPlatform {
             *self = Self::from_subdir(self.subdir);
             return Ok(());
         }
+        check_virtual_packages_subdir_compatibility(self.subdir, declared)?;
 
         // The platform has custom virtual packages after the edit; make sure
         // the subdir defaults are materialised alongside whatever the edit
@@ -780,7 +785,6 @@ impl PixiPlatform {
         merge_subdir_defaults(declared, self.subdir);
 
         check_gpu_arch_coupling(declared)?;
-        check_virtual_packages_subdir_compatibility(self.subdir, declared)?;
 
         if was_auto {
             // Recompute the synthesised name from the new subdir + VPs.
@@ -2442,6 +2446,21 @@ mod tests {
         .unwrap();
         let res = p.apply_edit(PlatformEdit {
             set_subdir: Some(Subdir::Win64),
+            ..Default::default()
+        });
+
+        assert!(
+            matches!(&res, Err(PixiPlatformError::VirtualPackageSubdirMismatch { vp, subdir }) if vp.as_normalized() == "__glibc" && *subdir == Subdir::Win64),
+            "{res:?}"
+        );
+    }
+
+    #[test]
+    fn apply_edit_change_subdir_mismatch_explicit_default_vp_rejected() {
+        let mut p = make_platform("gpu", Subdir::Linux64, vec![gvp("__cuda", "12")]);
+        let res = p.apply_edit(PlatformEdit {
+            set_subdir: Some(Subdir::Win64),
+            insert_or_update_virtual_packages: vec![gvp("__glibc", "2.28")],
             ..Default::default()
         });
 

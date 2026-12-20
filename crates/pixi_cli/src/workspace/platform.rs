@@ -69,6 +69,15 @@ pub enum PlatformCommandError {
     ))]
     PlatformAlreadyDefined { name: String },
 
+    #[error(
+        "generated platform name '{name}' collides with an existing platform that has a different definition"
+    )]
+    #[diagnostic(help("pass an explicit name with `<name>={subdir}` to add both platforms"))]
+    SynthesizedNameCollision {
+        name: PixiPlatformName,
+        subdir: Subdir,
+    },
+
     #[error(transparent)]
     Subdir(#[from] ParseSubdirError),
 
@@ -667,15 +676,16 @@ async fn execute_add(
     }
 
     let mut virtual_packages = Some(args.virtual_packages);
+    let existing_platforms = &workspace_ctx
+        .workspace()
+        .workspace_manifest()
+        .workspace
+        .platforms;
     let platforms = platform_entries
         .iter()
         .map(|raw| {
             if !raw.contains('=')
-                && let Some(platform) = workspace_ctx
-                    .workspace()
-                    .workspace_manifest()
-                    .workspace
-                    .platforms
+                && let Some(platform) = existing_platforms
                     .iter()
                     .find(|platform| platform.name().as_str() == raw)
             {
@@ -695,7 +705,19 @@ async fn execute_add(
             } else {
                 Vec::new()
             };
-            Ok(PixiPlatform::from_detection(name, subdir, specs)?)
+            let explicit_name = name.is_some();
+            let candidate = PixiPlatform::from_detection(name, subdir, specs)?;
+            if !explicit_name
+                && existing_platforms.iter().any(|platform| {
+                    platform.name() == candidate.name() && !platform.has_same_definition(&candidate)
+                })
+            {
+                return Err(PlatformCommandError::SynthesizedNameCollision {
+                    name: candidate.name().clone(),
+                    subdir,
+                });
+            }
+            Ok(candidate)
         })
         .collect::<Result<Vec<_>, PlatformCommandError>>()?;
 
@@ -1797,5 +1819,182 @@ mod tests {
                 PlatformCommandError::PlatformAlreadyDefined{ ref name} if name == "my-gpu"),
             "{err:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn add_unnamed_subdir_vp_collision_rejected() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest_path = dir.path().join("pixi.toml");
+        let initial_toml = r#"
+            [workspace]
+            name = "platform-test"
+            channels = []
+            platforms = ["linux-64"]
+            "#;
+        fs_err::write(&manifest_path, initial_toml).unwrap();
+
+        let workspace = Workspace::from_path(&manifest_path).unwrap();
+        let ctx = cli_workspace_context(workspace);
+
+        // First call synthesizes `linux-64-cuda-12-1` (CUDA version 12.1).
+        execute_add(
+            &ctx,
+            AddArgs {
+                platform: vec!["linux-64".into()],
+                virtual_packages: VirtualPackageArgs {
+                    cuda: Some("12.1".into()),
+                    ..Default::default()
+                },
+                no_install: true,
+                ..Default::default()
+            },
+            LockFileUsage::Frozen,
+        )
+        .await
+        .unwrap();
+
+        let after_first = fs_err::read_to_string(&manifest_path).unwrap();
+
+        // Reload workspace so the manifest reflects the first add, then run
+        // the second call (`__cuda=12=1`), which synthesizes the same name
+        // but represents version 12, build 1.
+        let workspace = Workspace::from_path(&manifest_path).unwrap();
+        let ctx = cli_workspace_context(workspace);
+
+        let err = execute_add(
+            &ctx,
+            AddArgs {
+                platform: vec!["linux-64".into(), "__cuda=12=1".into()],
+                no_install: true,
+                ..Default::default()
+            },
+            LockFileUsage::Frozen,
+        )
+        .await
+        .unwrap_err();
+
+        assert!(
+            err.to_string().contains("linux-64-cuda-12-1"),
+            "expected collision error to mention synthesized name, got: {err}"
+        );
+
+        assert!(
+            matches!(
+                err,
+                PlatformCommandError::SynthesizedNameCollision{ ref name, subdir: Subdir::Linux64} if name.as_str() == "linux-64-cuda-12-1"),
+            "{err:?}"
+        );
+
+        let after_second = fs_err::read_to_string(&manifest_path).unwrap();
+        assert_eq!(after_second, after_first);
+    }
+
+    #[tokio::test]
+    async fn add_unnamed_subdir_same_vp_is_idempotent() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest_path = dir.path().join("pixi.toml");
+        let initial_toml = r#"
+            [workspace]
+            name = "platform-test"
+            channels = []
+            platforms = ["linux-64"]
+            "#;
+        fs_err::write(&manifest_path, initial_toml).unwrap();
+
+        let workspace = Workspace::from_path(&manifest_path).unwrap();
+        let ctx = cli_workspace_context(workspace);
+
+        execute_add(
+            &ctx,
+            AddArgs {
+                platform: vec!["linux-64".into()],
+                virtual_packages: VirtualPackageArgs {
+                    cuda: Some("12.1".into()),
+                    ..Default::default()
+                },
+                no_install: true,
+                ..Default::default()
+            },
+            LockFileUsage::Frozen,
+        )
+        .await
+        .unwrap();
+
+        let after_first = fs_err::read_to_string(&manifest_path).unwrap();
+        let workspace = Workspace::from_path(&manifest_path).unwrap();
+        let ctx = cli_workspace_context(workspace);
+
+        execute_add(
+            &ctx,
+            AddArgs {
+                platform: vec!["linux-64".into()],
+                virtual_packages: VirtualPackageArgs {
+                    cuda: Some("12.1".into()),
+                    ..Default::default()
+                },
+                no_install: true,
+                ..Default::default()
+            },
+            LockFileUsage::Frozen,
+        )
+        .await
+        .unwrap();
+        let after_second = fs_err::read_to_string(&manifest_path).unwrap();
+        assert_eq!(after_second, after_first);
+    }
+
+    #[tokio::test]
+    async fn add_explicit_name_matching_synthesized_name_allowed() {
+        let dir = tempfile::tempdir().unwrap();
+        let manifest_path = dir.path().join("pixi.toml");
+        let initial_toml = r#"
+            [workspace]
+            name = "platform-test"
+            channels = []
+            platforms = ["linux-64"]
+            "#;
+        fs_err::write(&manifest_path, initial_toml).unwrap();
+
+        let workspace = Workspace::from_path(&manifest_path).unwrap();
+        let ctx = cli_workspace_context(workspace);
+
+        execute_add(
+            &ctx,
+            AddArgs {
+                platform: vec!["linux-64".into()],
+                virtual_packages: VirtualPackageArgs {
+                    cuda: Some("12.1".into()),
+                    ..Default::default()
+                },
+                no_install: true,
+                ..Default::default()
+            },
+            LockFileUsage::Frozen,
+        )
+        .await
+        .unwrap();
+
+        let workspace = Workspace::from_path(&manifest_path).unwrap();
+        let ctx = cli_workspace_context(workspace);
+
+        execute_add(
+            &ctx,
+            AddArgs {
+                platform: vec!["linux-64-cuda-12-1=linux-64".into(), "__cuda=12=1".into()],
+                no_install: true,
+                ..Default::default()
+            },
+            LockFileUsage::Frozen,
+        )
+        .await
+        .unwrap();
+        let after_second = fs_err::read_to_string(&manifest_path).unwrap();
+        assert_snapshot!(after_second, @r#"
+
+        [workspace]
+        name = "platform-test"
+        channels = []
+        platforms = ["linux-64", { subdir = "linux-64", __cuda = "12=1" }]
+        "#);
     }
 }
