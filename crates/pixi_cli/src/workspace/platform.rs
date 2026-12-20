@@ -1,3 +1,4 @@
+use rattler_conda_types::ParseStrictness;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::str::FromStr;
@@ -344,7 +345,7 @@ fn virtual_package_name(name: &str) -> PackageName {
 }
 
 fn zero_version() -> Version {
-    Version::from_str("0").expect("'0' is a valid Version")
+    Version::from_str("0", ParseStrictness::Strict).expect("'0' is a valid Version")
 }
 
 /// Parse a version-style flag the way the manifest parses the matching key.

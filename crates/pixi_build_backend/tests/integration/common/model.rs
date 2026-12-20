@@ -102,8 +102,6 @@ pub(crate) fn load_project_model_from_json(filename: &str) -> TestProjectModel {
 
 /// Converts a TestProjectModel into a ProjectModel
 pub(crate) fn convert_test_model_to_project_model_v1(test_model: TestProjectModel) -> ProjectModel {
-    use std::str::FromStr;
-
     // Convert the targets. Selector targets lower to the equivalent
     // conditional expression, mirroring what pixi does at parse time.
     let conditional: ordermap::OrderMap<ConditionalExpression, PbtTarget> = test_model
@@ -124,7 +122,9 @@ pub(crate) fn convert_test_model_to_project_model_v1(test_model: TestProjectMode
 
     ProjectModel {
         name: Some(test_model.name),
-        version: Some(VersionWithSource::from_str(&test_model.version).unwrap()),
+        version: Some(
+            VersionWithSource::from_str(&test_model.version, ParseStrictness::Strict).unwrap(),
+        ),
         description: test_model.description,
         build_flags: None,
         authors: test_model.authors,

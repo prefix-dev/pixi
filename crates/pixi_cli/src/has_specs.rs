@@ -1,5 +1,4 @@
 use indexmap::IndexMap;
-use miette::IntoDiagnostic;
 use pep508_rs::Requirement;
 use pixi_core::Workspace;
 use pixi_pypi_spec::PypiPackageName;
@@ -15,6 +14,13 @@ pub(crate) enum SpecsError {
 
     #[error("could not find exact package name in MatchSpec '{0}'")]
     NoExactName(String),
+
+    #[error("failed to parse PyPI requirement '{requirement}'")]
+    PypiRequirement {
+        requirement: String,
+        #[source]
+        source: Box<pep508_rs::Pep508Error>,
+    },
 }
 
 /// A trait to facilitate extraction of packages data from arguments
@@ -43,15 +49,26 @@ pub(crate) trait HasSpecs {
     fn pypi_deps(
         &self,
         project: &Workspace,
-    ) -> miette::Result<IndexMap<PypiPackageName, Requirement>> {
+    ) -> Result<IndexMap<PypiPackageName, Requirement>, SpecsError> {
         self.packages()
             .iter()
             .map(|package| {
-                let dep = Requirement::parse(package, project.root()).into_diagnostic()?;
+                let dep = parse_pypi_requirement(package, project)?;
                 let name = PypiPackageName::from_normalized(dep.clone().name)
                     .with_source(package.to_string());
                 Ok((name, dep))
             })
             .collect()
     }
+}
+
+/// Parses a PEP 508 requirement relative to the workspace root.
+pub(crate) fn parse_pypi_requirement(
+    requirement: &str,
+    project: &Workspace,
+) -> Result<Requirement, SpecsError> {
+    Requirement::parse(requirement, project.root()).map_err(|source| SpecsError::PypiRequirement {
+        requirement: requirement.to_string(),
+        source: Box::new(source),
+    })
 }

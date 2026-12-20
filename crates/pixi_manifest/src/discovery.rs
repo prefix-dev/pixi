@@ -3,7 +3,6 @@
 
 use std::{
     path::{Path, PathBuf},
-    str::FromStr,
     sync::Arc,
 };
 
@@ -273,7 +272,7 @@ pub(crate) fn check_requires_pixi_early(
             };
         }
     };
-    let current = match Version::from_str(consts::PIXI_VERSION) {
+    let current = match parse_pixi_version(consts::PIXI_VERSION) {
         Ok(v) => v,
         // If our own version can't be parsed, skip the check.
         Err(_) => return RequiresPixiCheck::Satisfied,
@@ -286,6 +285,14 @@ pub(crate) fn check_requires_pixi_early(
             span,
         }
     }
+}
+
+/// Nightly builds report their `git describe` version, such as
+/// `0.87.0-17-gffc846d5`, which only parses leniently.
+fn parse_pixi_version(
+    pixi_version: &str,
+) -> Result<Version, rattler_conda_types::ParseVersionError> {
+    Version::from_str(pixi_version, ParseStrictness::Lenient)
 }
 
 #[allow(clippy::large_enum_variant)]
@@ -702,6 +709,23 @@ mod test {
     use rstest::*;
 
     use super::*;
+
+    #[rstest]
+    #[case::release("0.87.0", ">=0.87.0", true)]
+    #[case::release_too_old("0.87.0", ">=999", false)]
+    #[case::nightly_newer_than_base("0.87.0-17-gffc846d5", ">0.87.0", true)]
+    #[case::nightly_too_old("0.87.0-17-gffc846d5", ">=999", false)]
+    fn test_pixi_version_matches_requires_pixi(
+        #[case] pixi_version: &str,
+        #[case] requires_pixi: &str,
+        #[case] matches: bool,
+    ) {
+        let spec = VersionSpec::from_str(requires_pixi, ParseStrictness::Strict).unwrap();
+        assert_eq!(
+            spec.matches(&parse_pixi_version(pixi_version).unwrap()),
+            matches
+        );
+    }
 
     #[rstest]
     #[case::root("")]

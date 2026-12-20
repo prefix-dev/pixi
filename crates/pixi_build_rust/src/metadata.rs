@@ -1,4 +1,5 @@
-use std::{path::PathBuf, str::FromStr};
+use rattler_conda_types::ParseStrictness;
+use std::path::PathBuf;
 
 use cargo_toml::{
     AbstractFilesystem, Error as CargoTomlError, Filesystem, Inheritable, Manifest, Package,
@@ -226,7 +227,7 @@ impl MetadataProvider for CargoMetadataProvider {
         };
         Ok(Some(
             // conversion via string for now, ref. https://github.com/conda/rattler/issues/2629
-            VersionWithSource::from_str(&version.to_string())
+            VersionWithSource::from_str(&version.to_string(), ParseStrictness::Lenient)
                 .map_err(MetadataError::ParseVersionError)?,
         ))
     }

@@ -1,3 +1,4 @@
+use rattler_conda_types::ParseStrictness;
 use std::{collections::HashSet, str::FromStr};
 
 use indexmap::IndexSet;
@@ -463,23 +464,25 @@ fn build_friendly_virtual_package(
             )
         }
         VirtualPackageValueKind::Microarch => {
-            let (version, microarch) = match raw.value.split_once('=') {
-                Some((version, microarch)) => {
-                    let version = Version::from_str(version).map_err(|e| Error {
-                        kind: ErrorKind::Custom(
-                            format!(
-                                "'{}' is not a valid version and build string: {e}",
-                                raw.value
-                            )
-                            .into(),
-                        ),
-                        span: raw.span,
-                        line_info: None,
-                    })?;
-                    (version, microarch)
-                }
-                None => (Version::major(0), raw.value.as_str()),
-            };
+            let (version, microarch) =
+                match raw.value.split_once('=') {
+                    Some((version, microarch)) => {
+                        let version = Version::from_str(version, ParseStrictness::Lenient)
+                            .map_err(|e| Error {
+                                kind: ErrorKind::Custom(
+                                    format!(
+                                        "'{}' is not a valid version and build string: {e}",
+                                        raw.value
+                                    )
+                                    .into(),
+                                ),
+                                span: raw.span,
+                                line_info: None,
+                            })?;
+                        (version, microarch)
+                    }
+                    None => (Version::major(0), raw.value.as_str()),
+                };
             if microarch.is_empty() {
                 return Err(Error {
                     kind: ErrorKind::Custom(
@@ -1179,6 +1182,7 @@ pub(crate) fn pixi_platform_to_toml_value(platform: &PixiPlatform) -> toml_edit:
 mod test {
     use insta::{assert_debug_snapshot, assert_snapshot};
     use pixi_test_utils::format_parse_error;
+    use rattler_conda_types::ParseStrictness;
     use strum::VariantNames;
 
     use super::*;
@@ -1355,7 +1359,10 @@ mod test {
                 .iter()
                 .find(|package| package.name.as_normalized() == name)
                 .unwrap();
-            assert_eq!(package.version, Version::from_str(version).unwrap());
+            assert_eq!(
+                package.version,
+                Version::from_str(version, ParseStrictness::Strict).unwrap()
+            );
             assert_eq!(package.build_string, build);
         }
     }
@@ -1802,7 +1809,7 @@ mod test {
     fn version_virtual_package(name: &str, version: &str) -> GenericVirtualPackage {
         GenericVirtualPackage {
             name: PackageName::try_from(name).unwrap(),
-            version: Version::from_str(version).unwrap(),
+            version: Version::from_str(version, ParseStrictness::Strict).unwrap(),
             build_string: BuildString::new_unchecked("0"),
         }
     }

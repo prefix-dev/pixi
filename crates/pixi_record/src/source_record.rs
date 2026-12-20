@@ -649,7 +649,13 @@ impl SourceRecord<FullSourceRecordData> {
 
 impl Matches<SourceRecord<FullSourceRecordData>> for NamelessMatchSpec {
     fn matches(&self, pkg: &SourceRecord<FullSourceRecordData>) -> bool {
-        if !self.matches(&pkg.data.package_record) {
+        self.matches(&pkg.data)
+    }
+}
+
+impl Matches<FullSourceRecordData> for NamelessMatchSpec {
+    fn matches(&self, data: &FullSourceRecordData) -> bool {
+        if !self.matches(&data.package_record) {
             return false;
         }
 
@@ -665,7 +671,13 @@ impl Matches<SourceRecord<FullSourceRecordData>> for NamelessMatchSpec {
 
 impl Matches<SourceRecord<FullSourceRecordData>> for MatchSpec {
     fn matches(&self, pkg: &SourceRecord<FullSourceRecordData>) -> bool {
-        if !self.matches(&pkg.data.package_record) {
+        self.matches(&pkg.data)
+    }
+}
+
+impl Matches<FullSourceRecordData> for MatchSpec {
+    fn matches(&self, data: &FullSourceRecordData) -> bool {
+        if !self.matches(&data.package_record) {
             return false;
         }
 
@@ -1020,6 +1032,7 @@ fn git_reference_from_shallow(spec: Option<GitShallowSpec>, rev: &str) -> GitRef
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rattler_conda_types::ParseStrictness;
     use std::{path::Path, str::FromStr};
 
     use rattler_conda_types::{
@@ -1040,7 +1053,7 @@ mod tests {
         let binary_record = |name: &str| {
             let package_record = PackageRecord::new(
                 PackageName::from_str(name).expect("valid name"),
-                VersionWithSource::from_str("1.0").expect("valid version"),
+                VersionWithSource::from_str("1.0", ParseStrictness::Strict).expect("valid version"),
                 "h0".parse().unwrap(),
             );
             let file_name = format!("{name}-1.0-h0.conda");

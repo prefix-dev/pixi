@@ -75,7 +75,11 @@ pub fn uploaded_record(
 
     let mut package_record = rattler_conda_types::PackageRecord::new(
         rattler_conda_types::PackageName::new_unchecked(name),
-        rattler_conda_types::Version::from_str(version).unwrap(),
+        rattler_conda_types::Version::from_str(
+            version,
+            rattler_conda_types::ParseStrictness::Strict,
+        )
+        .unwrap(),
         "0".parse().unwrap(),
     );
     package_record.timestamp = Some(

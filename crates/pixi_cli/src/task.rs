@@ -10,10 +10,9 @@ use clap::Parser;
 use fancy_display::FancyDisplay;
 use indexmap::IndexMap;
 use itertools::Itertools;
-use miette::IntoDiagnostic;
-use pixi_api::WorkspaceContext;
+use pixi_api::{WorkspaceContext, workspace::TaskError};
 use pixi_manifest::{
-    EnvironmentName, FeatureName, PixiPlatform, PixiPlatformName,
+    EnvironmentName, FeatureName, ParseEnvironmentNameError, PixiPlatform, PixiPlatformName,
     task::{Alias, CmdArgs, Dependency, Execute, Task, TaskArg, TaskName, TemplateString, quote},
 };
 use serde::Serialize;
@@ -22,15 +21,46 @@ use serde_with::serde_as;
 use pixi_core::{
     Workspace,
     workspace::{
-        Environment, EnvironmentFromNameError, platform_selection::DiagnosticSelector,
-        virtual_packages::EnvironmentRunnability,
+        Environment, EnvironmentFromNameError, WorkspaceLocatorError,
+        platform_selection::DiagnosticSelector, virtual_packages::EnvironmentRunnability,
     },
 };
 
 use crate::{
     cli_config::WorkspaceConfig,
     cli_interface::{CliInterface, cli_workspace_context},
+    shared::stdout::StdoutError,
 };
+
+/// An error from `pixi task`.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum TaskCommandError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    LocateWorkspace(#[from] WorkspaceLocatorError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    EnvironmentName(#[from] ParseEnvironmentNameError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Environment(#[from] EnvironmentFromNameError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Task(Box<TaskError>),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Stdout(#[from] StdoutError),
+}
+
+impl From<TaskError> for TaskCommandError {
+    fn from(error: TaskError) -> Self {
+        Self::Task(Box::new(error))
+    }
+}
 
 #[derive(Parser, Debug)]
 pub enum Operation {
@@ -397,6 +427,12 @@ fn print_tasks(
 }
 
 pub async fn execute(args: Args) -> miette::Result<()> {
+    Box::pin(execute_inner(args))
+        .await
+        .map_err(miette::Report::new)
+}
+
+async fn execute_inner(args: Args) -> Result<(), TaskCommandError> {
     let workspace = crate::workspace_locator()
         .with_global_config_source(args.config_source.source())
         .with_search_start(args.workspace_config.workspace_locator_start())
@@ -416,7 +452,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
 async fn list_tasks(
     workspace_ctx: WorkspaceContext<CliInterface>,
     args: ListArgs,
-) -> miette::Result<()> {
+) -> Result<(), TaskCommandError> {
     let environment = args
         .environment
         .as_deref()
@@ -447,14 +483,14 @@ async fn list_tasks(
         return Ok(());
     }
 
-    print_tasks(tasks_per_env, args.summary).into_diagnostic()?;
+    print_tasks(tasks_per_env, args.summary).map_err(StdoutError)?;
     Ok(())
 }
 
 async fn add_task(
     workspace_ctx: WorkspaceContext<CliInterface>,
     args: AddArgs,
-) -> miette::Result<()> {
+) -> Result<(), TaskCommandError> {
     let feature =
         crate::cli_config::feature_from_flags(args.environment.as_ref(), args.feature.as_ref());
 
@@ -473,7 +509,7 @@ async fn add_task(
 async fn alias_task(
     workspace_ctx: WorkspaceContext<CliInterface>,
     args: AliasArgs,
-) -> miette::Result<()> {
+) -> Result<(), TaskCommandError> {
     let feature = crate::cli_config::feature_from_flags(args.environment.as_ref(), None);
 
     workspace_ctx
@@ -491,7 +527,7 @@ async fn alias_task(
 async fn remove_tasks(
     workspace_ctx: WorkspaceContext<CliInterface>,
     args: RemoveArgs,
-) -> miette::Result<()> {
+) -> Result<(), TaskCommandError> {
     let feature =
         crate::cli_config::feature_from_flags(args.environment.as_ref(), args.feature.as_ref());
 
@@ -505,7 +541,7 @@ async fn remove_tasks(
 async fn print_tasks_json(
     project: &Workspace,
     environment: Option<EnvironmentName>,
-) -> miette::Result<()> {
+) -> Result<(), TaskCommandError> {
     let environments = match environment {
         Some(name) => vec![
             project

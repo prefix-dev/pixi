@@ -1,4 +1,5 @@
-use std::{cell::RefCell, path::PathBuf, str::FromStr};
+use rattler_conda_types::ParseStrictness;
+use std::{cell::RefCell, path::PathBuf};
 
 use miette::Diagnostic;
 use once_cell::unsync::OnceCell;
@@ -147,7 +148,7 @@ impl MetadataProvider for PyprojectMetadataProvider {
             return Ok(None);
         };
         Ok(Some(
-            VersionWithSource::from_str(&version.to_string())
+            VersionWithSource::from_str(&version.to_string(), ParseStrictness::Lenient)
                 .map_err(MetadataError::ParseVersion)?,
         ))
     }

@@ -2562,6 +2562,7 @@ impl Repodata for Project {
 
 #[cfg(test)]
 mod tests {
+    use rattler_conda_types::ParseStrictness;
     use std::{collections::HashMap, io::Write};
 
     use itertools::Itertools;
@@ -2805,7 +2806,7 @@ mod tests {
         let channel_config = ChannelConfig::default_with_root_dir(temp_dir.path().to_owned());
         let mut package_record = PackageRecord::new(
             "python".parse().unwrap(),
-            VersionWithSource::from_str("3.9.7").unwrap(),
+            VersionWithSource::from_str("3.9.7", ParseStrictness::Strict).unwrap(),
             "build_string".parse().unwrap(),
         );
 

@@ -2,6 +2,7 @@ use pixi_uv_conversions::{
     ConversionError as PixiConversionError, to_normalize, to_uv_normalize, to_uv_version,
 };
 use rattler_conda_types::{PackageRecord, PackageUrl, RepoDataRecord};
+use rattler_lock::CondaPackageData;
 use std::{collections::HashSet, str::FromStr};
 use thiserror::Error;
 
@@ -33,6 +34,21 @@ impl PypiPackageIdentifier {
         Self::from_record_into(record, &mut result)?;
 
         Ok(result)
+    }
+
+    /// Extracts the python packages that a locked conda package installs,
+    /// the same way the solver does for the records it locks.
+    pub fn from_locked_conda(package: &CondaPackageData) -> Result<Vec<Self>, ConversionError> {
+        match package {
+            CondaPackageData::Binary(binary) => match RepoDataRecord::try_from(binary.as_ref()) {
+                Ok(record) => Self::from_repodata_record(&record),
+                // Without a URL there is no channel for the legacy fallback.
+                Err(_) => Self::from_package_record(&binary.package_record),
+            },
+            CondaPackageData::Source(_) => package
+                .record()
+                .map_or(Ok(Vec::new()), Self::from_package_record),
+        }
     }
 
     pub fn from_package_record(record: &PackageRecord) -> Result<Vec<Self>, ConversionError> {

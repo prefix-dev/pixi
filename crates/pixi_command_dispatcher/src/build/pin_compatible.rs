@@ -74,6 +74,7 @@ pub fn resolve_pin_compatible_binary(
 
 #[cfg(test)]
 mod tests {
+    use rattler_conda_types::ParseStrictness;
     use std::sync::Arc;
 
     use pixi_build_types::{PinBound, PinExpression};
@@ -91,7 +92,7 @@ mod tests {
         let pkg_name = PackageName::new_unchecked(name);
         let mut pr = PackageRecord::new(
             pkg_name,
-            VersionWithSource::from_str(version).expect("valid version"),
+            VersionWithSource::from_str(version, ParseStrictness::Strict).expect("valid version"),
             build.parse().unwrap(),
         );
         pr.subdir = "linux-64".into();

@@ -1,11 +1,32 @@
 use std::process::ExitCode;
 
 use clap::Parser;
-use pixi_api::workspace::ShellOptions;
+use pixi_api::workspace::{ShellError, ShellOptions};
 use pixi_config::{ConfigCli, ConfigCliActivation, ConfigCliPrompt};
+use pixi_core::workspace::{EnvironmentFromNameError, WorkspaceLocatorError};
 
-use crate::cli_config::{LockAndInstallConfig, WorkspaceConfig};
+use crate::cli_config::{DeprecatedNoLockFileUpdateError, LockAndInstallConfig, WorkspaceConfig};
 use crate::cli_interface::cli_workspace_context;
+
+/// An error from `pixi shell`.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum ShellCommandError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    LocateWorkspace(#[from] WorkspaceLocatorError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Environment(#[from] EnvironmentFromNameError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    DeprecatedNoLockFileUpdate(#[from] DeprecatedNoLockFileUpdateError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Shell(#[from] ShellError),
+}
 
 /// Start a shell in a pixi environment.
 ///
@@ -36,6 +57,12 @@ pub struct Args {
 }
 
 pub async fn execute(args: Args) -> miette::Result<ExitCode> {
+    Box::pin(execute_inner(args))
+        .await
+        .map_err(miette::Report::new)
+}
+
+async fn execute_inner(args: Args) -> Result<ExitCode, ShellCommandError> {
     let config = args
         .activation_config
         .merge_config(args.prompt_config.into())

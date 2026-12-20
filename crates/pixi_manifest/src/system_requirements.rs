@@ -365,8 +365,8 @@ mod tests {
     use super::*;
     use assert_matches::assert_matches;
     use insta::assert_snapshot;
+    use rattler_conda_types::ParseStrictness;
     use rattler_conda_types::Version;
-    use std::str::FromStr;
     use toml_edit::ser::to_string_pretty;
 
     #[test]
@@ -382,11 +382,11 @@ mod tests {
     #[test]
     fn test_union_cuda() {
         let a = SystemRequirements {
-            cuda: Some(Version::from_str("11.0").unwrap()),
+            cuda: Some(Version::from_str("11.0", ParseStrictness::Strict).unwrap()),
             ..Default::default()
         };
         let b = SystemRequirements {
-            cuda: Some(Version::from_str("12.0").unwrap()),
+            cuda: Some(Version::from_str("12.0", ParseStrictness::Strict).unwrap()),
             ..Default::default()
         };
         let c = SystemRequirements {
@@ -396,7 +396,7 @@ mod tests {
         assert_eq!(
             a.union(&b).unwrap(),
             SystemRequirements {
-                cuda: Some(Version::from_str("12.0").unwrap()),
+                cuda: Some(Version::from_str("12.0", ParseStrictness::Strict).unwrap()),
                 ..Default::default()
             }
         );
@@ -404,7 +404,7 @@ mod tests {
         assert_eq!(
             c.union(&b).unwrap(),
             SystemRequirements {
-                cuda: Some(Version::from_str("12.0").unwrap()),
+                cuda: Some(Version::from_str("12.0", ParseStrictness::Strict).unwrap()),
                 ..Default::default()
             }
         );
@@ -414,11 +414,11 @@ mod tests {
     #[test]
     fn test_union_linux() {
         let a = SystemRequirements {
-            linux: Some(Version::from_str("5.3.0").unwrap()),
+            linux: Some(Version::from_str("5.3.0", ParseStrictness::Strict).unwrap()),
             ..Default::default()
         };
         let b = SystemRequirements {
-            linux: Some(Version::from_str("4.2.12").unwrap()),
+            linux: Some(Version::from_str("4.2.12", ParseStrictness::Strict).unwrap()),
             ..Default::default()
         };
         let c = SystemRequirements {
@@ -428,7 +428,7 @@ mod tests {
         assert_eq!(
             a.union(&b).unwrap(),
             SystemRequirements {
-                linux: Some(Version::from_str("5.3.0").unwrap()),
+                linux: Some(Version::from_str("5.3.0", ParseStrictness::Strict).unwrap()),
                 ..Default::default()
             }
         );
@@ -436,7 +436,7 @@ mod tests {
         assert_eq!(
             c.union(&b).unwrap(),
             SystemRequirements {
-                linux: Some(Version::from_str("4.2.12").unwrap()),
+                linux: Some(Version::from_str("4.2.12", ParseStrictness::Strict).unwrap()),
                 ..Default::default()
             }
         );
@@ -446,11 +446,11 @@ mod tests {
     #[test]
     fn test_union_macos() {
         let a = SystemRequirements {
-            macos: Some(Version::from_str("13.6.2").unwrap()),
+            macos: Some(Version::from_str("13.6.2", ParseStrictness::Strict).unwrap()),
             ..Default::default()
         };
         let b = SystemRequirements {
-            macos: Some(Version::from_str("12.7").unwrap()),
+            macos: Some(Version::from_str("12.7", ParseStrictness::Strict).unwrap()),
             ..Default::default()
         };
         let c = SystemRequirements {
@@ -460,7 +460,7 @@ mod tests {
         assert_eq!(
             a.union(&b).unwrap(),
             SystemRequirements {
-                macos: Some(Version::from_str("13.6.2").unwrap()),
+                macos: Some(Version::from_str("13.6.2", ParseStrictness::Strict).unwrap()),
                 ..Default::default()
             }
         );
@@ -468,7 +468,7 @@ mod tests {
         assert_eq!(
             c.union(&b).unwrap(),
             SystemRequirements {
-                macos: Some(Version::from_str("12.7").unwrap()),
+                macos: Some(Version::from_str("12.7", ParseStrictness::Strict).unwrap()),
                 ..Default::default()
             }
         );
@@ -479,28 +479,28 @@ mod tests {
     fn test_union_libc() {
         let glibc_2_12 = SystemRequirements {
             libc: Some(LibCSystemRequirement::GlibC(
-                Version::from_str("2.12").unwrap(),
+                Version::from_str("2.12", ParseStrictness::Strict).unwrap(),
             )),
             ..Default::default()
         };
         let glibc_fam_2_17 = SystemRequirements {
             libc: Some(LibCSystemRequirement::OtherFamily(LibCFamilyAndVersion {
                 family: Some(String::from(GLIBC_FAMILY)),
-                version: Version::from_str("2.17").unwrap(),
+                version: Version::from_str("2.17", ParseStrictness::Strict).unwrap(),
             })),
             ..Default::default()
         };
         let libc_def_fam_2_19 = SystemRequirements {
             libc: Some(LibCSystemRequirement::OtherFamily(LibCFamilyAndVersion {
                 family: None,
-                version: Version::from_str("2.19").unwrap(),
+                version: Version::from_str("2.19", ParseStrictness::Strict).unwrap(),
             })),
             ..Default::default()
         };
         let eglibc_2_17 = SystemRequirements {
             libc: Some(LibCSystemRequirement::OtherFamily(LibCFamilyAndVersion {
                 family: Some(String::from("eglibc")),
-                version: Version::from_str("2.17").unwrap(),
+                version: Version::from_str("2.17", ParseStrictness::Strict).unwrap(),
             })),
             ..Default::default()
         };
@@ -508,7 +508,7 @@ mod tests {
             glibc_2_12.union(&glibc_fam_2_17).unwrap(),
             SystemRequirements {
                 libc: Some(LibCSystemRequirement::GlibC(
-                    Version::from_str("2.17").unwrap(),
+                    Version::from_str("2.17", ParseStrictness::Strict).unwrap(),
                 )),
                 ..Default::default()
             }
@@ -522,7 +522,7 @@ mod tests {
             glibc_fam_2_17.union(&libc_def_fam_2_19).unwrap(),
             SystemRequirements {
                 libc: Some(LibCSystemRequirement::GlibC(
-                    Version::from_str("2.19").unwrap()
+                    Version::from_str("2.19", ParseStrictness::Strict).unwrap()
                 )),
                 ..Default::default()
             }
@@ -534,11 +534,11 @@ mod tests {
     #[test]
     fn test_serialization() {
         let system_requirements = SystemRequirements {
-            macos: Some(Version::from_str("10.15").unwrap()),
-            linux: Some(Version::from_str("5.11").unwrap()),
-            cuda: Some(Version::from_str("12.2").unwrap()),
+            macos: Some(Version::from_str("10.15", ParseStrictness::Strict).unwrap()),
+            linux: Some(Version::from_str("5.11", ParseStrictness::Strict).unwrap()),
+            cuda: Some(Version::from_str("12.2", ParseStrictness::Strict).unwrap()),
             libc: Some(LibCSystemRequirement::GlibC(
-                Version::from_str("2.12").unwrap(),
+                Version::from_str("2.12", ParseStrictness::Strict).unwrap(),
             )),
             archspec: Some("x86_64".to_string()),
         };
@@ -550,12 +550,12 @@ mod tests {
     #[test]
     fn test_serialization_other_family() {
         let system_requirements = SystemRequirements {
-            macos: Some(Version::from_str("10.15").unwrap()),
-            linux: Some(Version::from_str("5.11").unwrap()),
-            cuda: Some(Version::from_str("12.2").unwrap()),
+            macos: Some(Version::from_str("10.15", ParseStrictness::Strict).unwrap()),
+            linux: Some(Version::from_str("5.11", ParseStrictness::Strict).unwrap()),
+            cuda: Some(Version::from_str("12.2", ParseStrictness::Strict).unwrap()),
             libc: Some(LibCSystemRequirement::OtherFamily(LibCFamilyAndVersion {
                 family: Some(GLIBC_FAMILY.to_string()),
-                version: Version::from_str("2.12").unwrap(),
+                version: Version::from_str("2.12", ParseStrictness::Strict).unwrap(),
             })),
             archspec: Some("x86_64".to_string()),
         };
@@ -567,34 +567,43 @@ mod tests {
     #[test]
     fn test_merge() {
         let a = SystemRequirements {
-            macos: Some(Version::from_str("10.15").unwrap()),
-            linux: Some(Version::from_str("5.11").unwrap()),
-            cuda: Some(Version::from_str("12.2").unwrap()),
+            macos: Some(Version::from_str("10.15", ParseStrictness::Strict).unwrap()),
+            linux: Some(Version::from_str("5.11", ParseStrictness::Strict).unwrap()),
+            cuda: Some(Version::from_str("12.2", ParseStrictness::Strict).unwrap()),
             libc: Some(LibCSystemRequirement::GlibC(
-                Version::from_str("2.12").unwrap(),
+                Version::from_str("2.12", ParseStrictness::Strict).unwrap(),
             )),
             archspec: Some("x86_64".to_string()),
         };
 
         let b = SystemRequirements {
-            macos: Some(Version::from_str("10.16").unwrap()),
-            linux: Some(Version::from_str("5.12").unwrap()),
-            cuda: Some(Version::from_str("12.1").unwrap()),
+            macos: Some(Version::from_str("10.16", ParseStrictness::Strict).unwrap()),
+            linux: Some(Version::from_str("5.12", ParseStrictness::Strict).unwrap()),
+            cuda: Some(Version::from_str("12.1", ParseStrictness::Strict).unwrap()),
             libc: Some(LibCSystemRequirement::GlibC(
-                Version::from_str("2.13").unwrap(),
+                Version::from_str("2.13", ParseStrictness::Strict).unwrap(),
             )),
             archspec: Some("arm".to_string()),
         };
 
         let c = a.merge(&b);
 
-        assert_eq!(c.macos, Some(Version::from_str("10.16").unwrap()));
-        assert_eq!(c.linux, Some(Version::from_str("5.12").unwrap()));
-        assert_eq!(c.cuda, Some(Version::from_str("12.1").unwrap()));
+        assert_eq!(
+            c.macos,
+            Some(Version::from_str("10.16", ParseStrictness::Strict).unwrap())
+        );
+        assert_eq!(
+            c.linux,
+            Some(Version::from_str("5.12", ParseStrictness::Strict).unwrap())
+        );
+        assert_eq!(
+            c.cuda,
+            Some(Version::from_str("12.1", ParseStrictness::Strict).unwrap())
+        );
         assert_eq!(
             c.libc,
             Some(LibCSystemRequirement::GlibC(
-                Version::from_str("2.13").unwrap()
+                Version::from_str("2.13", ParseStrictness::Strict).unwrap()
             ))
         );
         assert_eq!(c.archspec, Some("arm".to_string()));
@@ -605,21 +614,30 @@ mod tests {
             cuda: None,
             libc: Some(LibCSystemRequirement::OtherFamily(LibCFamilyAndVersion {
                 family: Some(MUSL_FAMILY.to_string()),
-                version: Version::from_str("2.13").unwrap(),
+                version: Version::from_str("2.13", ParseStrictness::Strict).unwrap(),
             })),
             archspec: None,
         };
 
         let e = a.merge(&d);
 
-        assert_eq!(e.macos, Some(Version::from_str("10.15").unwrap()));
-        assert_eq!(e.linux, Some(Version::from_str("5.11").unwrap()));
-        assert_eq!(e.cuda, Some(Version::from_str("12.2").unwrap()));
+        assert_eq!(
+            e.macos,
+            Some(Version::from_str("10.15", ParseStrictness::Strict).unwrap())
+        );
+        assert_eq!(
+            e.linux,
+            Some(Version::from_str("5.11", ParseStrictness::Strict).unwrap())
+        );
+        assert_eq!(
+            e.cuda,
+            Some(Version::from_str("12.2", ParseStrictness::Strict).unwrap())
+        );
         assert_eq!(
             e.libc,
             Some(LibCSystemRequirement::OtherFamily(LibCFamilyAndVersion {
                 family: Some(MUSL_FAMILY.to_string()),
-                version: Version::from_str("2.13").unwrap(),
+                version: Version::from_str("2.13", ParseStrictness::Strict).unwrap(),
             }))
         );
         assert_eq!(e.archspec, Some("x86_64".to_string()));

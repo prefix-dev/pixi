@@ -636,6 +636,7 @@ impl PixiRunExports {
 
 #[cfg(test)]
 mod tests {
+    use rattler_conda_types::ParseStrictness;
     use std::{
         collections::{BTreeMap, HashMap},
         str::FromStr,
@@ -659,7 +660,7 @@ mod tests {
     fn binary_record(name: &str, version: &str, run_exports: RunExportsJson) -> PixiRecord {
         let mut pr = PackageRecord::new(
             PackageName::from_str(name).unwrap(),
-            VersionWithSource::from_str(version).unwrap(),
+            VersionWithSource::from_str(version, ParseStrictness::Strict).unwrap(),
             "h0".parse().unwrap(),
         );
         pr.subdir = "linux-64".into();

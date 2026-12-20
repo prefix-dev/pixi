@@ -364,8 +364,7 @@ mod tests {
     use insta::assert_snapshot;
     use pixi_core::{Workspace, environment::LockFileUsage};
     use pixi_manifest::{FeatureName, PixiPlatform};
-    use rattler_conda_types::{Subdir, Version, package::BuildString};
-    use std::str::FromStr;
+    use rattler_conda_types::{ParseStrictness, Subdir, Version, package::BuildString};
 
     use super::*;
     use crate::InterfaceError;
@@ -403,7 +402,7 @@ mod tests {
     fn gvp(name: &str, version: &str) -> rattler_conda_types::GenericVirtualPackage {
         rattler_conda_types::GenericVirtualPackage {
             name: rattler_conda_types::PackageName::try_from(name).unwrap(),
-            version: Version::from_str(version).unwrap(),
+            version: Version::from_str(version, ParseStrictness::Strict).unwrap(),
             build_string: BuildString::new_unchecked("0"),
         }
     }

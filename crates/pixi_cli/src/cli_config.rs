@@ -1,12 +1,11 @@
-use crate::has_specs::HasSpecs;
+use crate::has_specs::{HasSpecs, SpecsError, parse_pypi_requirement};
 use clap::Parser;
 use indexmap::IndexMap;
 use indexmap::IndexSet;
 use itertools::Itertools;
-use miette::IntoDiagnostic;
 use pep508_rs::Requirement;
 use pixi_build_frontend::BackendOverride;
-use pixi_config::Config;
+use pixi_config::{Config, ConfigError};
 use pixi_consts::consts;
 use pixi_core::DependencyType;
 use pixi_core::Workspace;
@@ -16,7 +15,7 @@ use pixi_manifest::FeaturesExt;
 use pixi_manifest::{EnvironmentName, FeatureName, PixiPlatformName, SpecType};
 use pixi_spec::GitReference;
 use rattler_conda_types::ChannelConfig;
-use rattler_conda_types::{Channel, NamedChannelOrUrl};
+use rattler_conda_types::{Channel, NamedChannelOrUrl, ParseChannelError};
 use std::{collections::HashMap, path::PathBuf};
 use url::Url;
 
@@ -85,37 +84,44 @@ pub(crate) fn script_lock_file_usage(
     requested: LockFileUsage,
     is_script: bool,
     lock_file_exists: bool,
-) -> miette::Result<LockFileUsage> {
+) -> Result<LockFileUsage, MissingScriptLockFileError> {
     if !is_script || lock_file_exists {
         return Ok(requested);
     }
 
     match requested {
         LockFileUsage::Update | LockFileUsage::DryRun => Ok(LockFileUsage::DryRun),
-        LockFileUsage::Locked => Err(miette::miette!(
-            help = "Create one with `pixi lock --script <PATH>`.",
-            "no lock file exists for the script, but `--locked` was requested"
-        )),
-        LockFileUsage::Frozen => Err(miette::miette!(
-            help = "Create one with `pixi lock --script <PATH>`.",
-            "no lock file exists for the script, but `--frozen` was requested"
-        )),
+        LockFileUsage::Locked => Err(MissingScriptLockFileError { flag: "--locked" }),
+        LockFileUsage::Frozen => Err(MissingScriptLockFileError { flag: "--frozen" }),
     }
+}
+
+/// A script has no lock file, but the requested lock mode needs one.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[error("no lock file exists for the script, but `{flag}` was requested")]
+#[diagnostic(help("Create one with `pixi lock --script <PATH>`."))]
+pub(crate) struct MissingScriptLockFileError {
+    flag: &'static str,
 }
 
 /// Rejects lock modes that require an adjacent lock file.
 pub(crate) fn validate_transient_script_lock_file_usage(
     requested: LockFileUsage,
-) -> miette::Result<()> {
+) -> Result<(), TransientScriptLockFileError> {
     match requested {
         LockFileUsage::Update | LockFileUsage::DryRun => Ok(()),
-        LockFileUsage::Locked => Err(miette::miette!(
-            "transient scripts cannot be run with `--locked` because they do not have an adjacent lock file"
-        )),
-        LockFileUsage::Frozen => Err(miette::miette!(
-            "transient scripts cannot be run with `--frozen` because they do not have an adjacent lock file"
-        )),
+        LockFileUsage::Locked => Err(TransientScriptLockFileError { flag: "--locked" }),
+        LockFileUsage::Frozen => Err(TransientScriptLockFileError { flag: "--frozen" }),
     }
+}
+
+/// A transient script has no adjacent lock file for the requested lock mode.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[error(
+    "transient scripts cannot be run with `{flag}` because they do not have an adjacent lock file"
+)]
+pub(crate) struct TransientScriptLockFileError {
+    flag: &'static str,
 }
 
 /// Channel configuration
@@ -132,9 +138,23 @@ pub struct ChannelsConfig {
     channels: Vec<NamedChannelOrUrl>,
 }
 
+/// The channels of a command could not be resolved.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum ResolveChannelsError {
+    #[error(transparent)]
+    Parse(#[from] ParseChannelError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Config(#[from] ConfigError),
+}
+
 impl ChannelsConfig {
     /// Parses the channels, getting channel config and default channels from config
-    pub(crate) fn resolve_from_config(&self, config: &Config) -> miette::Result<IndexSet<Channel>> {
+    pub(crate) fn resolve_from_config(
+        &self,
+        config: &Config,
+    ) -> Result<IndexSet<Channel>, ParseChannelError> {
         self.resolve(config.global_channel_config(), config.default_channels())
     }
 
@@ -142,7 +162,7 @@ impl ChannelsConfig {
     pub(crate) fn resolve_from_project(
         &self,
         project: Option<&Workspace>,
-    ) -> miette::Result<IndexSet<Channel>> {
+    ) -> Result<IndexSet<Channel>, ResolveChannelsError> {
         match project {
             Some(project) => {
                 let channels = project
@@ -151,9 +171,12 @@ impl ChannelsConfig {
                     .into_iter()
                     .cloned()
                     .collect_vec();
-                self.resolve(&project.channel_config(), channels)
+                Ok(self.resolve(&project.channel_config(), channels)?)
             }
-            None => self.resolve_from_config(&Config::try_load_global()?),
+            None => {
+                let config = Config::try_load_global()?;
+                Ok(self.resolve_from_config(&config)?)
+            }
         }
     }
 
@@ -162,7 +185,7 @@ impl ChannelsConfig {
         &self,
         channel_config: &ChannelConfig,
         default_channels: Vec<NamedChannelOrUrl>,
-    ) -> miette::Result<IndexSet<Channel>> {
+    ) -> Result<IndexSet<Channel>, ParseChannelError> {
         let channels = if self.channels.is_empty() {
             default_channels
         } else {
@@ -172,7 +195,6 @@ impl ChannelsConfig {
             .into_iter()
             .map(|c| c.into_channel(channel_config))
             .try_collect()
-            .into_diagnostic()
     }
 }
 
@@ -186,6 +208,15 @@ pub struct LockFileUpdateConfig {
     #[clap(flatten)]
     pub lock_file_usage: super::LockFileUsageConfig,
 }
+
+/// `--platform` was passed to edit a conda-script, whose `[dependencies]`
+/// block has no per-platform tables.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+#[error("`--platform` cannot edit a conda-script block")]
+#[diagnostic(help(
+    "restrict the dependency with a `when` condition in `[dependencies]`, or write `[tool.pixi.target.<platform>.dependencies]` by hand"
+))]
+pub struct CondaScriptPlatformError;
 
 /// The removed `--no-lockfile-update` flag was passed.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
@@ -513,17 +544,17 @@ impl DependencyConfig {
         }
     }
 
-    pub fn vcs_pep508_requirements(
+    pub(crate) fn vcs_pep508_requirements(
         &self,
         project: &Workspace,
-    ) -> Option<miette::Result<IndexMap<PypiPackageName, Requirement>>> {
+    ) -> Option<Result<IndexMap<PypiPackageName, Requirement>, SpecsError>> {
         match &self.git {
             Some(git) => {
                 // pep 508 requirements with direct reference
                 // should be in this format
                 // name @ url@rev#subdirectory=subdir
                 // we need to construct it
-                let pep_reqs: miette::Result<IndexMap<PypiPackageName, Requirement>> = self
+                let pep_reqs: Result<IndexMap<PypiPackageName, Requirement>, SpecsError> = self
                     .specs
                     .iter()
                     .map(|package_name| {
@@ -534,7 +565,7 @@ impl DependencyConfig {
                             self.subdirectory(),
                         );
 
-                        let dep = Requirement::parse(&vcs_req, project.root()).into_diagnostic()?;
+                        let dep = parse_pypi_requirement(&vcs_req, project)?;
                         let name = PypiPackageName::from_normalized(dep.clone().name);
 
                         Ok((name, dep))

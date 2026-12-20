@@ -8,35 +8,122 @@ use clap::Parser;
 use fancy_display::FancyDisplay;
 use indicatif::ProgressDrawTarget;
 use itertools::Itertools;
-use miette::IntoDiagnostic;
-use pixi_api::workspace::{RunOptions, RunOutcome};
-use pixi_config::{ConfigCli, ConfigCliActivation};
-use pixi_core::host::{cli_detector_consent, probe_conda_script, probe_pep723_script};
+use pixi_api::workspace::{RunError, RunOptions, RunOutcome};
+use pixi_config::{ConfigCli, ConfigCliActivation, ConfigError};
+use pixi_core::host::{
+    HostProbeError, cli_detector_consent, probe_conda_script, probe_pep723_script,
+};
 
 use pixi_core::{
     Workspace,
+    environment::PlatformNotInEnvironmentError,
     workspace::{
-        Environment,
+        Environment, EnvironmentFromNameError, ScriptWorkspaceError, WorkspaceLocatorError,
         platform_selection::{DiagnosticSelector, ResolvedPlatform, explicit_platform},
     },
 };
 use pixi_manifest::{
-    FeaturesExt, HasWorkspaceManifest, PixiPlatformName, TaskName, WithWarnings,
+    FeaturesExt, HasWorkspaceManifest, PixiPlatformName, PlatformEditError, TaskName, WithWarnings,
     platform::candidate_subdirs,
+    script::conda::{CondaScriptError, CondaScriptManifest},
 };
 use pixi_progress::global_multi_progress;
 use rattler_conda_types::Subdir;
 
 use crate::cli_config::{
-    LockAndInstallConfig, ScriptWorkspaceConfig, validate_transient_script_lock_file_usage,
+    DeprecatedNoLockFileUpdateError, LockAndInstallConfig, ScriptWorkspaceConfig,
+    TransientScriptLockFileError, validate_transient_script_lock_file_usage,
 };
 use crate::cli_interface::cli_workspace_context;
+use crate::conda_script::{CondaScriptNotEnabledError, CondaScriptRunError};
 use crate::process_exit;
 use crate::run_script::{
-    RemoteScriptManifest, RunScriptInput, STDIN_SCRIPT_COMMAND, prepare_remote_script,
-    prepare_stdin_script, transient_script_cache_key,
+    RemoteScriptManifest, RunScriptError, RunScriptInput, STDIN_SCRIPT_COMMAND,
+    prepare_remote_script, prepare_stdin_script, transient_script_cache_key,
 };
 use crate::shared::install_platform::resolve_install_platform;
+
+/// An error from `pixi run`.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum RunCommandError {
+    #[error("`pixi run --script` does not support {0}")]
+    #[diagnostic(help(
+        "A PEP 723 script has one implicit default run environment and no Pixi task graph."
+    ))]
+    ScriptOptions(String),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    DeprecatedNoLockFileUpdate(#[from] DeprecatedNoLockFileUpdateError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    TransientScriptLockFile(#[from] TransientScriptLockFileError),
+
+    #[error("failed to determine the current directory")]
+    CurrentDir(#[source] std::io::Error),
+
+    #[error("failed to resolve the absolute path of '{path}'")]
+    AbsoluteScriptPath {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("failed to read the script from stdin")]
+    ReadStdin(#[source] std::io::Error),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Config(#[from] ConfigError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    RunScript(#[from] RunScriptError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    CondaScript(#[from] CondaScriptError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    CondaScriptNotEnabled(#[from] CondaScriptNotEnabledError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    CondaScriptRun(#[from] CondaScriptRunError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    HostProbe(#[from] HostProbeError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    ScriptWorkspace(#[from] ScriptWorkspaceError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    LocateWorkspace(#[from] WorkspaceLocatorError),
+
+    #[error("the script path must contain only valid UTF-8 characters")]
+    NonUtf8ScriptPath,
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Environment(#[from] EnvironmentFromNameError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Platform(#[from] PlatformEditError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    PlatformNotInEnvironment(#[from] PlatformNotInEnvironmentError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Run(#[from] RunError),
+}
 
 /// Run a task in an environment.
 ///
@@ -125,7 +212,7 @@ pub struct Args {
 }
 
 impl Args {
-    fn validate_script_options(&self) -> miette::Result<()> {
+    fn validate_script_options(&self) -> Result<(), RunCommandError> {
         if self.workspace_config.script.is_none() {
             return Ok(());
         }
@@ -141,11 +228,7 @@ impl Args {
         if unsupported.is_empty() {
             Ok(())
         } else {
-            Err(miette::miette!(
-                help = "A PEP 723 script has one implicit default run environment and no Pixi task graph.",
-                "`pixi run --script` does not support {}",
-                unsupported.join(", ")
-            ))
+            Err(RunCommandError::ScriptOptions(unsupported.join(", ")))
         }
     }
 }
@@ -153,7 +236,13 @@ impl Args {
 /// CLI entry point for `pixi run`
 /// When running the sigints are ignored and child can react to them. As it
 /// pleases.
-pub async fn execute(mut args: Args) -> miette::Result<ExitCode> {
+pub async fn execute(args: Args) -> miette::Result<ExitCode> {
+    Box::pin(execute_inner(args))
+        .await
+        .map_err(miette::Report::new)
+}
+
+async fn execute_inner(mut args: Args) -> Result<ExitCode, RunCommandError> {
     args.validate_script_options()?;
 
     // Following statements don't spawn any progress bar, so set
@@ -180,7 +269,7 @@ pub async fn execute(mut args: Args) -> miette::Result<ExitCode> {
     let workspace = match script_input {
         Some(RunScriptInput::Remote(url)) => {
             validate_transient_script_lock_file_usage(requested_lock_file_usage)?;
-            let root = std::env::current_dir().into_diagnostic()?;
+            let root = std::env::current_dir().map_err(RunCommandError::CurrentDir)?;
             let config = pixi_config::Config::try_load_with(&root, &global_config_source)?
                 .merge_config(cli_config);
             let prepared = prepare_remote_script(url, &config, &root, args.experimental).await?;
@@ -234,13 +323,13 @@ pub async fn execute(mut args: Args) -> miette::Result<ExitCode> {
         }
         Some(RunScriptInput::Stdin) => {
             validate_transient_script_lock_file_usage(requested_lock_file_usage)?;
-            let root = std::env::current_dir().into_diagnostic()?;
+            let root = std::env::current_dir().map_err(RunCommandError::CurrentDir)?;
             let config = pixi_config::Config::try_load_with(&root, &global_config_source)?
                 .merge_config(cli_config);
             let mut contents = Vec::new();
             std::io::stdin()
                 .read_to_end(&mut contents)
-                .into_diagnostic()?;
+                .map_err(RunCommandError::ReadStdin)?;
             let prepared = prepare_stdin_script(contents, &root)?;
             let cache_key =
                 transient_script_cache_key(b"stdin", prepared.manifest.metadata().as_bytes());
@@ -271,7 +360,10 @@ pub async fn execute(mut args: Args) -> miette::Result<ExitCode> {
         }
         Some(RunScriptInput::Local(path)) => {
             let root = std::path::absolute(&path)
-                .into_diagnostic()?
+                .map_err(|source| RunCommandError::AbsoluteScriptPath {
+                    path: path.display().to_string(),
+                    source,
+                })?
                 .parent()
                 .expect("an absolute script path always has a parent")
                 .to_owned();
@@ -282,7 +374,7 @@ pub async fn execute(mut args: Args) -> miette::Result<ExitCode> {
             let opted_in = args.experimental || config.experimental_conda_script();
             // A conda-script block takes this file off the PEP 723 path; a
             // file with both kinds of block is rejected by the detection.
-            if let Some(manifest) = crate::conda_script::detect_with_fallback(&path, opted_in)? {
+            if let Some(manifest) = CondaScriptManifest::detect_with_fallback(&path, opted_in)? {
                 crate::conda_script::ensure_enabled(
                     args.experimental,
                     &config,
@@ -326,9 +418,10 @@ pub async fn execute(mut args: Args) -> miette::Result<ExitCode> {
         args.executable = true;
     } else if is_script {
         let script_path = workspace.workspace.provenance.path.clone();
-        let script_path = script_path.into_os_string().into_string().map_err(|_| {
-            miette::miette!("the script path must contain only valid UTF-8 characters")
-        })?;
+        let script_path = script_path
+            .into_os_string()
+            .into_string()
+            .map_err(|_| RunCommandError::NonUtf8ScriptPath)?;
 
         args.task.insert(0, script_path);
         args.task.insert(0, "python".to_owned());
@@ -400,7 +493,7 @@ async fn diagnostic_tasks<'p>(
     workspace: &'p Workspace,
     explicit_environment: Option<Environment<'p>>,
     platform: Option<&PixiPlatformName>,
-) -> miette::Result<()> {
+) -> Result<(), PlatformNotInEnvironmentError> {
     let environments = match explicit_environment {
         Some(environment) => vec![environment],
         // Only an explicitly requested environment must list the platform.

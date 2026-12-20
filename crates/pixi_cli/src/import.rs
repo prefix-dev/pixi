@@ -5,18 +5,22 @@ use clap::{Parser, ValueEnum, ValueHint};
 use indexmap::IndexSet;
 use pixi_api::workspace::platforms::resolve_platforms;
 use pixi_config::ConfigCli;
-use pixi_core::environment::sanity_check_workspace;
-use pixi_manifest::{
-    EnvironmentName, FeatureName, HasFeaturesIter, NewEnvironment, PixiPlatformName,
-    PrioritizedChannel,
+use pixi_core::{
+    environment::{SanityCheckError, sanity_check_workspace},
+    workspace::{AddSpecsError, WorkspaceLocatorError},
 };
-use pixi_utils::conda_environment_file::CondaEnvFile;
-use pixi_uv_conversions::convert_uv_requirements_to_pep508;
+use pixi_manifest::{
+    EnvironmentEditError, EnvironmentName, FeatureName, HasFeaturesIter, LoadManifestsError,
+    NewEnvironment, ParseEnvironmentNameError, PixiPlatformName, PlatformEditError,
+    PrioritizedChannel, TomlError,
+};
+use pixi_utils::conda_environment_file::{CondaEnvFile, CondaEnvFileError};
+use pixi_uv_conversions::{ConversionError, convert_uv_requirements_to_pep508};
 
 use tracing::warn;
-use uv_requirements_txt::RequirementsTxt;
+use uv_requirements_txt::{RequirementsTxt, RequirementsTxtFileError};
 
-use miette::{Diagnostic, IntoDiagnostic, Result};
+use miette::Diagnostic;
 use thiserror::Error;
 
 use crate::cli_config::WorkspaceConfig;
@@ -69,31 +73,98 @@ pub struct Args {
     pub config_source: pixi_config::ConfigSourceCli,
 }
 
+/// An error from `pixi import`.
+#[derive(Debug, Error, Diagnostic)]
+pub(crate) enum ImportCommandError {
+    #[error("none of the import formats could read '{0}'")]
+    #[diagnostic(help("pass `--format` to see the error for a specific format"))]
+    NoFormatMatched(String),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    MissingEnvironmentName(#[from] MissingEnvironmentName),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    EnvironmentName(#[from] ParseEnvironmentNameError),
+
+    #[error("unnamed requirements are not supported")]
+    UnnamedRequirement,
+
+    #[error(transparent)]
+    ConvertRequirements(#[from] ConversionError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    LocateWorkspace(#[from] WorkspaceLocatorError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    SanityCheck(#[from] SanityCheckError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    LoadManifests(#[from] LoadManifestsError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    CondaEnvFile(#[from] CondaEnvFileError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    EnvironmentEdit(#[from] EnvironmentEditError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Platform(#[from] PlatformEditError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Toml(#[from] TomlError),
+
+    #[error(transparent)]
+    RequirementsTxt(#[from] RequirementsTxtFileError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    AddSpecs(#[from] AddSpecsError),
+
+    #[error("failed to save the workspace manifest")]
+    Save(#[source] std::io::Error),
+}
+
 pub async fn execute(args: Args) -> miette::Result<()> {
+    Box::pin(execute_inner(args))
+        .await
+        .map_err(miette::Report::new)
+}
+
+async fn execute_inner(args: Args) -> Result<(), ImportCommandError> {
     if let Some(format) = &args.format {
         import(args.clone(), format).await
     } else if let Ok(result) = import(args.clone(), &ImportFileFormat::CondaEnv).await {
         Ok(result)
-    } else if let Ok(result) = import(args, &ImportFileFormat::PypiTxt).await {
+    } else if let Ok(result) = import(args.clone(), &ImportFileFormat::PypiTxt).await {
         Ok(result)
     } else {
-        miette::bail!(
-            "Tried all formats for input file, but none were successful. Pass a `format` argument to see the specific error for that format."
-        );
+        Err(ImportCommandError::NoFormatMatched(
+            args.file.display().to_string(),
+        ))
     }
 }
 
 #[derive(Debug, Error, Diagnostic)]
-#[error(
-    "Missing name: provide --feature or --environment, or set `name:` in input file for the conda-env format."
-)]
-struct MissingEnvironmentName;
+#[error("missing environment name")]
+#[diagnostic(help(
+    "pass `--feature` or `--environment`, or set `name:` in the input file for the conda-env format"
+))]
+pub(crate) struct MissingEnvironmentName;
 
 fn get_feature_and_environment(
     feature_arg: &Option<FeatureName>,
     environment_arg: &Option<String>,
     fallback: impl Fn() -> Result<String, MissingEnvironmentName>,
-) -> Result<(FeatureName, EnvironmentName), miette::Report> {
+) -> Result<(FeatureName, EnvironmentName), ImportCommandError> {
     let environment_string = match (environment_arg, feature_arg) {
         (Some(e), _) => e.clone(),
         (_, Some(f)) => f.as_str().to_string(),
@@ -113,15 +184,15 @@ fn get_feature_and_environment(
 
 fn convert_uv_requirements_txt_to_pep508(
     reqs_txt: uv_requirements_txt::RequirementsTxt,
-) -> Result<Vec<pep508_rs::Requirement>, miette::Error> {
+) -> Result<Vec<pep508_rs::Requirement>, ImportCommandError> {
     let uv_requirements: Vec<uv_pep508::Requirement<uv_pypi_types::VerbatimParsedUrl>> = reqs_txt
         .requirements
         .into_iter()
         .map(|r| match r.requirement {
             uv_requirements_txt::RequirementsTxtRequirement::Named(req) => Ok(req),
-            uv_requirements_txt::RequirementsTxtRequirement::Unnamed(_) => Err(miette::miette!(
-                "Error parsing input file: unnamed requirements are currently unsupported."
-            )),
+            uv_requirements_txt::RequirementsTxtRequirement::Unnamed(_) => {
+                Err(ImportCommandError::UnnamedRequirement)
+            }
         })
         .collect::<Result<_, _>>()?;
     if !reqs_txt.constraints.is_empty() {
@@ -130,13 +201,12 @@ fn convert_uv_requirements_txt_to_pep508(
         )
     }
 
-    let requirements =
-        convert_uv_requirements_to_pep508(uv_requirements.iter()).into_diagnostic()?;
+    let requirements = convert_uv_requirements_to_pep508(uv_requirements.iter())?;
 
     Ok(requirements)
 }
 
-async fn import(args: Args, format: &ImportFileFormat) -> miette::Result<()> {
+async fn import(args: Args, format: &ImportFileFormat) -> Result<(), ImportCommandError> {
     let source = args.config_source.source();
     let (input_file, platforms, workspace_config) =
         (args.file, args.platforms, args.workspace_config);
@@ -233,9 +303,7 @@ async fn import(args: Args, format: &ImportFileFormat) -> miette::Result<()> {
         }
         ProcessedInput::PypiTxt => {
             let reqs_txt =
-                RequirementsTxt::parse(input_file.as_path(), workspace.workspace().root())
-                    .await
-                    .into_diagnostic()?;
+                RequirementsTxt::parse(input_file.as_path(), workspace.workspace().root()).await?;
             let pypi_deps = convert_uv_requirements_txt_to_pep508(reqs_txt)?;
 
             (vec![], pypi_deps)
@@ -274,7 +342,7 @@ async fn import(args: Args, format: &ImportFileFormat) -> miette::Result<()> {
         }
     }
 
-    let workspace = workspace.save().await.into_diagnostic()?;
+    let workspace = workspace.save().await.map_err(ImportCommandError::Save)?;
 
     eprintln!(
         "{}Imported to {}",

@@ -21,8 +21,7 @@ jobs:
       contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) &&
       ((github.event_name == 'discussion_comment' &&
         github.event.discussion.category.slug == 'vouch-request') ||
-       (github.event_name == 'issue_comment' &&
-        github.event.issue.pull_request)) &&
+       github.event_name == 'issue_comment') &&
       (contains(github.event.comment.body, 'vouch') ||
        contains(github.event.comment.body, 'denounce'))
     runs-on: ubuntu-latest
@@ -34,6 +33,7 @@ jobs:
     permissions:
       contents: read
       discussions: write
+      issues: write
       pull-requests: write
       id-token: write # Octo STS
     env:
@@ -73,14 +73,14 @@ jobs:
             --environment vouch vouch gh-manage-by-discussion \
             "$DISCUSSION_NUMBER" "$COMMENT_NODE_ID" \
             --repo "$GITHUB_REPOSITORY" --vouched-file VOUCHED.td --dry-run=false
-      - name: Manage contributor from pull request
+      - name: Manage contributor from issue or pull request
         if: github.event_name == 'issue_comment'
         working-directory: vouched
         env:
-          PR_NUMBER: ${{ github.event.issue.number }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
           COMMENT_ID: ${{ github.event.comment.id }}
         run: |
           pixi run --locked --manifest-path "$GITHUB_WORKSPACE/pixi/pixi.toml" \
             --environment vouch vouch gh-manage-by-issue \
-            "$PR_NUMBER" "$COMMENT_ID" \
+            "$ISSUE_NUMBER" "$COMMENT_ID" \
             --repo "$GITHUB_REPOSITORY" --vouched-file VOUCHED.td --dry-run=false

@@ -2,11 +2,11 @@
 source: crates/pixi_cli/src/shared/tree.rs
 expression: render(&tree)
 ---
- c 1.0 
+└── c 1.0  (dev: mypkg, otherpkg)
     └── a 1.0 
         ├── b 1.0 
-        │   └── c 1.0  (*)
-        ├── c 1.0  (*)
+        │   └── c 1.0  (dev: mypkg, otherpkg) (*)
+        ├── c 1.0  (dev: mypkg, otherpkg) (*)
         └── ghost  
 
 [
@@ -15,6 +15,10 @@ expression: render(&tree)
     "version": "1.0",
     "kind": "conda",
     "is_explicit": false,
+    "dev_sources": [
+      "mypkg",
+      "otherpkg"
+    ],
     "via_extras": [],
     "is_deduplicated": false,
     "dependencies": [
@@ -23,6 +27,7 @@ expression: render(&tree)
         "version": "1.0",
         "kind": "conda",
         "is_explicit": true,
+        "dev_sources": [],
         "via_extras": [],
         "is_deduplicated": false,
         "dependencies": [
@@ -31,6 +36,7 @@ expression: render(&tree)
             "version": "1.0",
             "kind": "conda",
             "is_explicit": true,
+            "dev_sources": [],
             "via_extras": [],
             "is_deduplicated": false,
             "dependencies": [
@@ -39,6 +45,10 @@ expression: render(&tree)
                 "version": "1.0",
                 "kind": "conda",
                 "is_explicit": false,
+                "dev_sources": [
+                  "mypkg",
+                  "otherpkg"
+                ],
                 "via_extras": [],
                 "is_deduplicated": true,
                 "dependencies": []
@@ -50,6 +60,10 @@ expression: render(&tree)
             "version": "1.0",
             "kind": "conda",
             "is_explicit": false,
+            "dev_sources": [
+              "mypkg",
+              "otherpkg"
+            ],
             "via_extras": [],
             "is_deduplicated": true,
             "dependencies": []
@@ -59,6 +73,7 @@ expression: render(&tree)
             "version": null,
             "kind": null,
             "is_explicit": false,
+            "dev_sources": [],
             "via_extras": [],
             "is_deduplicated": false,
             "dependencies": []

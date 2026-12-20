@@ -127,6 +127,7 @@ pub fn derive_stdlib_variants<'a>(
 
 #[cfg(test)]
 mod tests {
+    use rattler_conda_types::ParseStrictness;
     use std::str::FromStr;
 
     use pixi_manifest::{PixiPlatform, PixiPlatformName};
@@ -138,7 +139,7 @@ mod tests {
     fn vp(name: &str, version: &str) -> GenericVirtualPackage {
         GenericVirtualPackage {
             name: name.parse().unwrap(),
-            version: Version::from_str(version).unwrap(),
+            version: Version::from_str(version, ParseStrictness::Strict).unwrap(),
             build_string: BuildString::new_unchecked("0"),
         }
     }

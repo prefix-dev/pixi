@@ -13,6 +13,7 @@ use thiserror::Error;
 use toml_span::{DeserError, Span, Spanned, Value, de_helpers::TableHelper};
 use url::Url;
 
+use crate::toml::lenient_version::TomlLenientVersion;
 use crate::{
     PackageManifest, Preview, TargetSelector, TomlError, WithWarnings,
     error::GenericError,
@@ -166,9 +167,7 @@ impl<'de> toml_span::Deserialize<'de> for TomlPackage {
 
         let name = th.optional("name");
         let version = th
-            .optional::<TomlWith<_, WorkspaceInheritableField<TomlFromStr<VersionWithSource>>>>(
-                "version",
-            )
+            .optional::<TomlWith<_, WorkspaceInheritableField<TomlLenientVersion>>>("version")
             .map(TomlWith::into_inner);
         let description = th.optional("description");
         let authors = th.optional("authors");

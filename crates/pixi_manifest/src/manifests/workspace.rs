@@ -1,3 +1,4 @@
+use rattler_conda_types::ParseStrictness;
 use std::{
     collections::{HashMap, HashSet},
     fmt::Display,
@@ -2090,8 +2091,10 @@ impl WorkspaceManifestMut<'_> {
     /// `ManifestProvenance::save` to persist the changes to disk.
     pub fn set_version(&mut self, version: &str) -> Result<(), InvalidVersionError> {
         // Update in both the manifest and the toml
-        self.workspace.workspace.version =
-            Some(VersionWithSource::from_str(version).map_err(InvalidVersionError)?);
+        self.workspace.workspace.version = Some(
+            VersionWithSource::from_str(version, ParseStrictness::Lenient)
+                .map_err(InvalidVersionError)?,
+        );
         self.document.set_version(version);
         Ok(())
     }
@@ -3774,7 +3777,7 @@ feature_target_dep = "*"
                 .as_ref()
                 .unwrap()
                 .clone(),
-            Version::from_str("0.1.0").unwrap()
+            Version::from_str("0.1.0", ParseStrictness::Strict).unwrap()
         );
 
         manifest.set_version(&String::from("1.2.3")).unwrap();
@@ -3787,8 +3790,17 @@ feature_target_dep = "*"
                 .as_ref()
                 .unwrap()
                 .clone(),
-            Version::from_str("1.2.3").unwrap()
+            Version::from_str("1.2.3", ParseStrictness::Strict).unwrap()
         );
+
+        // A `-` reads as `_`, both when set and when read from the manifest.
+        manifest.set_version("1.2.3-rc.1").unwrap();
+        let version = manifest.workspace.workspace.version.as_ref().unwrap();
+        assert_eq!(version.as_str(), "1.2.3_rc.1");
+
+        let manifest = parse_pixi_toml(&file_contents.replace("0.1.0", "0.11.0-dev.19"));
+        let version = manifest.manifest.workspace.version.as_ref().unwrap();
+        assert_eq!(version.as_str(), "0.11.0_dev.19");
     }
 
     #[test]
@@ -4090,7 +4102,7 @@ platforms = ["linux-64", "osx-64"]
         ) -> rattler_conda_types::GenericVirtualPackage {
             rattler_conda_types::GenericVirtualPackage {
                 name: PackageName::try_from(name).unwrap(),
-                version: Version::from_str(version).unwrap(),
+                version: Version::from_str(version, ParseStrictness::Strict).unwrap(),
                 build_string: BuildString::new_unchecked(build),
             }
         }
@@ -7802,7 +7814,7 @@ exclude-newer = "2015-12-02T02:07:43Z"
             Subdir::Linux64,
             vec![rattler_conda_types::GenericVirtualPackage {
                 name: rattler_conda_types::PackageName::try_from("__cuda").unwrap(),
-                version: Version::from_str("12.4").unwrap(),
+                version: Version::from_str("12.4", ParseStrictness::Strict).unwrap(),
                 build_string: BuildString::new_unchecked("0"),
             }],
         )
@@ -7915,7 +7927,7 @@ exclude-newer = "2015-12-02T02:07:43Z"
     fn gvp(name: &str, version: &str) -> rattler_conda_types::GenericVirtualPackage {
         rattler_conda_types::GenericVirtualPackage {
             name: rattler_conda_types::PackageName::try_from(name).unwrap(),
-            version: Version::from_str(version).unwrap(),
+            version: Version::from_str(version, ParseStrictness::Strict).unwrap(),
             build_string: BuildString::new_unchecked("0"),
         }
     }

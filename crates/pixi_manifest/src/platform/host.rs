@@ -502,7 +502,7 @@ pub fn machine_virtual_packages(
 
 #[cfg(test)]
 mod tests {
-    use std::str::FromStr;
+    use rattler_conda_types::ParseStrictness;
 
     use rattler_conda_types::PackageName;
 
@@ -514,7 +514,7 @@ mod tests {
     fn detected(name: &str, version: &str) -> GenericVirtualPackage {
         GenericVirtualPackage {
             name: PackageName::try_from(name).unwrap(),
-            version: Version::from_str(version).unwrap(),
+            version: Version::from_str(version, ParseStrictness::Strict).unwrap(),
             build_string: BuildString::new_unchecked("0"),
         }
     }
@@ -588,7 +588,10 @@ mod tests {
             .iter()
             .find(|p| p.name.as_normalized() == "__cuda")
             .expect("__cuda should be added from the override");
-        assert_eq!(cuda.version, Version::from_str("12.0").unwrap());
+        assert_eq!(
+            cuda.version,
+            Version::from_str("12.0", ParseStrictness::Strict).unwrap()
+        );
     }
 
     #[test]
@@ -606,7 +609,10 @@ mod tests {
             .iter()
             .find(|package| package.name.as_normalized() == "__amdgpu_arch")
             .expect("AMDGPU architecture override should add __amdgpu_arch");
-        assert_eq!(arch.version, Version::from_str("9.0.10").unwrap());
+        assert_eq!(
+            arch.version,
+            Version::from_str("9.0.10", ParseStrictness::Strict).unwrap()
+        );
     }
 
     #[test]
@@ -626,7 +632,7 @@ mod tests {
     fn libc_package(name: &str, version: &str) -> GenericVirtualPackage {
         GenericVirtualPackage {
             name: name.parse().unwrap(),
-            version: Version::from_str(version).unwrap(),
+            version: Version::from_str(version, ParseStrictness::Strict).unwrap(),
             build_string: BuildString::new_unchecked("0"),
         }
     }
@@ -672,7 +678,10 @@ mod tests {
             .iter()
             .find(|p| p.name.as_normalized() == "__glibc")
             .expect("a glibc version override should add __glibc");
-        assert_eq!(glibc.version, Version::from_str("2.40").unwrap());
+        assert_eq!(
+            glibc.version,
+            Version::from_str("2.40", ParseStrictness::Strict).unwrap()
+        );
         assert_eq!(glibc.build_string, "0");
     }
 

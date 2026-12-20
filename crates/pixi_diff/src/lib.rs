@@ -570,7 +570,7 @@ fn compute_json_diff(
 
 #[cfg(test)]
 mod tests {
-    use std::str::FromStr;
+    use rattler_conda_types::ParseStrictness;
 
     use pixi_manifest::PixiPlatformName;
     use rattler_conda_types::{
@@ -587,7 +587,7 @@ mod tests {
         CondaPackageData::Binary(Box::new(CondaBinaryData {
             package_record: PackageRecord::new(
                 PackageName::new_unchecked("foo"),
-                Version::from_str("1.0").unwrap(),
+                Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
                 "0".parse().unwrap(),
             ),
             location: UrlOrPath::Url(Url::parse(url).unwrap()),

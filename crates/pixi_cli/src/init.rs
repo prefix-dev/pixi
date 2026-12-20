@@ -7,19 +7,90 @@ use std::{
 };
 
 use clap::{Parser, ValueEnum, ValueHint};
-use miette::IntoDiagnostic;
-use pixi_api::{Interface, WorkspaceContext, workspace::InitOptions};
-use pixi_config::Config;
+use pixi_api::{
+    Interface, WorkspaceContext,
+    workspace::{InitError, InitOptions},
+};
+use pixi_config::{Config, ConfigError};
 use pixi_manifest::{
     CondaPypiMap, CondaPypiMapEntry,
     script::{
-        ScriptManifest,
-        conda::{CondaScriptManifest, supported_extensions, template_for_extension},
+        ScriptManifest, ScriptManifestError,
+        conda::{
+            CondaScriptError, CondaScriptManifest, supported_extensions, template_for_extension,
+        },
     },
 };
 use rattler_conda_types::NamedChannelOrUrl;
 
 use crate::cli_interface::CliInterface;
+
+/// An error from `pixi init`.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum InitCommandError {
+    #[error("`--script` and the workspace directory '{directory}' cannot be combined")]
+    #[diagnostic(help(
+        "put the directory in the script path, like `pixi init --script {combined}`"
+    ))]
+    ScriptWithDirectory { directory: String, combined: String },
+
+    #[error("`--format {0}` needs `--script`")]
+    #[diagnostic(help("pass the file to create, like `pixi init --script main.R --format {0}`"))]
+    ScriptFormatWithoutScript(&'static str),
+
+    #[error("`--format pep723` does not apply to '{0}'")]
+    #[diagnostic(help("PEP 723 blocks only exist in Python files, ending in `.py` or `.pyw`"))]
+    Pep723FormatForNonPython(String),
+
+    #[error("`--format {0}` does not apply to a script")]
+    #[diagnostic(help(
+        "workspace formats go with a directory, like `pixi init --format {0} my_workspace`"
+    ))]
+    WorkspaceFormatForScript(&'static str),
+
+    #[error("failed to resolve the absolute path of '{path}'")]
+    AbsoluteScriptPath {
+        path: String,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[error("'{0}' is already a conda-script")]
+    #[diagnostic(help(
+        "a file can carry either a PEP 723 block or a conda-script block, not both"
+    ))]
+    AlreadyCondaScript(String),
+
+    #[error("no conda-script template exists for '{path}'")]
+    #[diagnostic(help("pixi knows the comment syntax of these extensions: {extensions}"))]
+    NoCondaScriptTemplate { path: String, extensions: String },
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Config(#[from] ConfigError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    InvalidConfiguredExcludeNewer(#[from] InvalidConfiguredExcludeNewer),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    CondaScript(#[from] CondaScriptError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    ScriptManifest(#[from] ScriptManifestError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Init(Box<InitError>),
+}
+
+impl From<InitError> for InitCommandError {
+    fn from(error: InitError) -> Self {
+        Self::Init(Box::new(error))
+    }
+}
 
 /// Create a new workspace or script
 ///
@@ -198,6 +269,12 @@ fn is_python_extension(extension: &str) -> bool {
 }
 
 pub async fn execute(args: Args) -> miette::Result<()> {
+    Box::pin(execute_inner(args))
+        .await
+        .map_err(miette::Report::new)
+}
+
+async fn execute_inner(args: Args) -> Result<(), InitCommandError> {
     // Deprecation warning for the `pyproject` option
     let format = if args.pyproject_toml {
         eprintln!(
@@ -215,26 +292,17 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         // A script lives at one path, so a directory next to it has nothing
         // left to name.
         if let Some(directory) = &args.path {
-            return Err(miette::miette!(
-                help = format!(
-                    "put the directory in the script path, like `pixi init --script {}`",
-                    directory.join(&script).display()
-                ),
-                "`--script` and the workspace directory {} cannot be combined",
-                directory.display()
-            ));
+            return Err(InitCommandError::ScriptWithDirectory {
+                directory: directory.display().to_string(),
+                combined: directory.join(&script).display().to_string(),
+            });
         }
         return initialize_script(script, format, args).await;
     }
 
     if let Some(format) = format.filter(|format| format.is_script()) {
-        return Err(miette::miette!(
-            help = format!(
-                "pass the file to create, like `pixi init --script main.R --format {}`",
-                format.flag_value()
-            ),
-            "`--format {}` needs `--script`",
-            format.flag_value()
+        return Err(InitCommandError::ScriptFormatWithoutScript(
+            format.flag_value(),
         ));
     }
 
@@ -254,7 +322,7 @@ async fn initialize_script(
     path: PathBuf,
     format: Option<ManifestFormat>,
     args: Args,
-) -> miette::Result<()> {
+) -> Result<(), InitCommandError> {
     let extension = extension_of(&path);
     let is_python = is_python_extension(&extension);
     let channels = args
@@ -268,31 +336,26 @@ async fn initialize_script(
     let exclude_newer = exclude_newer.as_ref();
 
     match format {
-        Some(ManifestFormat::Pep723) if !is_python => Err(miette::miette!(
-            help = "PEP 723 blocks only exist in Python files, ending in `.py` or `.pyw`",
-            "`--format pep723` does not apply to {}",
-            path.display()
-        )),
+        Some(ManifestFormat::Pep723) if !is_python => Err(
+            InitCommandError::Pep723FormatForNonPython(path.display().to_string()),
+        ),
         Some(ManifestFormat::Pep723) | None if is_python => {
             initialize_pep723_script(path, &channels, exclude_newer).await
         }
         Some(ManifestFormat::CondaScript) | None => {
             initialize_conda_script(path, &extension, &channels, exclude_newer).await
         }
-        Some(format) => Err(miette::miette!(
-            help = format!(
-                "workspace formats go with a directory, like `pixi init --format {} my_workspace`",
-                format.flag_value()
-            ),
-            "`--format {}` does not apply to a script",
-            format.flag_value()
+        Some(format) => Err(InitCommandError::WorkspaceFormatForScript(
+            format.flag_value(),
         )),
     }
 }
 
 /// The `exclude-newer` of the configuration a script would run with, which a
 /// new script starts from, like a new workspace.
-fn configured_script_exclude_newer(path: &Path) -> miette::Result<Option<toml_edit::Value>> {
+fn configured_script_exclude_newer(
+    path: &Path,
+) -> Result<Option<toml_edit::Value>, InitCommandError> {
     // The parent of a bare file name is empty, i.e. the current directory.
     let root = path.parent().unwrap_or(Path::new(""));
     let config = Config::try_load(root)?;
@@ -313,21 +376,25 @@ fn configured_script_exclude_newer(path: &Path) -> miette::Result<Option<toml_ed
 /// The `exclude-newer` of the configuration can't be written into a script.
 #[derive(Debug, thiserror::Error, miette::Diagnostic)]
 #[error("invalid `exclude-newer` in the pixi configuration")]
-struct InvalidConfiguredExcludeNewer(#[source] pixi_manifest::ConfiguredExcludeNewerError);
+pub(crate) struct InvalidConfiguredExcludeNewer(
+    #[source] pixi_manifest::ConfiguredExcludeNewerError,
+);
 
 async fn initialize_pep723_script(
     path: PathBuf,
     channels: &[String],
     exclude_newer: Option<&toml_edit::Value>,
-) -> miette::Result<()> {
-    let path = std::path::absolute(path).into_diagnostic()?;
+) -> Result<(), InitCommandError> {
+    let path =
+        std::path::absolute(&path).map_err(|source| InitCommandError::AbsoluteScriptPath {
+            path: path.display().to_string(),
+            source,
+        })?;
     // A file with a conda-script block must not get a PEP 723 block on top;
     // the two kinds cannot coexist in one file.
-    if path.is_file() && crate::conda_script::detect_with_fallback(&path, false)?.is_some() {
-        return Err(miette::miette!(
-            help = "a file can carry either a PEP 723 block or a conda-script block, not both",
-            "{} is already a conda-script",
-            path.display()
+    if path.is_file() && CondaScriptManifest::detect_with_fallback(&path, false)?.is_some() {
+        return Err(InitCommandError::AlreadyCondaScript(
+            path.display().to_string(),
         ));
     }
     let script = ScriptManifest::initialize(&path, channels, exclude_newer)?;
@@ -346,16 +413,12 @@ async fn initialize_conda_script(
     extension: &str,
     channels: &[String],
     exclude_newer: Option<&toml_edit::Value>,
-) -> miette::Result<()> {
+) -> Result<(), InitCommandError> {
     let Some(template) = template_for_extension(extension) else {
-        return Err(miette::miette!(
-            help = format!(
-                "pixi knows the comment syntax of these extensions: {}",
-                supported_extensions().join(", ")
-            ),
-            "no conda-script template exists for {}",
-            path.display()
-        ));
+        return Err(InitCommandError::NoCondaScriptTemplate {
+            path: path.display().to_string(),
+            extensions: supported_extensions().join(", "),
+        });
     };
 
     let script = CondaScriptManifest::initialize(&path, template, channels, exclude_newer)?;

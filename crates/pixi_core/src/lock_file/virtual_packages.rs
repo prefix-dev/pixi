@@ -461,11 +461,11 @@ mod test {
     fn test_spec_version() {
         assert_eq!(
             spec_version(&VersionSpec::from_str(">=12", Lenient).unwrap()),
-            Some(&Version::from_str("12").unwrap()),
+            Some(&Version::from_str("12", ParseStrictness::Strict).unwrap()),
         );
         assert_eq!(
             spec_version(&VersionSpec::from_str("==12.0", Lenient).unwrap()),
-            Some(&Version::from_str("12.0").unwrap()),
+            Some(&Version::from_str("12.0", ParseStrictness::Strict).unwrap()),
         );
         assert_eq!(spec_version(&VersionSpec::Any), None);
     }
@@ -568,7 +568,11 @@ packages:
         let cuda = |v: &str| {
             vec![GenericVirtualPackage {
                 name: rattler_conda_types::PackageName::try_from("__cuda").unwrap(),
-                version: rattler_conda_types::Version::from_str(v).unwrap(),
+                version: rattler_conda_types::Version::from_str(
+                    v,
+                    rattler_conda_types::ParseStrictness::Strict,
+                )
+                .unwrap(),
                 build_string: BuildString::new_unchecked("0"),
             }]
         };
@@ -602,7 +606,7 @@ packages:
         };
         let arch = |version: &str| GenericVirtualPackage {
             name: PackageName::try_from("__amdgpu_arch").unwrap(),
-            version: Version::from_str(version).unwrap(),
+            version: Version::from_str(version, ParseStrictness::Strict).unwrap(),
             build_string: BuildString::new_unchecked("0"),
         };
 
@@ -634,7 +638,7 @@ packages:
             },
             GenericVirtualPackage {
                 name: PackageName::try_from("__amdgpu_arch").unwrap(),
-                version: Version::from_str("9.4.2").unwrap(),
+                version: Version::from_str("9.4.2", ParseStrictness::Strict).unwrap(),
                 build_string: BuildString::new_unchecked("0"),
             },
         ];
@@ -1026,7 +1030,7 @@ packages:
     fn lock_requiring(depends: &str) -> LockFile {
         let mut record = PackageRecord::new(
             PackageName::new_unchecked("needs-libc"),
-            Version::from_str("1.0").unwrap(),
+            Version::from_str("1.0", ParseStrictness::Strict).unwrap(),
             "0".parse().unwrap(),
         );
         record.subdir = "linux-64".to_string();
