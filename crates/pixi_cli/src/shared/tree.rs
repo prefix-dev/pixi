@@ -572,8 +572,9 @@ fn print_children(
     Ok(())
 }
 
-/// Prints one line for `node`. With `show_requests`, the `[dev]` entries that
-/// require the node are left to its request lines.
+/// Prints one line for `node`, labelled `(pypi)` if a PyPI dependency requests
+/// it and with the `[dev]` entries that require it. With `show_requests`, both
+/// are left to its request lines.
 fn print_node(
     handle: &mut impl Write,
     prefix: &str,
@@ -585,6 +586,16 @@ fn print_node(
         String::new()
     } else {
         format!("(extra: {})", node.via_extras.join(", "))
+    };
+    let is_pypi_request = node
+        .requested_in
+        .iter()
+        .flatten()
+        .any(|request| request.dependency_type == DependencyType::Pypi);
+    let pypi_label = if show_requests || !is_pypi_request {
+        ""
+    } else {
+        " (pypi)"
     };
     let dev_label = if show_requests || node.dev_sources.is_empty() {
         String::new()
@@ -607,11 +618,12 @@ fn print_node(
     });
     write_or_exit(writeln!(
         handle,
-        "{}{} {} {}{}{}{}",
+        "{}{} {} {}{}{}{}{}",
         prefix,
         name,
         version,
         console::style(extras_label).fg(Color::Cyan),
+        console::style(pypi_label).fg(Color::Magenta),
         console::style(dev_label).fg(Color::Magenta),
         if node.is_deduplicated { " (*)" } else { "" },
         console::style(note).dim()

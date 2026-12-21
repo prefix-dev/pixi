@@ -2,7 +2,7 @@
 source: crates/pixi_cli/src/shared/tree.rs
 expression: render(&tree)
 ---
-└── d 1.0 
+└── d 1.0  (pypi)
     └── c 1.0 (extra: x) (dev: mypkg, otherpkg)
         └── a 1.0 
             ├── b 1.0 
