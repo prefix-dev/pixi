@@ -113,19 +113,15 @@ __wrap__() {
     # Test if stdout is a terminal before showing progress
     if [ ! -t 1 ]; then
         CURL_OPTIONS="--silent" # --no-progress-meter is better, but only available in 7.67+
-        WGET_OPTIONS="--no-verbose"
     else
         CURL_OPTIONS="--no-silent"
-        WGET_OPTIONS="--show-progress"
     fi
 
     # Use .netrc for authentication - prioritize NETRC env var over default location
     if [ -n "${NETRC:-}" ]; then
         CURL_OPTIONS="$CURL_OPTIONS --netrc-file $NETRC"
-        WGET_OPTIONS="$WGET_OPTIONS --netrc-file=$NETRC"
     elif [ -f "$HOME/.netrc" ]; then
         CURL_OPTIONS="$CURL_OPTIONS --netrc"
-        WGET_OPTIONS="$WGET_OPTIONS --netrc"
     fi
 
     # Harden transfer robustness
@@ -142,12 +138,13 @@ __wrap__() {
         # shellcheck disable=SC2086 # options are intentionally word-split
         HTTP_CODE="$(curl -SL $CURL_OPTIONS "$DOWNLOAD_URL" --output "$TEMP_FILE" --write-out "%{http_code}")" || CURL_ERR=$?
         case "$CURL_ERR" in
-        35 | 53 | 54 | 59 | 66 | 77)
+        # SSL and network errors that wget may get past
+        7 | 16 | 18 | 28 | 35 | 52 | 53 | 54 | 55 | 56 | 59 | 66 | 77 | 92)
             if ! $HAVE_WGET; then
-                echo "error: when download '$(mask_credentials "$DOWNLOAD_URL")', curl has some local ssl problems with error $CURL_ERR" >&2
+                echo "error: curl failed with error $CURL_ERR when downloading '$(mask_credentials "$DOWNLOAD_URL")'" >&2
                 exit 1
             fi
-            # fallback to wget
+            echo "warn: curl failed with error $CURL_ERR, falling back to wget" >&2
             ;;
         0)
             if [ "${HTTP_CODE}" -eq 401 ]; then
@@ -161,15 +158,40 @@ __wrap__() {
             HAVE_WGET=false # download success, skip wget
             ;;
         *)
-            echo "error: when download '$(mask_credentials "$DOWNLOAD_URL")', curl fails with error $CURL_ERR" >&2
+            echo "error: curl failed with error $CURL_ERR when downloading '$(mask_credentials "$DOWNLOAD_URL")'" >&2
             exit 1
             ;;
         esac
     fi
 
-    if $HAVE_WGET && ! wget $WGET_OPTIONS --output-document="$TEMP_FILE" "$DOWNLOAD_URL"; then
-        echo "error: '$(mask_credentials "$DOWNLOAD_URL")' is not available" >&2
-        exit 1
+    if $HAVE_WGET; then
+        WGET_VERSION="$(wget --version 2>&1 || true)"
+        # BusyBox wget lacks these options and never prints the URL
+        case "$WGET_VERSION" in
+        *"GNU Wget"*)
+            if [ -t 1 ]; then
+                WGET_OPTIONS="--show-progress"
+            elif printf %s "$DOWNLOAD_URL" | grep -Eq '://[^/@]+@'; then
+                WGET_OPTIONS="--quiet" # --no-verbose prints credentials embedded in the URL
+            else
+                WGET_OPTIONS="--no-verbose"
+            fi
+            WGET_OPTIONS="$WGET_OPTIONS --tries=3 --timeout=60 --waitretry=5 --retry-connrefused"
+            ;;
+        *)
+            WGET_OPTIONS=""
+            [ -t 1 ] || WGET_OPTIONS="-q"
+            ;;
+        esac
+        # Wget 1.x lacks --netrc-file; both GNU wgets read ~/.netrc by default
+        case "$WGET_VERSION" in
+        *"GNU Wget2"*) [ -z "${NETRC:-}" ] || WGET_OPTIONS="$WGET_OPTIONS --netrc-file=$NETRC" ;;
+        esac
+        # shellcheck disable=SC2086 # options are intentionally word-split
+        if ! wget $WGET_OPTIONS -O "$TEMP_FILE" "$DOWNLOAD_URL"; then
+            echo "error: '$(mask_credentials "$DOWNLOAD_URL")' is not available" >&2
+            exit 1
+        fi
     fi
 
     # Check that file was correctly created (https://github.com/prefix-dev/pixi/issues/446)
