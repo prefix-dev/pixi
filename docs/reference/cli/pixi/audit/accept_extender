@@ -1,0 +1,19 @@
+---8<--- [start:description]
+
+--8<-- [end:description]
+
+---8<--- [start:example]
+
+## Examples
+
+```shell
+pixi audit accept
+pixi audit accept CVE-2026-55200
+pixi audit accept CVE-2026-55200 --package libssh2 --ecosystem conda-forge \
+  --reason "Only used in the offline build environment" --non-interactive
+```
+
+Interactive review starts with nothing selected. Confirm the proposed manifest entries to save them.
+Scripted acceptance requires a single unambiguous target and will not replace an existing rationale.
+
+--8<-- [end:example]
