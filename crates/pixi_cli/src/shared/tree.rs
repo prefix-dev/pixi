@@ -256,7 +256,9 @@ pub fn print_requested_tree(
         is_cut_short: true, ..
     } = tree
     {
-        tracing::warn!("stopped after {MAX_PATHS} paths, use `--depth` to see more");
+        tracing::warn!(
+            "stopped after {MAX_PATHS} paths, use a lower `--depth` to see more packages"
+        );
     }
     Ok(())
 }
