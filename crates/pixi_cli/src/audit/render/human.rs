@@ -9,7 +9,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use console::Style;
-use pixi_audit::{AuditPackage, AuditReport, IgnoreMode, PackageId, Policy, Vulnerability};
+use pixi_audit::{
+    AuditPackage, AuditReport, FixCoverage, IgnoreMode, PackageId, Policy, Vulnerability,
+};
 
 use super::{
     count, percentile_label,
@@ -582,6 +584,20 @@ fn actions(active: &[&Vulnerability<'_>], policy: &Policy, options: &Options) ->
         section.push(format!("  {command}"));
         sections.push(section);
     };
+    let fixable = active
+        .iter()
+        .filter(|v| v.fix() != FixCoverage::None)
+        .count();
+    if fixable > 0 {
+        suggest(
+            format!(
+                "{} {} a fixed release according to the advisories. To try updating the lock file, run:",
+                count(fixable, "vulnerability", "vulnerabilities"),
+                if fixable == 1 { "has" } else { "have" }
+            ),
+            "pixi audit fix",
+        );
+    }
     let unfixed = active
         .iter()
         .filter(|v| !super::super::accept::candidates(v, policy).is_empty())
