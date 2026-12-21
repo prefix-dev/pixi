@@ -237,15 +237,34 @@ fn max_width<'a>(spans: impl IntoIterator<Item = &'a Span>, floor: usize) -> usi
     spans.into_iter().map(Span::width).fold(floor, usize::max)
 }
 
+/// Where a row shows that its vulnerability is exploited in the wild.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LabelPlacement {
+    /// After the fix column.
+    Right,
+    /// On its own line below the row, in the packages column.
+    Below,
+}
+
+/// Column widths that fit `available`, preferring exploitation labels to the
+/// right of the rows, or `None` when the table would be unreadable and the
+/// stacked layout is used instead.
+fn table_layout(rows: &[Row], available: usize) -> Option<([usize; 4], LabelPlacement)> {
+    if rows.iter().any(|row| row.known_exploited)
+        && let Some(widths) = column_widths(
+            rows,
+            available.saturating_sub(KNOWN_EXPLOITED_LABEL.len() + GAP.len()),
+        )
+    {
+        return Some((widths, LabelPlacement::Right));
+    }
+    column_widths(rows, available).map(|widths| (widths, LabelPlacement::Below))
+}
+
 /// Column widths that fit `available`, or `None` when the table would be
-/// unreadable and the stacked layout is used instead.
+/// unreadable.
 fn column_widths(rows: &[Row], available: usize) -> Option<[usize; 4]> {
     let min_vulnerability = 15;
-    let available = if rows.iter().any(|row| row.known_exploited) {
-        available.saturating_sub(KNOWN_EXPLOITED_LABEL.len() + GAP.len())
-    } else {
-        available
-    };
     const MAX_VULNERABILITY: usize = 40;
     const MIN_PACKAGES: usize = 16;
     const MIN_PERCENTILE: usize = "percentile".len();
@@ -288,7 +307,12 @@ fn column_widths(rows: &[Row], available: usize) -> Option<[usize; 4]> {
 
 /// The table, with a marker column before the vulnerabilities when one of
 /// them fails the policy.
-fn table(rows: &[Row], widths: [usize; 4], options: &Options) -> Vec<String> {
+fn table(
+    rows: &[Row],
+    widths: [usize; 4],
+    placement: LabelPlacement,
+    options: &Options,
+) -> Vec<String> {
     let marked = rows.iter().any(|row| row.failing);
     let blank = " ".repeat(width(FAILURE_MARKER) + 1);
     let header_style = Style::new().bold();
@@ -318,9 +342,18 @@ fn table(rows: &[Row], widths: [usize; 4], options: &Options) -> Vec<String> {
         ];
         let mut entry = grid_lines(&cells, widths, options);
         if let Some(label) = row.exploitation_label() {
-            entry[0].push_str(&" ".repeat(widths[3] - row.fix.width()));
-            entry[0].push_str(GAP);
-            entry[0].push_str(&options.line(&[label]));
+            match placement {
+                LabelPlacement::Right => {
+                    entry[0].push_str(&" ".repeat(widths[3] - row.fix.width()));
+                    entry[0].push_str(GAP);
+                    entry[0].push_str(&options.line(&[label]));
+                }
+                LabelPlacement::Below => entry.push(format!(
+                    "{}{GAP}{}",
+                    " ".repeat(widths[0]),
+                    options.line(&[label])
+                )),
+            }
         }
         if marked {
             for (index, line) in entry.iter_mut().enumerate() {
@@ -491,9 +524,9 @@ pub(in crate::audit) fn render(report: &AuditReport, policy: &Policy, options: &
         } else {
             0
         };
-        match column_widths(&rows, options.width.saturating_sub(marker_width)) {
-            Some(widths) => {
-                sections.push(table(&rows, widths, options));
+        match table_layout(&rows, options.width.saturating_sub(marker_width)) {
+            Some((widths, placement)) => {
+                sections.push(table(&rows, widths, placement, options));
                 let id_width = max_width(rows.iter().map(|row| &row.id), 0);
                 let details: Vec<String> = rows
                     .iter()

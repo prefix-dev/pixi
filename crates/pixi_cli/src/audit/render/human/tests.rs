@@ -152,29 +152,25 @@ fn rendered(report: &AuditReport, options: &Options) -> String {
 }
 
 #[test]
-fn renders_one_row_per_vulnerability_at_82_columns() {
-    insta::assert_snapshot!(rendered(&report(), &options(82)), @"
+fn renders_one_row_per_vulnerability_at_80_columns() {
+    insta::assert_snapshot!(rendered(&report(), &options(80)), @"
     pixi.lock: 8 packages audited, 1 not audited
       Not audited: samtools 1.19 (bioconda)
 
     Audit: Fails if exploited in the wild or EPSS percentile ≥ 90
 
-      Vulnerability    Affected packages        EPSS  Fix
-                                          percentile
-    ✘ CVE-2024-3094    xz 5.6.0                 99.9  Available  Exploited in the wild
-    ✘ CVE-2023-0464    libssl-with-a-rat        90.0  Partial
-                       her-long-package-
-                       name 1.1.1w
-                       openssl 3.0.8
-                       (PyPI)
-                       openssl 3.1.0
-                       (conda-forge)
-                       openssl-legacy
-                       1.0.2 (Accepted)
-      CVE-2023-45853   zlib 1.3                 89.9  Unknown
-      CVE-2026-9999    libxml2 2.12.0        Unknown  Unknown
-      GHSA-9wx4-h78v-  requests 2.31.0       Unknown  Unknown
-      vm56
+      Vulnerability        Affected packages                         EPSS  Fix
+                                                               percentile
+    ✘ CVE-2024-3094        xz 5.6.0                                  99.9  Available
+                           Exploited in the wild
+    ✘ CVE-2023-0464        libssl-with-a-rather-long-package-        90.0  Partial
+                           name 1.1.1w
+                           openssl 3.0.8 (PyPI)
+                           openssl 3.1.0 (conda-forge)
+                           openssl-legacy 1.0.2 (Accepted)
+      CVE-2023-45853       zlib 1.3                                  89.9  Unknown
+      CVE-2026-9999        libxml2 2.12.0                         Unknown  Unknown
+      GHSA-9wx4-h78v-vm56  requests 2.31.0                        Unknown  Unknown
     5 vulnerabilities in 8 packages
 
     Details:
@@ -233,45 +229,31 @@ fn narrow_terminals_wrap_and_then_stack() {
     Audit: Fails if exploited in the wild or EPSS percentile ≥
     90
 
-    ✘ CVE-2024-3094  Exploited in the wild
-      Affected packages:
-        xz 5.6.0
-      EPSS percentile: 99.9
-      Fix: Available
-      Details: https://basilisk.prefix.dev/advisories/CVE-2024-3094
-
-    ✘ CVE-2023-0464
-      Affected packages:
-        libssl-with-a-rather-long-package-name 1.1.1w
-        openssl 3.0.8 (PyPI)
-        openssl 3.1.0 (conda-forge)
-        openssl-legacy 1.0.2 (Accepted)
-      EPSS percentile: 90.0
-      Fix: Partial
-      Details: https://basilisk.prefix.dev/advisories/BSLK-OPENSSL
-
-    CVE-2023-45853
-      Affected packages:
-        zlib 1.3
-      EPSS percentile: 89.9
-      Fix: Unknown
-      Details: https://basilisk.prefix.dev/advisories/CVE-2023-45853
-
-    CVE-2026-9999
-      Affected packages:
-        libxml2 2.12.0
-      EPSS percentile: Unknown
-      Fix: Unknown
-      Details: https://basilisk.prefix.dev/advisories/CVE-2026-9999
-
-    GHSA-9wx4-h78v-vm56
-      Affected packages:
-        requests 2.31.0
-      EPSS percentile: Unknown
-      Fix: Unknown
-      Details: https://github.com/advisories/GHSA-9wx4-h78v-vm56
-
+      Vulnerability    Affected packages         EPSS  Fix
+                                           percentile
+    ✘ CVE-2024-3094    xz 5.6.0                  99.9  Available
+                       Exploited in the wild
+    ✘ CVE-2023-0464    libssl-with-a-rath        90.0  Partial
+                       er-long-package-na
+                       me 1.1.1w
+                       openssl 3.0.8
+                       (PyPI)
+                       openssl 3.1.0
+                       (conda-forge)
+                       openssl-legacy
+                       1.0.2 (Accepted)
+      CVE-2023-45853   zlib 1.3                  89.9  Unknown
+      CVE-2026-9999    libxml2 2.12.0         Unknown  Unknown
+      GHSA-9wx4-h78v-  requests 2.31.0        Unknown  Unknown
+      vm56
     5 vulnerabilities in 8 packages
+
+    Details:
+      CVE-2024-3094        https://basilisk.prefix.dev/advisories/CVE-2024-3094
+      CVE-2023-0464        https://basilisk.prefix.dev/advisories/BSLK-OPENSSL
+      CVE-2023-45853       https://basilisk.prefix.dev/advisories/CVE-2023-45853
+      CVE-2026-9999        https://basilisk.prefix.dev/advisories/CVE-2026-9999
+      GHSA-9wx4-h78v-vm56  https://github.com/advisories/GHSA-9wx4-h78v-vm56
 
     To review the 1 policy failure without a known fix:
       pixi audit accept
