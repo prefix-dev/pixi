@@ -24,39 +24,6 @@ __wrap__() {
         echo "$URL" | sed -E 's|://[^:@/]+:[^@/]+@|://***:***@|g'
     }
 
-    # Compare dotted version strings numerically (POSIX sh compatible).
-    # Usage: version_ge <have> <need>; succeeds when have >= need.
-    version_ge() {
-        _vg_have="$1"
-        _vg_need="$2"
-        while [ -n "$_vg_have" ] || [ -n "$_vg_need" ]; do
-            _vg_have_part="${_vg_have%%.*}"
-            case "$_vg_have" in
-            *.*) _vg_have="${_vg_have#*.}" ;;
-            *) _vg_have="" ;;
-            esac
-            _vg_need_part="${_vg_need%%.*}"
-            case "$_vg_need" in
-            *.*) _vg_need="${_vg_need#*.}" ;;
-            *) _vg_need="" ;;
-            esac
-            # Keep only the leading digits of each component (drop suffixes like -DEV)
-            _vg_have_part="${_vg_have_part%%[!0-9]*}"
-            _vg_need_part="${_vg_need_part%%[!0-9]*}"
-            # Strip leading zeros so the values are treated as decimal
-            _vg_have_part="${_vg_have_part#"${_vg_have_part%%[!0]*}"}"
-            _vg_need_part="${_vg_need_part#"${_vg_need_part%%[!0]*}"}"
-            _vg_have_part="${_vg_have_part:-0}"
-            _vg_need_part="${_vg_need_part:-0}"
-            if [ "$_vg_have_part" -gt "$_vg_need_part" ]; then
-                return 0
-            elif [ "$_vg_have_part" -lt "$_vg_need_part" ]; then
-                return 1
-            fi
-        done
-        return 0
-    }
-
     VERSION="${PIXI_VERSION:-latest}"
     PIXI_HOME="${PIXI_HOME:-$HOME/.pixi}"
     case "$PIXI_HOME" in
@@ -107,15 +74,13 @@ __wrap__() {
 
     HAVE_CURL=false
     HAVE_CURL_8_8_0=false
-    CURL_VERSION=""
     if hash curl 2>/dev/null; then
-        CURL_VERSION="$(curl --version | (
-            IFS=' ' read -r _ v _
-            printf %s "${v-}"
-        ))"
         # Check that the curl version is not 8.8.0, which is broken for --write-out
         # https://github.com/curl/curl/issues/13845
-        if [ "$CURL_VERSION" = "8.8.0" ]; then
+        if [ "$(curl --version | (
+            IFS=' ' read -r _ v _
+            printf %s "${v-}"
+        ))" = "8.8.0" ]; then
             HAVE_CURL_8_8_0=true
         else
             HAVE_CURL=true
@@ -164,16 +129,13 @@ __wrap__() {
     fi
 
     # Harden transfer robustness
-    CURL_OPTIONS="$CURL_OPTIONS --connect-timeout 30 --retry 5 --retry-delay 5 --speed-limit 1024 --speed-time 60"
-    if $HAVE_CURL; then
-        # cf. https://curl.se/docs/optionswhen.html
-        if version_ge "$CURL_VERSION" "7.52.0"; then
-            CURL_OPTIONS="$CURL_OPTIONS --retry-connrefused"
+    CURL_OPTIONS="$CURL_OPTIONS --connect-timeout 30 --retry 5 --retry-delay 5 --retry-max-time 120 --speed-limit 1024 --speed-time 60"
+    # Newer retry options, only if this curl knows them
+    for opt in --retry-connrefused --retry-all-errors; do
+        if $HAVE_CURL && curl "$opt" --version >/dev/null 2>&1; then
+            CURL_OPTIONS="$CURL_OPTIONS $opt"
         fi
-        if version_ge "$CURL_VERSION" "7.71.0"; then
-            CURL_OPTIONS="$CURL_OPTIONS --retry-all-errors"
-        fi
-    fi
+    done
 
     if $HAVE_CURL; then
         CURL_ERR=0
