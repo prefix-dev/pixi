@@ -17,6 +17,9 @@ This backend automatically generates conda packages from Mojo projects.
 
 The generated packages can be installed into local envs for development, or packaged for distribution.
 
+Libraries ship as source by default. A source-only package needs no build compiler and publishes to `noarch` unless you select `pkg.format = "platform-source"`.
+Set `[package.run-dependencies]` explicitly if the source needs a particular compiler version or other packages.
+
 Precompiled libraries (`.mojoc`, or `.mojopkg` with older compilers) require the compiler that produced them; executables also need its shared runtime.
 Declare `mojo-compiler` in `[package.build-dependencies]`; the backend aligns the host compiler with it and adds an exact runtime pin, including the build string.
 Packages that declare the compiler only in `[package.host-dependencies]` receive an exact runtime pin to that compiler instead.
@@ -152,7 +155,7 @@ The auto-derive feature supports various common project layouts:
 
 ### Required Dependencies
 
-- `mojo` / `mojo-compiler` package for both the compiler and linked runtime
+- Executables and precompiled libraries need `mojo-compiler`. Source-only builds do not.
 
 ## Configuration Options
 
@@ -291,7 +294,7 @@ Package configuration for creating Mojo package. The created Mojo package will b
 - **Type**: `String`
 - **Default**: Project name (with dashes converted to underscores)
 
-The name to give the Mojo package. The backend adds the `.mojoc` suffix when using
+The import name of the Mojo package. For precompiled packages the backend adds the `.mojoc` suffix when using
 `mojo precompile`, or `.mojopkg` when falling back to the legacy `mojo package`
 command. If not specified, the name defaults to the project name.
 
@@ -312,16 +315,33 @@ The path to the directory that constitutes the package. If not specified, search
 path = "greetings"
 ```
 
+#### `pkg.format`
+
+| Format | Library contents | Conda subdir |
+| --- | --- | --- |
+| `"source"` (default) | Source files | `noarch` for libraries alone, target subdir with executables |
+| `"platform-source"` | Source files | Target subdir |
+| `"precompiled"` | Precompiled library | Target subdir |
+
+Both source formats install `.mojo` and `.🔥` files from `pkg.path` recursively under `$PREFIX/lib/mojo/<pkg.name>/`, preserving the directory layout.
+Use `"platform-source"` when target overrides select different source files or runtime requirements. The backend does not compare targets.
+
+```toml
+[package.build.config.pkg]
+format = "platform-source"
+```
+
 #### `pkg.extra-args`
 
 - **Type**: `Array<String>`
 - **Default**: `[]`
 
-Additional command-line arguments to pass to the Mojo compiler when building this package.
+Additional command-line arguments to pass to the Mojo compiler. Requires `format = "precompiled"` when nonempty.
 Each entry is quoted and passed to the Mojo compiler as a single argument, so write each flag as its own entry; environment variables such as `$PREFIX` are still expanded.
 
 ```toml
 [package.build.config.pkg]
+format = "precompiled"
 extra-args = ["-I", "special-thing"]
 ```
 
