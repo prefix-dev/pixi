@@ -2,7 +2,36 @@ import json
 import platform
 from pathlib import Path
 
-from .common import ALL_PLATFORMS, verify_cli_command
+import pytest
+
+from .common import ALL_PLATFORMS, CONDA_FORGE_CHANNEL, CURRENT_PLATFORM, verify_cli_command
+
+
+@pytest.mark.skipif(platform.system() == "Windows", reason="Nushell is not available on Windows")
+@pytest.mark.slow
+def test_nushell_prompt(pixi: Path, tmp_pixi_workspace: Path) -> None:
+    (tmp_pixi_workspace / "pixi.toml").write_text(f"""
+[workspace]
+name = "test"
+channels = ["{CONDA_FORGE_CHANNEL}"]
+platforms = ["{CURRENT_PLATFORM}"]
+
+[dependencies]
+nushell = ">=0.118"
+""")
+    hook = verify_cli_command([pixi, "shell-hook", "--shell", "nushell"], cwd=tmp_pixi_workspace)
+    (tmp_pixi_workspace / "hook.nu").write_text(hook.stdout)
+    (tmp_pixi_workspace / "test.nu").write_text("""
+$env.config.prompt.left = {|| "config" }
+source hook.nu
+print (do $env.PROMPT_COMMAND)
+
+$env.PROMPT_COMMAND = {|| "override" }
+source hook.nu
+print (do $env.PROMPT_COMMAND)
+""")
+    result = verify_cli_command([pixi, "run", "nu", "-n", "test.nu"], cwd=tmp_pixi_workspace)
+    assert result.stdout.splitlines() == ["(test) config", "(test) override"]
 
 
 def test_shell_hook_completions(
