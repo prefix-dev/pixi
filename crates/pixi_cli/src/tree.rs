@@ -2,8 +2,8 @@ use crate::cli_config::{
     LockFileUpdateConfig, NoInstallConfig, ScriptWorkspaceConfig, script_lock_file_usage,
 };
 use crate::shared::tree::{
-    Dependency, DirectRequirement, FeatureLabels, Package, PackageId, PackageSource,
-    RequirementKind, print_requested_tree,
+    Dependency, DependencyType, DirectRequirement, FeatureLabels, Package, PackageId,
+    PackageSource, print_requested_tree,
 };
 use ahash::HashSet;
 use clap::Parser;
@@ -444,7 +444,7 @@ impl<'a> DependencyMapBuilder<'a> {
                         },
                         DirectRequirement {
                             feature: feature_name.clone(),
-                            kind: RequirementKind::Run,
+                            dependency_type: DependencyType::Conda,
                         },
                     );
                 }
@@ -475,7 +475,7 @@ impl<'a> DependencyMapBuilder<'a> {
                         id,
                         DirectRequirement {
                             feature: feature_name.clone(),
-                            kind: RequirementKind::Pypi,
+                            dependency_type: DependencyType::Pypi,
                         },
                     );
                 }
@@ -652,7 +652,7 @@ async fn add_dev_sources(
                             .get_or_insert_default()
                             .push(DirectRequirement {
                                 feature: feature.clone(),
-                                kind: RequirementKind::Dev {
+                                dependency_type: DependencyType::Dev {
                                     source: spelling.clone(),
                                 },
                             });

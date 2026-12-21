@@ -39,14 +39,14 @@ pub struct Dependency {
 pub struct DirectRequirement {
     pub feature: String,
     #[serde(flatten)]
-    pub kind: RequirementKind,
+    pub dependency_type: DependencyType,
 }
 
-/// The table of a feature that requests a package.
+/// How a feature requests a package.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(tag = "kind", rename_all = "lowercase")]
-pub enum RequirementKind {
-    Run,
+#[serde(tag = "dependency_type", rename_all = "lowercase")]
+pub enum DependencyType {
+    Conda,
     Pypi,
     /// A dependency of the source package of a `[dev]` entry.
     Dev {
@@ -70,13 +70,13 @@ impl DirectRequirement {
             FeatureLabels::Show => Some(format!("[feature: '{}']", self.feature)),
             FeatureLabels::Hide => None,
         };
-        let table = match &self.kind {
-            RequirementKind::Run => None,
-            RequirementKind::Pypi => Some("(pypi)".to_string()),
-            RequirementKind::Dev { source } => Some(format!("(dev: {source})")),
+        let dependency_type = match &self.dependency_type {
+            DependencyType::Conda => None,
+            DependencyType::Pypi => Some("(pypi)".to_string()),
+            DependencyType::Dev { source } => Some(format!("(dev: {source})")),
         };
-        match (feature, table) {
-            (Some(feature), Some(table)) => Some(format!("{feature} {table}")),
+        match (feature, dependency_type) {
+            (Some(feature), Some(dependency_type)) => Some(format!("{feature} {dependency_type}")),
             (label, None) | (None, label) => label,
         }
     }
@@ -713,15 +713,15 @@ mod tests {
         dep_map.get_mut(&conda_id("c")).unwrap().dev_sources =
             vec!["mypkg".into(), "otherpkg".into()];
         dep_map.get_mut(&conda_id("e")).unwrap().dev_sources = vec!["mypkg".into()];
-        let request = |feature: &str, kind: RequirementKind| DirectRequirement {
+        let request = |feature: &str, dependency_type: DependencyType| DirectRequirement {
             feature: feature.into(),
-            kind,
+            dependency_type,
         };
         dep_map.get_mut(&conda_id("a")).unwrap().requested_in =
-            Some(vec![request("default", RequirementKind::Run)]);
+            Some(vec![request("default", DependencyType::Conda)]);
         dep_map.get_mut(&conda_id("b")).unwrap().requested_in = Some(vec![
-            request("default", RequirementKind::Run),
-            request("test", RequirementKind::Run),
+            request("default", DependencyType::Conda),
+            request("test", DependencyType::Conda),
         ]);
         dep_map
             .get_mut(&PackageId {
@@ -729,11 +729,11 @@ mod tests {
                 source: PackageSource::Pypi,
             })
             .unwrap()
-            .requested_in = Some(vec![request("default", RequirementKind::Pypi)]);
+            .requested_in = Some(vec![request("default", DependencyType::Pypi)]);
         let dev = |source: &str| {
             request(
                 "default",
-                RequirementKind::Dev {
+                DependencyType::Dev {
                     source: source.into(),
                 },
             )

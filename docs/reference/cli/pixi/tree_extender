@@ -141,7 +141,7 @@ Packages required by a source package in the [`[dev]` table](../../../build/dev.
 The `dev_sources` field of each node lists these entries.
 Packages that nothing requires are also listed at the top level, so that every package in the environment appears in the tree.
 
-`requested_in` lists the features that request a package directly, each with a `feature` and a `kind`: `run` for conda dependencies, `pypi`, or `dev` with the `source` entry of the `[dev]` table.
+`requested_in` lists the features that request a package directly, each with a `feature` and a `dependency_type`: `conda`, `pypi`, or `dev` with the `source` entry of the `[dev]` table.
 
 !!! warning
     Use `-v` to show which `pypi` packages are not yet parsed correctly. The `extras` and `markers` parsing is still under development.

@@ -28,11 +28,11 @@ c 1.0  (*)
     "requested_in": [
       {
         "feature": "default",
-        "kind": "run"
+        "dependency_type": "conda"
       },
       {
         "feature": "test",
-        "kind": "run"
+        "dependency_type": "conda"
       }
     ],
     "via_extras": [],
@@ -47,7 +47,7 @@ c 1.0  (*)
         "requested_in": [
           {
             "feature": "default",
-            "kind": "run"
+            "dependency_type": "conda"
           }
         ],
         "via_extras": [],
@@ -65,12 +65,12 @@ c 1.0  (*)
             "requested_in": [
               {
                 "feature": "default",
-                "kind": "dev",
+                "dependency_type": "dev",
                 "source": "mypkg"
               },
               {
                 "feature": "default",
-                "kind": "dev",
+                "dependency_type": "dev",
                 "source": "otherpkg"
               }
             ],
@@ -86,7 +86,7 @@ c 1.0  (*)
                 "requested_in": [
                   {
                     "feature": "default",
-                    "kind": "run"
+                    "dependency_type": "conda"
                   }
                 ],
                 "via_extras": [],
@@ -102,11 +102,11 @@ c 1.0  (*)
                 "requested_in": [
                   {
                     "feature": "default",
-                    "kind": "run"
+                    "dependency_type": "conda"
                   },
                   {
                     "feature": "test",
-                    "kind": "run"
+                    "dependency_type": "conda"
                   }
                 ],
                 "via_extras": [],
@@ -122,7 +122,7 @@ c 1.0  (*)
                 "requested_in": [
                   {
                     "feature": "default",
-                    "kind": "pypi"
+                    "dependency_type": "pypi"
                   }
                 ],
                 "via_extras": [],
@@ -147,12 +147,12 @@ c 1.0  (*)
     "requested_in": [
       {
         "feature": "default",
-        "kind": "dev",
+        "dependency_type": "dev",
         "source": "mypkg"
       },
       {
         "feature": "default",
-        "kind": "dev",
+        "dependency_type": "dev",
         "source": "otherpkg"
       }
     ],

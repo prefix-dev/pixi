@@ -20,7 +20,7 @@ expression: render(&tree)
     "requested_in": [
       {
         "feature": "default",
-        "kind": "pypi"
+        "dependency_type": "pypi"
       }
     ],
     "via_extras": [],
@@ -38,12 +38,12 @@ expression: render(&tree)
         "requested_in": [
           {
             "feature": "default",
-            "kind": "dev",
+            "dependency_type": "dev",
             "source": "mypkg"
           },
           {
             "feature": "default",
-            "kind": "dev",
+            "dependency_type": "dev",
             "source": "otherpkg"
           }
         ],
@@ -61,7 +61,7 @@ expression: render(&tree)
             "requested_in": [
               {
                 "feature": "default",
-                "kind": "run"
+                "dependency_type": "conda"
               }
             ],
             "via_extras": [],
@@ -76,11 +76,11 @@ expression: render(&tree)
                 "requested_in": [
                   {
                     "feature": "default",
-                    "kind": "run"
+                    "dependency_type": "conda"
                   },
                   {
                     "feature": "test",
-                    "kind": "run"
+                    "dependency_type": "conda"
                   }
                 ],
                 "via_extras": [],
@@ -98,12 +98,12 @@ expression: render(&tree)
                     "requested_in": [
                       {
                         "feature": "default",
-                        "kind": "dev",
+                        "dependency_type": "dev",
                         "source": "mypkg"
                       },
                       {
                         "feature": "default",
-                        "kind": "dev",
+                        "dependency_type": "dev",
                         "source": "otherpkg"
                       }
                     ],
@@ -125,12 +125,12 @@ expression: render(&tree)
                 "requested_in": [
                   {
                     "feature": "default",
-                    "kind": "dev",
+                    "dependency_type": "dev",
                     "source": "mypkg"
                   },
                   {
                     "feature": "default",
-                    "kind": "dev",
+                    "dependency_type": "dev",
                     "source": "otherpkg"
                   }
                 ],

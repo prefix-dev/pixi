@@ -17,7 +17,7 @@ expression: render(&tree)
     "requested_in": [
       {
         "feature": "default",
-        "kind": "dev",
+        "dependency_type": "dev",
         "source": "mypkg"
       }
     ],
