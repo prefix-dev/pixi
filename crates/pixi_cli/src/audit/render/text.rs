@@ -78,6 +78,43 @@ pub(in crate::audit) fn wrap(text: &str, max: usize) -> Vec<String> {
     lines
 }
 
+/// Wraps the text of `spans` like [`wrap`], keeping the style and link of
+/// every character. Each line is a list of spans again.
+pub(in crate::audit) fn wrap_spans(spans: &[Span], max: usize) -> Vec<Vec<Span>> {
+    let text: String = spans.iter().map(|span| span.text.as_str()).collect();
+    let mut owners = spans
+        .iter()
+        .enumerate()
+        .flat_map(|(index, span)| span.text.chars().map(move |c| (c, index)))
+        .peekable();
+    wrap(&text, max)
+        .into_iter()
+        .map(|line| {
+            let mut out: Vec<(usize, String)> = Vec::new();
+            // `wrap` drops the spaces where it breaks a line.
+            while owners.next_if(|(c, _)| *c == ' ').is_some() {}
+            for expected in line.chars() {
+                // `wrap` collapses runs of spaces into one.
+                while expected != ' ' && owners.next_if(|(c, _)| *c == ' ').is_some() {}
+                let Some((c, owner)) = owners.next() else {
+                    break;
+                };
+                match out.last_mut() {
+                    Some((last, text)) if *last == owner => text.push(c),
+                    _ => out.push((owner, c.to_string())),
+                }
+            }
+            out.into_iter()
+                .map(|(owner, text)| Span {
+                    text,
+                    style: spans[owner].style.clone(),
+                    link: spans[owner].link.clone(),
+                })
+                .collect()
+        })
+        .collect()
+}
+
 /// A run of plain text with its style and optional hyperlink.
 #[derive(Debug, Clone)]
 pub(in crate::audit) struct Span {
@@ -148,6 +185,28 @@ mod tests {
         // Wide characters take two columns.
         assert_eq!(wrap("包包包 x", 4), ["包包", "包 x"]);
         assert_eq!(wrap("", 4), [""]);
+    }
+
+    #[test]
+    fn wrapped_spans_keep_their_styles() {
+        let spans = [
+            Span::styled("Audit:", Style::new().bold()),
+            Span::plain(" fails if the EPSS "),
+            Span::styled("percentile", Style::new().underlined()),
+            Span::plain(" is high"),
+        ];
+        let lines: Vec<Vec<_>> = wrap_spans(&spans, 22)
+            .into_iter()
+            .map(|line| line.into_iter().map(|span| span.text).collect())
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                vec!["Audit:", " fails if the"],
+                vec!["EPSS ", "percentile", " is"],
+                vec!["high"]
+            ]
+        );
     }
 
     #[test]
