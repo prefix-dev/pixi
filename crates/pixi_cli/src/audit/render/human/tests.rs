@@ -541,7 +541,7 @@ fn policy_line_uses_the_effective_threshold_and_warning_only_ecosystems() {
         fail_on_percentile: pixi_audit::Percentile::new(98.5).unwrap(),
         warn_only: vec![PackageEcosystem::Pypi],
     };
-    insta::assert_snapshot!(policy_line(&policy, &options(120)).join("\n"), @"Audit: Fails if exploited in the wild or EPSS percentile ≥ 98.5 · PyPI findings only warn");
+    insta::assert_snapshot!(policy_line(&policy, &options(120)).join("\n"), @"Audit: Fails if exploited in the wild or EPSS percentile ≥ 98.5, PyPI findings only warn");
     insta::assert_snapshot!(result(&report(), &policy, false, &options(120)).join("\n"), @"✘ Audit failed: 1 vulnerability fails the policy");
 }
 
