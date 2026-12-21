@@ -394,15 +394,15 @@ fn format_requires_python(specifiers: &Option<VersionSpecifiers>) -> String {
 
 /// Formats a list of requirements, showing only the first 3 names.
 fn format_requirements(reqs: &[pep508_rs::Requirement]) -> String {
+    format_names(reqs.iter().map(|r| &r.name))
+}
+
+fn format_names<T: Display>(names: impl ExactSizeIterator<Item = T>) -> String {
     const MAX_DISPLAY: usize = 3;
-    let names: Vec<_> = reqs
-        .iter()
-        .take(MAX_DISPLAY)
-        .map(|r| r.name.to_string())
-        .collect();
-    let formatted = names.join(", ");
-    if reqs.len() > MAX_DISPLAY {
-        format!("{}, ... and {} more", formatted, reqs.len() - MAX_DISPLAY)
+    let total = names.len();
+    let formatted = names.take(MAX_DISPLAY).join(", ");
+    if total > MAX_DISPLAY {
+        format!("{}, ... and {} more", formatted, total - MAX_DISPLAY)
     } else {
         formatted
     }
@@ -503,7 +503,7 @@ pub enum PlatformUnsat {
     #[error("the requirement '{0}' failed to parse")]
     FailedToParseMatchSpec(String, #[source] ParseMatchSpecError),
 
-    #[error("there are more conda packages in the lock file than are used by the environment: {}", .0.iter().map(rattler_conda_types::PackageName::as_source).format(", ")
+    #[error("there are more conda packages in the lock file than are used by the environment: {}", format_names(.0.iter().map(rattler_conda_types::PackageName::as_source))
     )]
     TooManyCondaPackages(Vec<PackageName>),
 
@@ -513,7 +513,7 @@ pub enum PlatformUnsat {
     #[error("corrupted lock file entry for '{0}'")]
     CorruptedEntry(String, ParseLockFileError),
 
-    #[error("there are more pypi packages in the lock file than are used by the environment: {}", .0.iter().format(", ")
+    #[error("there are more pypi packages in the lock file than are used by the environment: {}", format_names(.0.iter())
     )]
     TooManyPypiPackages(Vec<pep508_rs::PackageName>),
 
@@ -912,6 +912,17 @@ mod tests {
     use std::str::FromStr;
 
     use super::*;
+
+    #[test]
+    fn too_many_conda_packages_caps_the_names() {
+        let names = ["a", "b", "c", "d", "e"]
+            .map(PackageName::new_unchecked)
+            .to_vec();
+        insta::assert_snapshot!(
+            PlatformUnsat::TooManyCondaPackages(names),
+            @"there are more conda packages in the lock file than are used by the environment: a, b, c, ... and 2 more"
+        );
+    }
 
     #[test]
     fn indexes_mismatch_labels_index_kinds() {
