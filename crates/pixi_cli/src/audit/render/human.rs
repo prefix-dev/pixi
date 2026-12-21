@@ -636,7 +636,7 @@ fn policy_line(policy: &Policy, options: &Options) -> Vec<String> {
         Span::plain(format!(" ≥ {}", policy.fail_on_percentile)),
     ];
     for ecosystem in policy.warn_only.iter().collect::<BTreeSet<_>>() {
-        spans.push(Span::plain(format!(" · {ecosystem} findings only warn")));
+        spans.push(Span::plain(format!(", {ecosystem} findings only warn")));
     }
     paragraph(&spans, "", options)
 }
