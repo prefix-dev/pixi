@@ -138,13 +138,28 @@ fn fmt_channel_priority(priority: rattler_solve::ChannelPriority) -> &'static st
     }
 }
 
+/// Labels each kind of index, so a URL moving between them still shows as a
+/// difference.
 fn fmt_indexes(indexes: &PypiIndexes) -> String {
-    let find_links = indexes.find_links.iter().map(|link| match link {
-        FindLinksUrlOrPath::Path(path) => path.display().to_string(),
-        FindLinksUrlOrPath::Url(url) => url.to_string(),
-    });
-    let urls = indexes.indexes.iter().map(Url::to_string);
-    urls.chain(find_links).join(", ")
+    let urls = indexes.indexes.iter().map(Url::to_string).join(", ");
+    let find_links = indexes
+        .find_links
+        .iter()
+        .map(|link| match link {
+            FindLinksUrlOrPath::Path(path) => path.display().to_string(),
+            FindLinksUrlOrPath::Url(url) => url.to_string(),
+        })
+        .join(", ");
+    let parts = [("indexes", urls), ("find-links", find_links)]
+        .into_iter()
+        .filter(|(_, list)| !list.is_empty())
+        .map(|(label, list)| format!("{label} [{list}]"))
+        .join(" and ");
+    if parts.is_empty() {
+        "none".to_string()
+    } else {
+        parts
+    }
 }
 
 fn fmt_solve_strategy(strategy: rattler_solve::SolveStrategy) -> &'static str {
@@ -295,7 +310,7 @@ impl Display for IndexesMismatch {
         if let Some(previous) = &self.previous {
             write!(
                 f,
-                "the indexes used to solve the lock file do not match the environment's indexes (locked: {}, current: {})",
+                "the indexes used to solve the lock file do not match the environment's indexes (locked: {}; current: {})",
                 fmt_indexes(previous),
                 fmt_indexes(&self.current)
             )
@@ -897,6 +912,40 @@ mod tests {
     use std::str::FromStr;
 
     use super::*;
+
+    #[test]
+    fn indexes_mismatch_labels_index_kinds() {
+        let url = Url::parse("https://example.com/simple").unwrap();
+        let mismatch = IndexesMismatch {
+            previous: Some(PypiIndexes {
+                indexes: vec![url.clone()],
+                find_links: Vec::new(),
+            }),
+            current: PypiIndexes {
+                indexes: Vec::new(),
+                find_links: vec![
+                    FindLinksUrlOrPath::Url(url),
+                    FindLinksUrlOrPath::Path("./wheels".into()),
+                ],
+            },
+        };
+        insta::assert_snapshot!(
+            mismatch,
+            @"the indexes used to solve the lock file do not match the environment's indexes (locked: indexes [https://example.com/simple]; current: find-links [https://example.com/simple, ./wheels])"
+        );
+
+        let mismatch = IndexesMismatch {
+            previous: Some(PypiIndexes::default()),
+            current: PypiIndexes {
+                indexes: vec![Url::parse("https://example.com/simple").unwrap()],
+                find_links: Vec::new(),
+            },
+        };
+        insta::assert_snapshot!(
+            mismatch,
+            @"the indexes used to solve the lock file do not match the environment's indexes (locked: none; current: indexes [https://example.com/simple])"
+        );
+    }
 
     #[test]
     fn requires_python_mismatch_prints_the_specifiers() {
