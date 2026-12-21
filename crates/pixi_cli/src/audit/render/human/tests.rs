@@ -159,18 +159,18 @@ fn renders_one_row_per_vulnerability_at_80_columns() {
 
     Audit: Fails if exploited in the wild or EPSS percentile ≥ 90
 
-      Vulnerability        Affected packages                         EPSS  Fix
+      Vulnerability        Affected packages          Version        EPSS  Fix
                                                                percentile
-    ✘ CVE-2024-3094        xz 5.6.0                                  99.9  Available
+    ✘ CVE-2024-3094        xz                         5.6.0          99.9  Available
                            Exploited in the wild
-    ✘ CVE-2023-0464        libssl-with-a-rather-long-package-        90.0  Partial
-                           name 1.1.1w
-                           openssl 3.0.8 (PyPI)
-                           openssl 3.1.0 (conda-forge)
-                           openssl-legacy 1.0.2 (Accepted)
-      CVE-2023-45853       zlib 1.3                                  89.9  Unknown
-      CVE-2026-9999        libxml2 2.12.0                         Unknown  Unknown
-      GHSA-9wx4-h78v-vm56  requests 2.31.0                        Unknown  Unknown
+    ✘ CVE-2023-0464        libssl-with-a-rather-long  1.1.1w         90.0  Partial
+                           -package-name
+                           openssl (PyPI)             3.0.8
+                           openssl (conda-forge)      3.1.0
+                           openssl-legacy (Accepted)  1.0.2
+      CVE-2023-45853       zlib                       1.3            89.9  Unknown
+      CVE-2026-9999        libxml2                    2.12.0      Unknown  Unknown
+      GHSA-9wx4-h78v-vm56  requests                   2.31.0      Unknown  Unknown
     5 vulnerabilities in 8 packages
 
     Details:
@@ -198,15 +198,16 @@ fn wide_terminals_keep_headers_on_one_line() {
 
     Audit: Fails if exploited in the wild or EPSS percentile ≥ 90
 
-      Vulnerability        Affected packages                              EPSS percentile  Fix
-    ✘ CVE-2024-3094        xz 5.6.0                                                  99.9  Available  Exploited in the wild
-    ✘ CVE-2023-0464        libssl-with-a-rather-long-package-name 1.1.1w             90.0  Partial
-                           openssl 3.0.8 (PyPI)
-                           openssl 3.1.0 (conda-forge)
-                           openssl-legacy 1.0.2 (Accepted)
-      CVE-2023-45853       zlib 1.3                                                  89.9  Unknown
-      CVE-2026-9999        libxml2 2.12.0                                         Unknown  Unknown
-      GHSA-9wx4-h78v-vm56  requests 2.31.0                                        Unknown  Unknown
+      Vulnerability        Affected packages                       Version        EPSS  Fix
+                                                                            percentile
+    ✘ CVE-2024-3094        xz                                      5.6.0          99.9  Available  Exploited in the wild
+    ✘ CVE-2023-0464        libssl-with-a-rather-long-package-name  1.1.1w         90.0  Partial
+                           openssl (PyPI)                          3.0.8
+                           openssl (conda-forge)                   3.1.0
+                           openssl-legacy (Accepted)               1.0.2
+      CVE-2023-45853       zlib                                    1.3            89.9  Unknown
+      CVE-2026-9999        libxml2                                 2.12.0      Unknown  Unknown
+      GHSA-9wx4-h78v-vm56  requests                                2.31.0      Unknown  Unknown
     5 vulnerabilities in 8 packages
 
     Details:
@@ -235,31 +236,45 @@ fn narrow_terminals_wrap_and_then_stack() {
     Audit: Fails if exploited in the wild or EPSS percentile ≥
     90
 
-      Vulnerability    Affected packages         EPSS  Fix
-                                           percentile
-    ✘ CVE-2024-3094    xz 5.6.0                  99.9  Available
-                       Exploited in the wild
-    ✘ CVE-2023-0464    libssl-with-a-rath        90.0  Partial
-                       er-long-package-na
-                       me 1.1.1w
-                       openssl 3.0.8
-                       (PyPI)
-                       openssl 3.1.0
-                       (conda-forge)
-                       openssl-legacy
-                       1.0.2 (Accepted)
-      CVE-2023-45853   zlib 1.3                  89.9  Unknown
-      CVE-2026-9999    libxml2 2.12.0         Unknown  Unknown
-      GHSA-9wx4-h78v-  requests 2.31.0        Unknown  Unknown
-      vm56
-    5 vulnerabilities in 8 packages
+    ✘ CVE-2024-3094  Exploited in the wild
+      Affected packages:
+        xz 5.6.0
+      EPSS percentile: 99.9
+      Fix: Available
+      Details: https://basilisk.prefix.dev/advisories/CVE-2024-3094
 
-    Details:
-      CVE-2024-3094        https://basilisk.prefix.dev/advisories/CVE-2024-3094
-      CVE-2023-0464        https://basilisk.prefix.dev/advisories/BSLK-OPENSSL
-      CVE-2023-45853       https://basilisk.prefix.dev/advisories/CVE-2023-45853
-      CVE-2026-9999        https://basilisk.prefix.dev/advisories/CVE-2026-9999
-      GHSA-9wx4-h78v-vm56  https://github.com/advisories/GHSA-9wx4-h78v-vm56
+    ✘ CVE-2023-0464
+      Affected packages:
+        libssl-with-a-rather-long-package-name 1.1.1w
+        openssl 3.0.8 (PyPI)
+        openssl 3.1.0 (conda-forge)
+        openssl-legacy 1.0.2 (Accepted)
+      EPSS percentile: 90.0
+      Fix: Partial
+      Details: https://basilisk.prefix.dev/advisories/BSLK-OPENSSL
+
+    CVE-2023-45853
+      Affected packages:
+        zlib 1.3
+      EPSS percentile: 89.9
+      Fix: Unknown
+      Details: https://basilisk.prefix.dev/advisories/CVE-2023-45853
+
+    CVE-2026-9999
+      Affected packages:
+        libxml2 2.12.0
+      EPSS percentile: Unknown
+      Fix: Unknown
+      Details: https://basilisk.prefix.dev/advisories/CVE-2026-9999
+
+    GHSA-9wx4-h78v-vm56
+      Affected packages:
+        requests 2.31.0
+      EPSS percentile: Unknown
+      Fix: Unknown
+      Details: https://github.com/advisories/GHSA-9wx4-h78v-vm56
+
+    5 vulnerabilities in 8 packages
 
     To try fixing the 2 vulnerabilities with a reported fix:
       pixi audit fix
@@ -386,7 +401,7 @@ fn limits_count_hidden_rows_and_packages_exactly() {
     );
     assert!(!all.contains("Showing"));
     assert!(all.contains("CVE-2020-0011"));
-    assert!(all.contains("openssl 3.1.0"));
+    assert!(all.contains("openssl (conda-forge)"));
 }
 
 #[test]
@@ -480,7 +495,7 @@ fn mixed_rows_collapse_only_non_failing_entries() {
     }
     let v = report.vulnerabilities();
     let row = Row::new(&v[0], &policy, &options(120));
-    insta::assert_debug_snapshot!(row.packages.iter().map(|p| &p.text).collect::<Vec<_>>(), @r#"
+    insta::assert_debug_snapshot!(row.package_labels().into_iter().map(|p| p.text).collect::<Vec<_>>(), @r#"
     [
         "pkg-0 1",
         "pkg-1 1",
@@ -576,8 +591,8 @@ fn passing_reports_have_no_failure_markers() {
 
     Audit: Fails if exploited in the wild or EPSS percentile ≥ 90
 
-    Vulnerability    Affected packages  EPSS percentile  Fix
-    CVE-2023-45853   zlib 1.3                      50.0  Unknown
+    Vulnerability    Affected packages  Version  EPSS percentile  Fix
+    CVE-2023-45853   zlib               1.3                 50.0  Unknown
     1 vulnerability in 1 package
 
     Details:
