@@ -316,10 +316,9 @@ Order and preview
     Every failing vulnerability is shown. Other vulnerabilities fill the preview up to ten, and long package lists are collapsed.
     Hidden entries count toward the result like shown ones.
 
-Fix
-:   Available: every affected package has a newer fixed release in its own ecosystem.
-    Partial: only some do.
-    Unknown: none is known for any of them; a fix may exist upstream or in another ecosystem, which pixi cannot install.
+Version and Fixed in
+:   Each affected package is listed with its locked version and the lowest fixed release newer than it, which is the fix on its own release branch.
+    Unknown: no newer fixed release is known in the package's own ecosystem; a fix may exist upstream or in another ecosystem, which pixi cannot install.
     A reported fix does not mean the manifest allows the upgrade.
 
 ### Coverage
