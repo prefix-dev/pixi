@@ -9716,6 +9716,8 @@ This is why we require users to opt in to that feature by adding "pixi-build" to
 <h2 id="overview">Overview<a class="headerlink" href="#overview" title="Permanent link">#</a></h2>
 <p>This backend automatically generates conda packages from Mojo projects.</p>
 <p>The generated packages can be installed into local envs for development, or packaged for distribution.</p>
+<p>Libraries ship as source by default. A source-only package needs no build compiler and publishes to <code>noarch</code> unless you select <code>pkg.format = "platform-source"</code>.
+Set <code>[package.run-dependencies]</code> explicitly if the source needs a particular compiler version or other packages.</p>
 <p>Precompiled libraries (<code>.mojoc</code>, or <code>.mojopkg</code> with older compilers) require the compiler that produced them; executables also need its shared runtime.
 Declare <code>mojo-compiler</code> in <code>[package.build-dependencies]</code>; the backend aligns the host compiler with it and adds an exact runtime pin, including the build string.
 Packages that declare the compiler only in <code>[package.host-dependencies]</code> receive an exact runtime pin to that compiler instead.
@@ -9834,7 +9836,7 @@ Build on a machine matching the package's target platform.</p>
 </span></code></pre></div>
 <h3 id="required-dependencies">Required Dependencies<a class="headerlink" href="#required-dependencies" title="Permanent link">#</a></h3>
 <ul>
-<li><code>mojo</code> / <code>mojo-compiler</code> package for both the compiler and linked runtime</li>
+<li>Executables and precompiled libraries need <code>mojo-compiler</code>. Source-only builds do not.</li>
 </ul>
 <h2 id="configuration-options">Configuration Options<a class="headerlink" href="#configuration-options" title="Permanent link">#</a></h2>
 <p>You can customize the Mojo backend behavior using the <code>[package.build.config]</code> section in your <code>pixi.toml</code>. The backend supports the following configuration options:</p>
@@ -9951,7 +9953,7 @@ Each entry is quoted and passed to the Mojo compiler as a single argument, so wr
 <li><strong>Type</strong>: <code>String</code></li>
 <li><strong>Default</strong>: Project name (with dashes converted to underscores)</li>
 </ul>
-<p>The name to give the Mojo package. The backend adds the <code>.mojoc</code> suffix when using
+<p>The import name of the Mojo package. For precompiled packages the backend adds the <code>.mojoc</code> suffix when using
 <code>mojo precompile</code>, or <code>.mojopkg</code> when falling back to the legacy <code>mojo package</code>
 command. If not specified, the name defaults to the project name.</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">[package.build.config.pkg]</span>
@@ -9966,15 +9968,48 @@ command. If not specified, the name defaults to the project name.</p>
 <div class="language-toml highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="k">[package.build.config.pkg]</span>
 </span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="n">path</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"greetings"</span>
 </span></code></pre></div>
+<h4 id="pkgformat"><code>pkg.format</code><a class="headerlink" href="#pkgformat" title="Permanent link">#</a></h4>
+<table>
+<thead>
+<tr>
+<th>Format</th>
+<th>Library contents</th>
+<th>Conda subdir</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>"source"</code> (default)</td>
+<td>Source files</td>
+<td><code>noarch</code> for libraries alone, target subdir with executables</td>
+</tr>
+<tr>
+<td><code>"platform-source"</code></td>
+<td>Source files</td>
+<td>Target subdir</td>
+</tr>
+<tr>
+<td><code>"precompiled"</code></td>
+<td>Precompiled library</td>
+<td>Target subdir</td>
+</tr>
+</tbody>
+</table>
+<p>Both source formats install <code>.mojo</code> and <code>.🔥</code> files from <code>pkg.path</code> recursively under <code>$PREFIX/lib/mojo/&lt;pkg.name&gt;/</code>, preserving the directory layout.
+Use <code>"platform-source"</code> when target overrides select different source files or runtime requirements. The backend does not compare targets.</p>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="k">[package.build.config.pkg]</span>
+</span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="n">format</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"platform-source"</span>
+</span></code></pre></div>
 <h4 id="pkgextra-args"><code>pkg.extra-args</code><a class="headerlink" href="#pkgextra-args" title="Permanent link">#</a></h4>
 <ul>
 <li><strong>Type</strong>: <code>Array&lt;String&gt;</code></li>
 <li><strong>Default</strong>: <code>[]</code></li>
 </ul>
-<p>Additional command-line arguments to pass to the Mojo compiler when building this package.
+<p>Additional command-line arguments to pass to the Mojo compiler. Requires <code>format = "precompiled"</code> when nonempty.
 Each entry is quoted and passed to the Mojo compiler as a single argument, so write each flag as its own entry; environment variables such as <code>$PREFIX</code> are still expanded.</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="k">[package.build.config.pkg]</span>
-</span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="n">extra-args</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"-I"</span><span class="p">,</span><span class="w"> </span><span class="s2">"special-thing"</span><span class="p">]</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="k">[package.build.config.pkg]</span>
+</span><span id="__span-17-2"><a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="n">format</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">"precompiled"</span>
+</span><span id="__span-17-3"><a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="n">extra-args</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"-I"</span><span class="p">,</span><span class="w"> </span><span class="s2">"special-thing"</span><span class="p">]</span>
 </span></code></pre></div>
 <h2 id="default-variants">Default Variants<a class="headerlink" href="#default-variants" title="Permanent link">#</a></h2>
 <p>On Windows platforms, the backend automatically sets the following default variants:</p>
@@ -9987,18 +10022,18 @@ Note that setting these default variants does not automatically add compilers to
 <p>This default is set to align with conda-forge's switch to Visual Studio 2022 and because <a href="https://learn.microsoft.com/en-us/lifecycle/products/visual-studio-2019">mainstream support for Visual Studio 2019 ended in 2024</a>.
 The <code>vs2022</code> compiler is more widely supported on modern GitHub runners and build environments.</p>
 <p>You can override these defaults by explicitly setting variants using <a href="https://pixi.sh/latest/reference/pixi_manifest/#build-variants-optional"><code>[workspace.build-variants]</code></a> in your <code>pixi.toml</code>:</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="k">[workspace.build-variants]</span>
-</span><span id="__span-17-2"><a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a><span class="n">c_compiler</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"vs2019"</span><span class="p">]</span>
-</span><span id="__span-17-3"><a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="n">cxx_compiler</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"vs2019"</span><span class="p">]</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="k">[workspace.build-variants]</span>
+</span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="n">c_compiler</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"vs2019"</span><span class="p">]</span>
+</span><span id="__span-18-3"><a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="n">cxx_compiler</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"vs2019"</span><span class="p">]</span>
 </span></code></pre></div>
 <h2 id="accelerator-variants">Accelerator variants<a class="headerlink" href="#accelerator-variants" title="Permanent link">#</a></h2>
 <p>Build CPU and AMD GPU variants with <code>mojo_accelerator</code>:</p>
-<div class="language-toml highlight"><pre><span></span><code><span id="__span-18-1"><a id="__codelineno-18-1" name="__codelineno-18-1" href="#__codelineno-18-1"></a><span class="k">[workspace]</span>
-</span><span id="__span-18-2"><a id="__codelineno-18-2" name="__codelineno-18-2" href="#__codelineno-18-2"></a><span class="n">platforms</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="n">subdir</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"linux-64"</span><span class="p">,</span><span class="w"> </span><span class="n">glibc</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"2.34"</span><span class="p">,</span><span class="w"> </span><span class="n">archspec</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"x86_64_v3"</span><span class="w"> </span><span class="p">}]</span>
-</span><span id="__span-18-3"><a id="__codelineno-18-3" name="__codelineno-18-3" href="#__codelineno-18-3"></a><span class="n">preview</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"pixi-build"</span><span class="p">]</span>
-</span><span id="__span-18-4"><a id="__codelineno-18-4" name="__codelineno-18-4" href="#__codelineno-18-4"></a>
-</span><span id="__span-18-5"><a id="__codelineno-18-5" name="__codelineno-18-5" href="#__codelineno-18-5"></a><span class="k">[workspace.build-variants]</span>
-</span><span id="__span-18-6"><a id="__codelineno-18-6" name="__codelineno-18-6" href="#__codelineno-18-6"></a><span class="n">mojo_accelerator</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"cpu"</span><span class="p">,</span><span class="w"> </span><span class="s2">"gfx1103"</span><span class="p">]</span>
+<div class="language-toml highlight"><pre><span></span><code><span id="__span-19-1"><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a><span class="k">[workspace]</span>
+</span><span id="__span-19-2"><a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a><span class="n">platforms</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[{</span><span class="w"> </span><span class="n">subdir</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"linux-64"</span><span class="p">,</span><span class="w"> </span><span class="n">glibc</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"2.34"</span><span class="p">,</span><span class="w"> </span><span class="n">archspec</span><span class="w"> </span><span class="p">=</span><span class="w"> </span><span class="s2">"x86_64_v3"</span><span class="w"> </span><span class="p">}]</span>
+</span><span id="__span-19-3"><a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a><span class="n">preview</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"pixi-build"</span><span class="p">]</span>
+</span><span id="__span-19-4"><a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a>
+</span><span id="__span-19-5"><a id="__codelineno-19-5" name="__codelineno-19-5" href="#__codelineno-19-5"></a><span class="k">[workspace.build-variants]</span>
+</span><span id="__span-19-6"><a id="__codelineno-19-6" name="__codelineno-19-6" href="#__codelineno-19-6"></a><span class="n">mojo_accelerator</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="p">[</span><span class="s2">"cpu"</span><span class="p">,</span><span class="w"> </span><span class="s2">"gfx1103"</span><span class="p">]</span>
 </span></code></pre></div>
 <p>Supported values are <code>cpu</code> and the following AMD GPU targets:</p>
 <ul>
