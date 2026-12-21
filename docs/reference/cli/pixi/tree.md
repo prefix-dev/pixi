@@ -19,9 +19,11 @@ pixi tree [OPTIONS] [REGEX]
 
 ## Options
 - <a id="arg---platform" href="#arg---platform">`--platform (-p) <PLATFORM>`</a>
-:  The platform to list packages for. Defaults to the platform best matching this machine. Accepts a workspace platform name; a bare conda subdir (e.g. `linux-64`) is also accepted
+:  The platform to list packages for. Defaults to the platform best matching this machine. Accepts a workspace platform name; a bare conda subdir (e.g. `linux-64`) is also accepted. Pass it more than once to show the tree on each platform, printing identical trees once
+<br>May be provided more than once.
 - <a id="arg---environment" href="#arg---environment">`--environment (-e) <ENVIRONMENT>`</a>
-:  The environment to list packages for. Defaults to the default environment
+:  The environment to list packages for. Defaults to the default environment. Pass it more than once to show the tree of each environment, printing identical trees once
+<br>May be provided more than once.
 - <a id="arg---invert" href="#arg---invert">`--invert (-i)`</a>
 :  Invert tree and show what depends on given package in the regex argument
 - <a id="arg---no-dedupe" href="#arg---no-dedupe">`--no-dedupe`</a>

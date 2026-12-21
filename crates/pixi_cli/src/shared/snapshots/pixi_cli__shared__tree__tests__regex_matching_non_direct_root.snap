@@ -7,35 +7,41 @@ expression: render(&tree)
 
 [
   {
-    "name": "e",
-    "version": "1.0",
-    "kind": "conda",
-    "is_explicit": false,
-    "dev_sources": [
-      "mypkg"
-    ],
-    "requested_in": [
+    "environment": "default",
+    "platform": "linux-64",
+    "tree": [
       {
-        "feature": "default",
-        "dependency_type": "dev",
-        "source": "mypkg"
-      }
-    ],
-    "via_extras": [],
-    "is_deduplicated": false,
-    "is_truncated": false,
-    "dependencies": [
-      {
-        "name": "f",
+        "name": "e",
         "version": "1.0",
         "kind": "conda",
         "is_explicit": false,
-        "dev_sources": [],
-        "requested_in": [],
+        "dev_sources": [
+          "mypkg"
+        ],
+        "requested_in": [
+          {
+            "feature": "default",
+            "dependency_type": "dev",
+            "source": "mypkg"
+          }
+        ],
         "via_extras": [],
         "is_deduplicated": false,
         "is_truncated": false,
-        "dependencies": []
+        "dependencies": [
+          {
+            "name": "f",
+            "version": "1.0",
+            "kind": "conda",
+            "is_explicit": false,
+            "dev_sources": [],
+            "requested_in": [],
+            "via_extras": [],
+            "is_deduplicated": false,
+            "is_truncated": false,
+            "dependencies": []
+          }
+        ]
       }
     ]
   }
