@@ -168,9 +168,9 @@ An explicit name whose definition already exists under a *different* name is rej
   `pixi workspace platform add <NAME>=<PLATFORM> [--cuda 12.0] [--cuda-arch 8.6] [--amdgpu] [--amdgpu-arch gfx90a] [--glibc 2.28] ...`
   defines a named platform or fully replaces its existing definition, keeping its position.
   An identical definition of the same name is a no-op;
-  an otherwise identical definition already declared under another name is rejected.
+  an otherwise identical definition already declared under another name is accepted.
   Replacement drops omitted virtual packages rather than merging them; use `pixi workspace platform edit` to merge changes.
-  Virtual-package arguments require `<NAME>=<PLATFORM>` or `--auto-detect`, not a bare reference.
+  Adding a platform with virtual packages or using `--auto-detect` without a name will synthesize the name based on the `subdir` and the virtual packages. For example `linux-64 --cuda 12.1` will be named `linux-64-cuda-12-1`. The synthesized name is only relevant when calling commands in the CLI; it isn't written into the TOML file.
   `--cuda-arch` requires `--cuda` and serializes as `cuda = { driver, arch }`.
   `--amdgpu-arch` also declares `__amdgpu` and serializes as `amdgpu = "gfx90a"`.
   Other virtual packages use `__name[=version[=build_string]]` positionals, for example `__site_service=2=h1`.
