@@ -850,13 +850,32 @@ impl Match {
     /// not fix the locked version. When versions cannot be compared, any
     /// reported fix counts.
     pub fn has_fix_after_locked_version(&self) -> bool {
+        self.next_fixed_version().is_some()
+    }
+
+    /// The lowest fixed version newer than the locked one, which is the fix
+    /// on the locked version's own release branch. When versions cannot be
+    /// compared, the first such reported fix.
+    pub fn next_fixed_version(&self) -> Option<&str> {
         let Ok(locked) = self.package.parsed_version() else {
-            return !self.fixed_versions.is_empty();
+            return self.fixed_versions.first().map(String::as_str);
         };
-        self.fixed_versions.iter().any(|fixed| {
-            PackageVersion::parse(&self.package.ecosystem, fixed)
-                .map_or(true, |fixed| fixed > locked)
-        })
+        let newer: Vec<(&str, Option<PackageVersion>)> = self
+            .fixed_versions
+            .iter()
+            .filter_map(
+                |fixed| match PackageVersion::parse(&self.package.ecosystem, fixed) {
+                    Ok(version) => (version > locked).then_some((fixed.as_str(), Some(version))),
+                    Err(_) => Some((fixed.as_str(), None)),
+                },
+            )
+            .collect();
+        newer
+            .iter()
+            .filter_map(|(fixed, version)| Some((*fixed, version.as_ref()?)))
+            .min_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(Ordering::Equal))
+            .map(|(fixed, _)| fixed)
+            .or_else(|| newer.first().map(|(fixed, _)| *fixed))
     }
 
     /// Where the vulnerability match's fix stands.
