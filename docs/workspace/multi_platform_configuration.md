@@ -207,7 +207,13 @@ The locked-requirement check covers:
 
 - Conda virtual package `depends`: the machine must provide a value matching the full predicate, including upper bounds and exact versions.
 - Conda virtual package `constrains`: the predicate applies only if the machine provides that virtual package.
+  A platform that doesn't declare a virtual package is solved as if machines lack it, so it can lock packages whose constraints exclude the value a machine provides, such as `__cuda >=12.8` on a machine with an older CUDA driver.
 - PyPI wheel tags: the locked wheels must be compatible with the machine.
+
+If no platform fits, the suggested remedy depends on what the machine provides.
+If it lacks a required virtual package, for example on a CI runner without a GPU, a [`CONDA_OVERRIDE_*` variable](#environment-variable-overrides) can mock it.
+If it provides a value that a declaration, requirement, or constraint excludes, mocking another value would misdescribe the machine.
+Declare a platform for it instead, for example with [`pixi workspace platform add --auto-detect`](#adding-the-current-machine), so that its packages are solved for the provided value.
 
 The locked conda `depends` and `constrains` checks exclude `__archspec`: literal build names and regex predicates can reject compatible newer CPUs.
 The separate declaration comparison uses the archspec database.

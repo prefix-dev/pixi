@@ -17,7 +17,7 @@ use rattler_lock::LockFile;
 
 use super::errors::SkippedPlatform;
 use crate::lock_file::virtual_packages::{
-    UnknownNames, compute_required_virtual_package_specs, unmet_constrains, unmet_requirements,
+    UnknownNames, UnmetVirtualPackages, compute_required_virtual_package_specs,
     validate_system_meets_environment_requirements,
 };
 
@@ -328,10 +328,7 @@ impl<'p> Environment<'p> {
                 compute_required_virtual_package_specs(lock_file, self.name(), &[platform])
                     .remove(&platform.subdir())
         {
-            error.unmet_requirements = unmet_requirements(&requirements.depends, &capabilities);
-            error
-                .unmet_requirements
-                .extend(unmet_constrains(&requirements.constrains, &capabilities));
+            error.unmet_requirements = requirements.unmet(&capabilities);
         }
         error.skipped_platforms = skipped;
         Err(Box::new(error))
@@ -350,10 +347,17 @@ impl<'p> Environment<'p> {
         let system_virtual_packages = host.capabilities();
         let env_platforms = self.platforms();
         let workspace = &self.workspace_manifest().workspace;
-        let unsatisfied_requirements = workspace.unsatisfied_platform_requirements(
-            current,
-            &system_virtual_packages,
-            &env_platforms,
+        let unsatisfied_requirements = UnmetVirtualPackages::partition(
+            workspace.unsatisfied_platform_requirements(
+                current,
+                &system_virtual_packages,
+                &env_platforms,
+            ),
+            |declared| {
+                system_virtual_packages
+                    .iter()
+                    .any(|provided| provided.name == declared.name)
+            },
         );
         let platform_diagnostics =
             workspace.platform_match_diagnostics(current, &system_virtual_packages, &env_platforms);
@@ -364,7 +368,7 @@ impl<'p> Environment<'p> {
             unsatisfied_requirements,
             // Filled in by the caller that has a lock file to derive them from;
             // this diagnosis only knows the declared platforms.
-            unmet_requirements: Vec::new(),
+            unmet_requirements: Default::default(),
             platform_diagnostics,
             skipped_platforms: Vec::new(),
         }
@@ -553,8 +557,8 @@ impl<'p> Environment<'p> {
                 environments_platforms: self.platforms().into_iter().collect(),
                 environment: self.name().clone(),
                 platform: platform.subdir(),
-                unsatisfied_requirements: Vec::new(),
-                unmet_requirements: Vec::new(),
+                unsatisfied_requirements: Default::default(),
+                unmet_requirements: Default::default(),
                 platform_diagnostics: Vec::new(),
                 skipped_platforms: Vec::new(),
             }));

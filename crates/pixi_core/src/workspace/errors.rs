@@ -1,5 +1,5 @@
 use crate::Workspace;
-use crate::lock_file::virtual_packages::spec_version;
+use crate::lock_file::virtual_packages::{UnmetVirtualPackages, spec_version};
 use fancy_display::FancyDisplay;
 use itertools::Itertools;
 use miette::{Diagnostic, LabeledSpan};
@@ -43,7 +43,7 @@ pub struct UnsupportedPlatformError {
     /// These are capabilities a manifest declares, so they stay
     /// [`GenericVirtualPackage`]. What the *resolved packages* require lives in
     /// [`Self::unmet_requirements`], which is a different kind of thing.
-    pub unsatisfied_requirements: Vec<GenericVirtualPackage>,
+    pub unsatisfied_requirements: UnmetVirtualPackages<GenericVirtualPackage>,
 
     /// Virtual-package requirements the resolved packages place on the machine
     /// that it does not meet, read from the lock file. Set only once the
@@ -53,7 +53,7 @@ pub struct UnsupportedPlatformError {
     /// Match specs rather than concrete virtual packages: a `depends` entry
     /// carries a version range and a build-string pattern, and reporting one as
     /// a value it never had misleads.
-    pub unmet_requirements: Vec<MatchSpec>,
+    pub unmet_requirements: UnmetVirtualPackages<MatchSpec>,
 
     /// Why each platform the environment declares does not run on this
     /// machine (unrunnable subdir or missing virtual packages). Empty when no
@@ -123,7 +123,7 @@ impl Display for UnsupportedPlatformError {
             write!(
                 f,
                 "\n\nunmatched platform declarations: {}",
-                format_declarations(&self.unsatisfied_requirements),
+                format_declarations(self.unsatisfied_requirements.iter()),
             )?;
         }
 
@@ -131,7 +131,7 @@ impl Display for UnsupportedPlatformError {
             write!(
                 f,
                 "\n\nunmet locked requirements: {}",
-                format_specs(&self.unmet_requirements),
+                format_requirements(&self.unmet_requirements),
             )?;
         }
 
@@ -190,12 +190,40 @@ impl Diagnostic for UnsupportedPlatformError {
     }
 
     fn help(&self) -> Option<Box<dyn Display + '_>> {
+        // Mocking a value this machine provides would misdescribe it, and
+        // mocking only the missing packages would not be enough.
+        let mut base = if !self.unsatisfied_requirements.excluded.is_empty()
+            || !self.unmet_requirements.excluded.is_empty()
+        {
+            AUTO_DETECT_HINT.to_string()
+        } else {
+            self.missing_help()
+        };
+        // `--platform` pins a target and skips host virtual-package
+        // validation, so it's the escape hatch when the machine can't run any
+        // declared platform.
+        base.push_str(
+            "\nOr install for a target this machine cannot run with \
+             `pixi install --platform <platform>`.",
+        );
+        Some(Box::new(base))
+    }
+
+    fn labels(&self) -> Option<Box<dyn Iterator<Item = LabeledSpan> + '_>> {
+        None
+    }
+}
+
+impl UnsupportedPlatformError {
+    /// Help when this machine only lacks virtual packages.
+    fn missing_help(&self) -> String {
         // Both kinds can be mocked the same way, so the hints are pooled --
         // but each reads its own shape to find the name and version. An
         // override always reports the default build string, so it cannot
         // mock a requirement that declares another one.
         let (declared_builds, mockable): (Vec<_>, Vec<_>) = self
             .unsatisfied_requirements
+            .missing
             .iter()
             .partition(|req| declared_build_string(req).is_some());
         let declared = mockable.into_iter().filter_map(|req| {
@@ -203,6 +231,7 @@ impl Diagnostic for UnsupportedPlatformError {
         });
         let required = self
             .unmet_requirements
+            .missing
             .iter()
             .filter_map(|spec| spec_override_hint(spec, self.platform));
         let overrides: Vec<String> = declared.chain(required).unique().collect();
@@ -229,22 +258,22 @@ impl Diagnostic for UnsupportedPlatformError {
                     .format(", ")
             ));
         }
-        // `--platform` pins a target and skips host virtual-package
-        // validation, so it's the escape hatch when the machine can't run any
-        // declared platform.
-        Some(Box::new(format!(
-            "{base}\nOr install for a target this machine cannot run with \
-             `pixi install --platform <platform>`."
-        )))
-    }
-
-    fn labels(&self) -> Option<Box<dyn Iterator<Item = LabeledSpan> + '_>> {
-        None
+        base
     }
 }
 
-fn format_declarations(declarations: &[GenericVirtualPackage]) -> String {
-    declarations.iter().map(format_virtual_package).join(", ")
+/// Remedy when this machine provides a virtual package at an excluded value.
+/// Mocking another value would misdescribe the machine.
+pub(crate) const AUTO_DETECT_HINT: &str = "Declare a platform for this machine with \
+    `pixi workspace platform add --auto-detect` so that the lock file is solved for it.";
+
+fn format_declarations<'a>(
+    declarations: impl IntoIterator<Item = &'a GenericVirtualPackage>,
+) -> String {
+    declarations
+        .into_iter()
+        .map(format_virtual_package)
+        .join(", ")
 }
 
 /// The build string a declared virtual package requires, `None` when it is
@@ -257,8 +286,8 @@ fn declared_build_string(req: &GenericVirtualPackage) -> Option<&str> {
 }
 
 /// Render lock-derived requirements.
-pub(crate) fn format_specs(specs: &[MatchSpec]) -> String {
-    specs.iter().map(ToString::to_string).join(", ")
+fn format_requirements(requirements: &UnmetVirtualPackages<MatchSpec>) -> String {
+    requirements.iter().join(", ")
 }
 
 /// `CONDA_OVERRIDE_*` hint for an unmet requirement, `None` when the spec names
@@ -409,8 +438,11 @@ mod tests {
             environments_platforms: vec![],
             environment: EnvironmentName::Default,
             platform: Subdir::Linux64,
-            unsatisfied_requirements: unsatisfied,
-            unmet_requirements: vec![],
+            unsatisfied_requirements: UnmetVirtualPackages {
+                missing: unsatisfied,
+                excluded: vec![],
+            },
+            unmet_requirements: Default::default(),
             platform_diagnostics: vec![],
             skipped_platforms: vec![],
         }
@@ -450,6 +482,41 @@ mod tests {
 
         platforms skipped because their locked packages don't fit:
           - gpu: missing __cuda >=12.4
+        ");
+    }
+
+    #[test]
+    fn excluded_values_suggest_solving_for_this_machine() {
+        let mut error = err(vec![]);
+        error.unmet_requirements.excluded = vec![spec("__cuda >=12.8")];
+        error.skipped_platforms = vec![SkippedPlatform {
+            platform: PixiPlatformName::from_str("linux-64").unwrap(),
+            reason: "reason".to_string(),
+        }];
+        insta::assert_snapshot!(
+            format!("{error}\nhelp: {}", error.help().unwrap()),
+            @r"
+        The workspace does not support 'linux-64' on this machine.
+
+        unmet locked requirements: __cuda >=12.8
+
+        platforms skipped because their locked packages don't fit:
+          - linux-64: reason
+        help: Declare a platform for this machine with `pixi workspace platform add --auto-detect` so that the lock file is solved for it.
+        Or install for a target this machine cannot run with `pixi install --platform <platform>`.
+        "
+        );
+    }
+
+    /// A declaration the machine provides at a lower value is not mocked, and
+    /// mocking the missing ones alone would not be enough.
+    #[test]
+    fn excluded_declarations_replace_all_overrides() {
+        let mut error = err(vec![vp("__glibc", "2.28")]);
+        error.unsatisfied_requirements.excluded = vec![vp("__cuda", "12.8")];
+        insta::assert_snapshot!(error.help().unwrap(), @r"
+        Declare a platform for this machine with `pixi workspace platform add --auto-detect` so that the lock file is solved for it.
+        Or install for a target this machine cannot run with `pixi install --platform <platform>`.
         ");
     }
 
@@ -538,7 +605,7 @@ mod tests {
     #[test]
     fn lock_derived_requirements_render_as_specs() {
         let mut e = err(vec![]);
-        e.unmet_requirements = vec![
+        e.unmet_requirements.missing = vec![
             spec("__glibc >=2.28"),
             spec("__archspec 1.* ^(x86_64_v3|skylake)$"),
         ];
@@ -553,7 +620,7 @@ mod tests {
     #[test]
     fn declared_and_lock_derived_hints_coexist() {
         let mut e = err(vec![vp("__cuda", "12.0")]);
-        e.unmet_requirements = vec![spec("__glibc >=2.28")];
+        e.unmet_requirements.missing = vec![spec("__glibc >=2.28")];
         let help = e.help().unwrap().to_string();
         assert!(help.contains("CONDA_OVERRIDE_CUDA=12"), "{help}");
         assert!(help.contains("CONDA_OVERRIDE_GLIBC=2.28"), "{help}");
@@ -654,7 +721,7 @@ mod tests {
         cuda.build_string = BuildString::new_unchecked("hx");
         let mut e = err(vec![cuda.clone()]);
         e.platform_diagnostics = vec![diagnosis("gpu", Subdir::Linux64, true, vec![cuda])];
-        e.unmet_requirements = vec![spec("__cuda >=12 hx")];
+        e.unmet_requirements.missing = vec![spec("__cuda >=12 hx")];
         let help = e.help().unwrap().to_string();
         assert!(!help.contains("CONDA_OVERRIDE_CUDA"), "{help}");
         assert!(

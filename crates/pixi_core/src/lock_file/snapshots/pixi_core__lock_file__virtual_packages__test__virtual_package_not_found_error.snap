@@ -4,6 +4,8 @@ expression: "format!(\"Provided at an excluded version:\\n{}\\nMissing, without 
 ---
 Provided at an excluded version:
   × this machine provides '__glibc=2.17', which the locked requirement '__glibc >=2.28' excludes
-  help: Mock it via the environment, e.g. `CONDA_OVERRIDE_GLIBC=2.28`.
+  help: Reinstall with 'pixi install' to select a declared platform that fits this machine. If none fits, declare one with `pixi workspace platform add --auto-detect` so that the lock file is solved
+        for it.
 Missing, without an override:
   × this machine does not provide '__unix >=1.2.3'
+  help: Reinstall with 'pixi install' to select a declared platform that fits this machine.

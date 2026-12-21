@@ -806,10 +806,14 @@ def test_optional_cuda_constraint_at_install_and_run(
         stdout_contains="TASK-RAN" if cuda != "11.8" else None,
     )
     assert not _marker(tmp_pixi_workspace).exists()
+    # Mocking a newer driver would misdescribe the machine: suggest solving
+    # for it instead.
     verify_cli_command(
         [pixi, "install", "--frozen", "--manifest-path", manifest],
         ExitCode.FAILURE if cuda == "11.8" else ExitCode.SUCCESS,
         env={"CONDA_OVERRIDE_CUDA": cuda},
+        stderr_contains=["__cuda >=12", "--auto-detect"] if cuda == "11.8" else None,
+        stderr_excludes="CONDA_OVERRIDE_CUDA=12" if cuda == "11.8" else None,
     )
 
 
