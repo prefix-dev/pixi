@@ -69,6 +69,10 @@ __wrap__() {
         # Check if version is incorrectly specified without prefix 'v', and prepend 'v' in this case
         DOWNLOAD_URL="${PIXI_DOWNLOAD_URL:-${REPOURL%/}/releases/download/v${VERSION#v}/${BINARY}${EXTENSION-}}"
     fi
+    URL_HAS_CREDENTIALS=false
+    if [ "$(mask_credentials "$DOWNLOAD_URL")" != "$DOWNLOAD_URL" ]; then
+        URL_HAS_CREDENTIALS=true
+    fi
 
     printf "This script will automatically download and install Pixi (%s) for you.\nGetting it from this url: %s\n" "$VERSION" "$(mask_credentials "$DOWNLOAD_URL")"
 
@@ -113,19 +117,15 @@ __wrap__() {
     # Test if stdout is a terminal before showing progress
     if [ ! -t 1 ]; then
         CURL_OPTIONS="--silent" # --no-progress-meter is better, but only available in 7.67+
-        WGET_OPTIONS="--no-verbose"
     else
         CURL_OPTIONS="--no-silent"
-        WGET_OPTIONS="--show-progress"
     fi
 
     # Use .netrc for authentication - prioritize NETRC env var over default location
     if [ -n "${NETRC:-}" ]; then
         CURL_OPTIONS="$CURL_OPTIONS --netrc-file $NETRC"
-        WGET_OPTIONS="$WGET_OPTIONS --netrc-file=$NETRC"
     elif [ -f "$HOME/.netrc" ]; then
         CURL_OPTIONS="$CURL_OPTIONS --netrc"
-        WGET_OPTIONS="$WGET_OPTIONS --netrc"
     fi
 
     # Harden transfer robustness
@@ -137,18 +137,12 @@ __wrap__() {
         fi
     done
 
+    CURL_ERR=0
+    CURL_FAILURE_CONTEXT=""
     if $HAVE_CURL; then
-        CURL_ERR=0
         # shellcheck disable=SC2086 # options are intentionally word-split
         HTTP_CODE="$(curl -SL $CURL_OPTIONS "$DOWNLOAD_URL" --output "$TEMP_FILE" --write-out "%{http_code}")" || CURL_ERR=$?
         case "$CURL_ERR" in
-        35 | 53 | 54 | 59 | 66 | 77)
-            if ! $HAVE_WGET; then
-                echo "error: when download '$(mask_credentials "$DOWNLOAD_URL")', curl has some local ssl problems with error $CURL_ERR" >&2
-                exit 1
-            fi
-            # fallback to wget
-            ;;
         0)
             if [ "${HTTP_CODE}" -eq 401 ]; then
                 echo "error: authentication failed when downloading '$(mask_credentials "$DOWNLOAD_URL")'" >&2
@@ -160,16 +154,80 @@ __wrap__() {
             fi
             HAVE_WGET=false # download success, skip wget
             ;;
+        35 | 53 | 54 | 59 | 66 | 77)
+            if ! $HAVE_WGET; then
+                echo "error: when download '$(mask_credentials "$DOWNLOAD_URL")', curl has some local ssl problems with error $CURL_ERR" >&2
+                exit 1
+            fi
+            CURL_FAILURE_CONTEXT="ssl error"
+            ;;
+        5 | 6 | 7 | 16 | 18 | 28 | 52 | 55 | 56 | 92)
+            if ! $HAVE_WGET; then
+                echo "error: when download '$(mask_credentials "$DOWNLOAD_URL")', curl failed with retryable error $CURL_ERR and wget is not available for fallback" >&2
+                exit 1
+            fi
+            CURL_FAILURE_CONTEXT="retryable network error"
+            ;;
         *)
-            echo "error: when download '$(mask_credentials "$DOWNLOAD_URL")', curl fails with error $CURL_ERR" >&2
+            echo "error: when download '$(mask_credentials "$DOWNLOAD_URL")', curl fails with error $CURL_ERR (not retryable; wget fallback not attempted)" >&2
             exit 1
             ;;
         esac
+        if [ "$CURL_ERR" -ne 0 ]; then
+            echo "warn: curl failed with ${CURL_FAILURE_CONTEXT} ${CURL_ERR} when downloading '$(mask_credentials "$DOWNLOAD_URL")'; falling back to wget" >&2
+            rm -f "$TEMP_FILE"
+        fi
     fi
 
-    if $HAVE_WGET && ! wget $WGET_OPTIONS --output-document="$TEMP_FILE" "$DOWNLOAD_URL"; then
-        echo "error: '$(mask_credentials "$DOWNLOAD_URL")' is not available" >&2
-        exit 1
+    if $HAVE_WGET; then
+        # GNU wget supports retry/timeout options; BusyBox wget does not
+        HAVE_GNU_WGET=false
+        WGET_VERSION="$(LC_ALL=C wget --version 2>&1 || true)"
+        case "$WGET_VERSION" in
+        *"GNU Wget"*) HAVE_GNU_WGET=true ;;
+        esac
+        if $HAVE_GNU_WGET; then
+            if $URL_HAS_CREDENTIALS; then
+                # Avoid wget printing the raw authenticated URL
+                WGET_OPTIONS="--quiet"
+            elif [ ! -t 1 ]; then
+                WGET_OPTIONS="--no-verbose"
+            else
+                WGET_OPTIONS="--show-progress"
+            fi
+        elif $URL_HAS_CREDENTIALS || [ ! -t 1 ]; then
+            WGET_OPTIONS="-q"
+        else
+            WGET_OPTIONS=""
+        fi
+        if [ -n "${NETRC:-}" ]; then
+            if $HAVE_GNU_WGET; then
+                WGET_OPTIONS="$WGET_OPTIONS --netrc-file=$NETRC"
+            fi
+        elif [ -f "$HOME/.netrc" ]; then
+            if $HAVE_GNU_WGET; then
+                WGET_OPTIONS="$WGET_OPTIONS --netrc"
+            fi
+        fi
+        if $HAVE_GNU_WGET; then
+            WGET_OPTIONS="$WGET_OPTIONS --tries=5 --timeout=60 --waitretry=5 --retry-connrefused"
+        fi
+        WGET_ERR=0
+        if $HAVE_GNU_WGET; then
+            # shellcheck disable=SC2086 # options are intentionally word-split
+            wget $WGET_OPTIONS --output-document="$TEMP_FILE" "$DOWNLOAD_URL" || WGET_ERR=$?
+        else
+            # shellcheck disable=SC2086 # options are intentionally word-split
+            wget $WGET_OPTIONS -O "$TEMP_FILE" "$DOWNLOAD_URL" || WGET_ERR=$?
+        fi
+        if [ "$WGET_ERR" -ne 0 ]; then
+            if [ "$CURL_ERR" -ne 0 ]; then
+                echo "error: '$(mask_credentials "$DOWNLOAD_URL")' is not available or failed to download (curl failed with error ${CURL_ERR}; wget fallback failed with error ${WGET_ERR})" >&2
+            else
+                echo "error: '$(mask_credentials "$DOWNLOAD_URL")' is not available or failed to download (wget failed with error ${WGET_ERR})" >&2
+            fi
+            exit 1
+        fi
     fi
 
     # Check that file was correctly created (https://github.com/prefix-dev/pixi/issues/446)
