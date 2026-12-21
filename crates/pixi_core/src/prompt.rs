@@ -80,8 +80,9 @@ pub fn powershell_prompt(env_name: &str) -> String {
 
 /// Sets default pixi prompt for the Nu shell
 pub fn nu_prompt(env_name: &str) -> String {
+    // Since Nushell 0.118 the default prompt lives in config, but PROMPT_COMMAND wins if set.
     format!(
-        "let old_prompt = $env.PROMPT_COMMAND; \
+        "let old_prompt = $env.PROMPT_COMMAND? | default {{|| $env.config.prompt?.left? }}; \
          $env.PROMPT_COMMAND = {{|| echo $\"\\({env_name}\\) (do $old_prompt)\"}}"
     )
 }
