@@ -58,7 +58,7 @@ struct Row {
     failing: bool,
     known_exploited: bool,
     hidden_packages: usize,
-    packages: Vec<Span>,
+    packages: Vec<PackageEntry>,
     percentile: Span,
     fix: Span,
     url: Option<String>,
@@ -66,16 +66,37 @@ struct Row {
 
 const KNOWN_EXPLOITED_LABEL: &str = "Exploited in the wild";
 
-fn package_label(package: &PackageId, ambiguous: bool) -> String {
-    let mut label = format!(
-        "{} {}",
-        sanitize(package.name.as_str()),
-        sanitize(&package.version)
-    );
-    if ambiguous {
-        label.push_str(&format!(" ({})", sanitize(&package.ecosystem.to_string())));
+/// One affected package of a vulnerability.
+struct PackageEntry {
+    name: String,
+    version: String,
+    /// The ecosystem when the name alone is ambiguous, and whether the
+    /// vulnerability is accepted for this package, each in parentheses.
+    notes: String,
+}
+
+impl PackageEntry {
+    fn new(package: &PackageId, ambiguous: bool) -> Self {
+        let mut notes = String::new();
+        if ambiguous {
+            notes.push_str(&format!(" ({})", sanitize(&package.ecosystem.to_string())));
+        }
+        Self {
+            name: sanitize(package.name.as_str()),
+            version: sanitize(&package.version),
+            notes,
+        }
     }
-    label
+
+    /// The package column of the table, without the version.
+    fn name_cell(&self) -> Span {
+        Span::plain(format!("{}{}", self.name, self.notes))
+    }
+
+    /// The whole entry on one line, as in the stacked layout.
+    fn label(&self) -> Span {
+        Span::plain(format!("{} {}{}", self.name, self.version, self.notes))
+    }
 }
 
 /// Ordered by which status wins when several advisories name the same package.
@@ -87,7 +108,7 @@ enum EntryStatus {
     Accepted,
 }
 
-fn package_cell(v: &Vulnerability<'_>, policy: &Policy, all: bool) -> (Vec<Span>, usize) {
+fn package_cell(v: &Vulnerability<'_>, policy: &Policy, all: bool) -> (Vec<PackageEntry>, usize) {
     let mut entries = BTreeMap::new();
     let mut ecosystems = BTreeMap::<_, BTreeSet<_>>::new();
     for (m, status) in v
@@ -143,25 +164,19 @@ fn package_cell(v: &Vulnerability<'_>, policy: &Policy, all: bool) -> (Vec<Span>
         0
     };
     entries.truncate(entries.len() - hidden);
-    let mut spans: Vec<_> = entries
+    let packages = entries
         .into_iter()
         .map(|(p, status)| {
-            let mut label = package_label(p, ecosystems[p.name.as_str()].len() > 1);
+            let mut entry = PackageEntry::new(p, ecosystems[p.name.as_str()].len() > 1);
             match status {
-                EntryStatus::AcceptedUntilFixed => label.push_str(" (Accepted until fixed)"),
-                EntryStatus::Accepted => label.push_str(" (Accepted)"),
+                EntryStatus::AcceptedUntilFixed => entry.notes.push_str(" (Accepted until fixed)"),
+                EntryStatus::Accepted => entry.notes.push_str(" (Accepted)"),
                 EntryStatus::Failing | EntryStatus::Warning => (),
             }
-            Span::plain(label)
+            entry
         })
         .collect();
-    if hidden > 0 {
-        spans.push(Span::styled(
-            format!("+{hidden} non-failing entries"),
-            Style::new().dim(),
-        ));
-    }
-    (spans, hidden)
+    (packages, hidden)
 }
 
 impl Row {
@@ -214,6 +229,25 @@ impl Row {
         }
     }
 
+    /// The note on the packages left out, if any.
+    fn hidden_note(&self) -> Option<Span> {
+        (self.hidden_packages > 0).then(|| {
+            Span::styled(
+                format!("+{} non-failing entries", self.hidden_packages),
+                Style::new().dim(),
+            )
+        })
+    }
+
+    /// Every package entry on one line, then the note on the hidden ones.
+    fn package_labels(&self) -> Vec<Span> {
+        self.packages
+            .iter()
+            .map(PackageEntry::label)
+            .chain(self.hidden_note())
+            .collect()
+    }
+
     fn exploitation_label(&self) -> Option<Span> {
         self.known_exploited
             .then(|| Span::styled(KNOWN_EXPLOITED_LABEL, Style::new().red()))
@@ -246,10 +280,16 @@ enum LabelPlacement {
     Below,
 }
 
+/// The table columns in order.
+const COLUMNS: usize = 5;
+const VULNERABILITY: usize = 0;
+const PERCENTILE: usize = 3;
+const FIX: usize = 4;
+
 /// Column widths that fit `available`, preferring exploitation labels to the
 /// right of the rows, or `None` when the table would be unreadable and the
 /// stacked layout is used instead.
-fn table_layout(rows: &[Row], available: usize) -> Option<([usize; 4], LabelPlacement)> {
+fn table_layout(rows: &[Row], available: usize) -> Option<([usize; COLUMNS], LabelPlacement)> {
     if rows.iter().any(|row| row.known_exploited)
         && let Some(widths) = column_widths(
             rows,
@@ -263,12 +303,13 @@ fn table_layout(rows: &[Row], available: usize) -> Option<([usize; 4], LabelPlac
 
 /// Column widths that fit `available`, or `None` when the table would be
 /// unreadable.
-fn column_widths(rows: &[Row], available: usize) -> Option<[usize; 4]> {
+fn column_widths(rows: &[Row], available: usize) -> Option<[usize; COLUMNS]> {
     let min_vulnerability = 15;
     const MAX_VULNERABILITY: usize = 40;
     const MIN_PACKAGES: usize = 16;
+    const MAX_VERSION: usize = 20;
     const MIN_PERCENTILE: usize = "percentile".len();
-    let gaps = GAP.len() * 3;
+    let gaps = GAP.len() * (COLUMNS - 1);
     let fix = max_width(rows.iter().map(|row| &row.fix), "Fix".len());
     let percentile = max_width(
         rows.iter().map(|row| &row.percentile),
@@ -279,16 +320,29 @@ fn column_widths(rows: &[Row], available: usize) -> Option<[usize; 4]> {
         .map(|row| row.id.width())
         .fold("Vulnerability".len(), usize::max)
         .clamp(min_vulnerability, MAX_VULNERABILITY);
-    let packages = max_width(
-        rows.iter().flat_map(|row| &row.packages),
-        "Affected packages".len(),
-    );
+    let version = rows
+        .iter()
+        .flat_map(|row| &row.packages)
+        .map(|entry| width(&entry.version))
+        .fold("Version".len(), usize::max)
+        .min(MAX_VERSION);
+    let packages = rows
+        .iter()
+        .flat_map(|row| {
+            row.packages
+                .iter()
+                .map(PackageEntry::name_cell)
+                .chain(row.hidden_note())
+        })
+        .map(|span| span.width())
+        .fold("Affected packages".len(), usize::max);
 
-    if min_vulnerability + MIN_PACKAGES + MIN_PERCENTILE + fix + gaps > available {
+    if min_vulnerability + MIN_PACKAGES + version + MIN_PERCENTILE + fix + gaps > available {
         return None;
     }
     let mut percentile = percentile;
-    let fixed = |vulnerability: usize, percentile: usize| vulnerability + percentile + fix + gaps;
+    let fixed =
+        |vulnerability: usize, percentile: usize| vulnerability + version + percentile + fix + gaps;
     // A two-line percentile header is preferred over wrapping packages.
     if fixed(vulnerability, percentile) + packages > available {
         percentile = MIN_PERCENTILE.max(
@@ -302,14 +356,14 @@ fn column_widths(rows: &[Row], available: usize) -> Option<[usize; 4]> {
         vulnerability = min_vulnerability;
     }
     let packages = packages.min(available - fixed(vulnerability, percentile));
-    Some([vulnerability, packages, percentile, fix])
+    Some([vulnerability, packages, version, percentile, fix])
 }
 
 /// The table, with a marker column before the vulnerabilities when one of
-/// them fails the policy.
+/// them fails the policy. Every affected package has its own line.
 fn table(
     rows: &[Row],
-    widths: [usize; 4],
+    widths: [usize; COLUMNS],
     placement: LabelPlacement,
     options: &Options,
 ) -> Vec<String> {
@@ -319,6 +373,7 @@ fn table(
     let header = [
         "Vulnerability",
         "Affected packages",
+        "Version",
         "EPSS percentile",
         "Fix",
     ]
@@ -334,26 +389,44 @@ fn table(
         })
         .collect();
     for row in rows {
-        let cells = [
-            vec![row.id.clone()],
-            row.packages.clone(),
-            vec![row.percentile.clone()],
-            vec![row.fix.clone()],
-        ];
-        let mut entry = grid_lines(&cells, widths, options);
-        if let Some(label) = row.exploitation_label() {
-            match placement {
-                LabelPlacement::Right => {
-                    entry[0].push_str(&" ".repeat(widths[3] - row.fix.width()));
-                    entry[0].push_str(GAP);
-                    entry[0].push_str(&options.line(&[label]));
-                }
-                LabelPlacement::Below => entry.push(format!(
-                    "{}{GAP}{}",
-                    " ".repeat(widths[0]),
-                    options.line(&[label])
-                )),
+        let mut entry = Vec::new();
+        let mut packages = row
+            .packages
+            .iter()
+            .map(|package| (package.name_cell(), Some(Span::plain(&package.version))))
+            .chain(row.hidden_note().map(|note| (note, None)))
+            .peekable();
+        let mut first = true;
+        while first || packages.peek().is_some() {
+            let (name, version) = packages.next().unzip();
+            let mut cells: [Vec<Span>; COLUMNS] = Default::default();
+            cells[1].extend(name);
+            cells[2].extend(version.flatten());
+            if first {
+                cells[VULNERABILITY].push(row.id.clone());
+                cells[PERCENTILE].push(row.percentile.clone());
+                cells[FIX].push(row.fix.clone());
             }
+            let mut lines = grid_lines(&cells, widths, options);
+            if first
+                && placement == LabelPlacement::Right
+                && let Some(label) = row.exploitation_label()
+            {
+                lines[0].push_str(&" ".repeat(widths[FIX] - row.fix.width()));
+                lines[0].push_str(GAP);
+                lines[0].push_str(&options.line(&[label]));
+            }
+            entry.extend(lines);
+            first = false;
+        }
+        if placement == LabelPlacement::Below
+            && let Some(label) = row.exploitation_label()
+        {
+            entry.push(format!(
+                "{}{GAP}{}",
+                " ".repeat(widths[VULNERABILITY]),
+                options.line(&[label])
+            ));
         }
         if marked {
             for (index, line) in entry.iter_mut().enumerate() {
@@ -374,7 +447,11 @@ fn table(
 }
 
 /// The lines of one table row. Every cell line is wrapped to its column.
-fn grid_lines(cells: &[Vec<Span>; 4], widths: [usize; 4], options: &Options) -> Vec<String> {
+fn grid_lines(
+    cells: &[Vec<Span>; COLUMNS],
+    widths: [usize; COLUMNS],
+    options: &Options,
+) -> Vec<String> {
     let wrapped: Vec<Vec<Span>> = cells
         .iter()
         .zip(widths)
@@ -390,13 +467,13 @@ fn grid_lines(cells: &[Vec<Span>; 4], widths: [usize; 4], options: &Options) -> 
                 }
                 let span = cell.get(index);
                 let padding = " ".repeat(width.saturating_sub(span.map_or(0, Span::width)));
-                if column == 2 {
+                if column == PERCENTILE {
                     line.push_str(&padding);
                 }
                 if let Some(span) = span {
                     line.push_str(&span.render(options.colors, options.hyperlinks));
                 }
-                if column != 2 {
+                if column != PERCENTILE {
                     line.push_str(&padding);
                 }
             }
@@ -439,7 +516,7 @@ fn stacked(rows: &[Row], options: &Options) -> Vec<String> {
             "  {}",
             options.line(&[label("Affected packages:")])
         ));
-        indent(4, row.packages.clone(), &mut lines);
+        indent(4, row.package_labels(), &mut lines);
         for (title, value) in [("EPSS percentile:", &row.percentile), ("Fix:", &row.fix)] {
             let spans = [label(title), Span::plain(" "), value.clone()];
             lines.push(format!("  {}", options.line(&spans)));
