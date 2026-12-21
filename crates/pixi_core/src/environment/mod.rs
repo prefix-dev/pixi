@@ -44,7 +44,7 @@ use crate::{
     lock_file::{
         LockFileDerivedData, ReinstallPackages, UpdateLockFileError, UpdateLockFileOptions,
         UpdateMode, UpdatePrefixError, resolve_lock_platform_for,
-        virtual_packages::{unmet_constrains, unmet_requirements},
+        virtual_packages::{UnmetVirtualPackages, VirtualPackageRequirements},
     },
     workspace::{
         Environment, HasWorkspaceRef,
@@ -490,10 +490,15 @@ impl RequiredPlatform {
         &self.constrains
     }
 
-    pub(crate) fn unmet_requirements(&self, system: &[GenericVirtualPackage]) -> Vec<MatchSpec> {
-        let mut unmet = unmet_requirements(&self.requirements, system);
-        unmet.extend(unmet_constrains(&self.constrains, system));
-        unmet
+    pub(crate) fn unmet_requirements(
+        &self,
+        system: &[GenericVirtualPackage],
+    ) -> UnmetVirtualPackages<MatchSpec> {
+        VirtualPackageRequirements {
+            depends: self.requirements.clone(),
+            constrains: self.constrains.clone(),
+        }
+        .unmet(system)
     }
 
     /// Keeps only requirements whose values are known for cached-run validation.
@@ -1383,7 +1388,10 @@ mod tests {
                 .unwrap();
         assert!(restored.constrains().is_empty());
         assert_eq!(restored.requirement_strings(), ["__cuda >=12"]);
-        assert_eq!(restored.unmet_requirements(&[]), restored.requirements());
+        assert_eq!(
+            restored.unmet_requirements(&[]).missing,
+            restored.requirements()
+        );
     }
 
     #[test]

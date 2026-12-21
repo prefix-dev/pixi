@@ -1,7 +1,9 @@
 use super::platform_selection::ResolvedPlatform;
 use crate::environment::{PlatformData, RequiredPlatform};
-use crate::workspace::{Environment, HasWorkspaceRef, errors::format_specs};
+use crate::lock_file::virtual_packages::UnmetVirtualPackages;
+use crate::workspace::{Environment, HasWorkspaceRef, errors::spec_override_hints};
 use fancy_display::FancyDisplay;
+use itertools::Itertools;
 use miette::Diagnostic;
 use pixi_manifest::platform::host::platform_override_is_foreign;
 use pixi_manifest::{
@@ -23,7 +25,7 @@ use thiserror::Error;
 enum RunPlatformFailure {
     /// The machine can run the subdir, but does not meet these requirements the
     /// installed packages place on it.
-    UnmetRequirements(Vec<MatchSpec>),
+    UnmetRequirements(UnmetVirtualPackages<MatchSpec>),
     /// The environment was installed for a subdir, which the machine cannot run.
     UnrunnableSubdir(Subdir),
     /// Detection or an explicit override could not be interpreted.
@@ -53,21 +55,39 @@ impl Diagnostic for RunPlatformUnsupportedError {
                  Reinstall for this machine with 'pixi install'."
             ))),
             RunPlatformFailure::UnmetRequirements(unmet) => {
-                let requirements = format_specs(unmet);
+                let mut reasons = Vec::new();
+                if !unmet.missing.is_empty() {
+                    reasons.push(format!(
+                        "The installed packages require virtual packages this platform does not \
+                         provide: [{}].",
+                        unmet.missing.iter().join(", ")
+                    ));
+                }
+                if !unmet.excluded.is_empty() {
+                    reasons.push(format!(
+                        "This platform provides virtual packages at values the installed \
+                         packages exclude: [{}].",
+                        unmet.excluded.iter().join(", ")
+                    ));
+                }
                 let base = format!(
-                    "The installed packages require virtual packages this platform does not \
-                     provide: [{requirements}]. Reinstall for this machine with 'pixi install', \
-                     or select a compatible platform with '--platform'."
+                    "{} Reinstall for this machine with 'pixi install', or select a compatible \
+                     platform with '--platform'.",
+                    reasons.join(" ")
                 );
-                let overrides = crate::workspace::errors::spec_override_hints(unmet, self.subdir);
-                Some(Box::new(if overrides.is_empty() {
-                    base
-                } else {
-                    format!(
-                        "{base}\nOr mock them via the environment, e.g.:\n  {}",
-                        overrides.join("\n  ")
-                    )
-                }))
+                let overrides = spec_override_hints(&unmet.missing, self.subdir);
+                // Mocking a value the platform provides would misdescribe it,
+                // and mocking only the missing packages would not be enough.
+                Some(Box::new(
+                    if overrides.is_empty() || !unmet.excluded.is_empty() {
+                        base
+                    } else {
+                        format!(
+                            "{base}\nOr mock them via the environment, e.g.:\n  {}",
+                            overrides.join("\n  ")
+                        )
+                    },
+                ))
             }
         }
     }
@@ -86,7 +106,7 @@ enum RunPlatformVerdict {
     OnlyMinimum(Vec<GenericVirtualPackage>),
     /// The base is below the minimum: the installed packages cannot run, with
     /// the requirements it fails to meet.
-    BelowMinimum(Vec<MatchSpec>),
+    BelowMinimum(UnmetVirtualPackages<MatchSpec>),
     /// The environment was installed for a subdir the base cannot run at all.
     UnrunnableSubdir(Subdir),
 }
@@ -1129,11 +1149,12 @@ packages: []
 
         assert_eq!(
             classify_run_platform(&[Subdir::Linux64], &base, &resolved, &minimum),
-            RunPlatformVerdict::BelowMinimum(
-                required_platform(Subdir::Linux64, &["__amdgpu_arch ==9.0.10"])
+            RunPlatformVerdict::BelowMinimum(UnmetVirtualPackages {
+                missing: Vec::new(),
+                excluded: required_platform(Subdir::Linux64, &["__amdgpu_arch ==9.0.10"])
                     .requirements()
-                    .to_vec()
-            )
+                    .to_vec(),
+            })
         );
 
         let minimum = required_platform(Subdir::Linux64, &["__amdgpu"]);
@@ -1195,7 +1216,11 @@ packages: []
         match verdict {
             RunPlatformVerdict::BelowMinimum(unmet) => {
                 assert_eq!(
-                    unmet.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                    unmet
+                        .excluded
+                        .iter()
+                        .map(ToString::to_string)
+                        .collect::<Vec<_>>(),
                     vec!["__glibc >=2.17"]
                 );
             }
@@ -1208,10 +1233,26 @@ packages: []
         let name = "__test_detector_capability";
         let resolved = platform_data(Subdir::Linux64, vec![gvp(name, "4")]);
         let minimum = required_platform(Subdir::Linux64, &["__test_detector_capability >=3"]);
-        for capabilities in [vec![], vec![gvp(name, "2")]] {
+        let requirements = minimum.requirements().to_vec();
+        for (capabilities, unmet) in [
+            (
+                vec![],
+                UnmetVirtualPackages {
+                    missing: requirements.clone(),
+                    excluded: Vec::new(),
+                },
+            ),
+            (
+                vec![gvp(name, "2")],
+                UnmetVirtualPackages {
+                    missing: Vec::new(),
+                    excluded: requirements,
+                },
+            ),
+        ] {
             assert_eq!(
                 classify_run_platform(&[Subdir::Linux64], &capabilities, &resolved, &minimum),
-                RunPlatformVerdict::BelowMinimum(minimum.requirements().to_vec()),
+                RunPlatformVerdict::BelowMinimum(unmet),
             );
         }
         for version in ["3", "4"] {
@@ -1227,6 +1268,31 @@ packages: []
         }
     }
 
+    fn missing(specs: &[MatchSpec]) -> UnmetVirtualPackages<MatchSpec> {
+        UnmetVirtualPackages {
+            missing: specs.to_vec(),
+            excluded: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn run_platform_refusal_for_an_excluded_value_omits_overrides() {
+        let error = RunPlatformUnsupportedError {
+            environment: EnvironmentName::Default,
+            platform: PixiPlatformName::from(Subdir::Linux64),
+            subdir: Subdir::Linux64,
+            failure: RunPlatformFailure::UnmetRequirements(UnmetVirtualPackages {
+                missing: required_platform(Subdir::Linux64, &["__glibc >=2.28"])
+                    .requirements()
+                    .to_vec(),
+                excluded: required_platform(Subdir::Linux64, &["__cuda >=12"])
+                    .requirements()
+                    .to_vec(),
+            }),
+        };
+        insta::assert_snapshot!(error.help().unwrap(), @"The installed packages require virtual packages this platform does not provide: [__glibc >=2.28]. This platform provides virtual packages at values the installed packages exclude: [__cuda >=12]. Reinstall for this machine with 'pixi install', or select a compatible platform with '--platform'.");
+    }
+
     #[test]
     fn run_platform_refusal_suggests_overrides_from_the_requirements() {
         let spec = |raw: &str| {
@@ -1236,11 +1302,11 @@ packages: []
             environment: EnvironmentName::Default,
             platform: PixiPlatformName::from(Subdir::Linux64),
             subdir: Subdir::Linux64,
-            failure: RunPlatformFailure::UnmetRequirements(vec![
+            failure: RunPlatformFailure::UnmetRequirements(missing(&[
                 spec("__glibc >=2.28"),
                 spec("__cuda >=12"),
                 spec("__unix"),
-            ]),
+            ])),
         };
         let help = error
             .help()
@@ -1267,10 +1333,11 @@ packages: []
             environment: EnvironmentName::Default,
             platform: PixiPlatformName::from(Subdir::Linux64),
             subdir: Subdir::Linux64,
-            failure: RunPlatformFailure::UnmetRequirements(vec![
-                MatchSpec::from_str("__unix", rattler_conda_types::ParseStrictness::Lenient)
-                    .unwrap(),
-            ]),
+            failure: RunPlatformFailure::UnmetRequirements(missing(&[MatchSpec::from_str(
+                "__unix",
+                rattler_conda_types::ParseStrictness::Lenient,
+            )
+            .unwrap()])),
         };
         let help = error
             .help()
@@ -1305,10 +1372,11 @@ packages: []
                 environment: EnvironmentName::Default,
                 platform: PixiPlatformName::from(Subdir::current().unwrap_or(Subdir::NoArch)),
                 subdir: Subdir::current().unwrap_or(Subdir::NoArch),
-                failure: RunPlatformFailure::UnmetRequirements(vec![
-                    MatchSpec::from_str(name, rattler_conda_types::ParseStrictness::Lenient)
-                        .unwrap(),
-                ]),
+                failure: RunPlatformFailure::UnmetRequirements(missing(&[MatchSpec::from_str(
+                    name,
+                    rattler_conda_types::ParseStrictness::Lenient,
+                )
+                .unwrap()])),
             };
             let help = error
                 .help()

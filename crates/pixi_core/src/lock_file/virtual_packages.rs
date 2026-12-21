@@ -4,7 +4,8 @@ use fancy_display::FancyDisplay;
 use itertools::Itertools;
 use miette::Diagnostic;
 use pixi_manifest::{
-    EnvironmentName, PixiPlatform, PixiPlatformName, platform::solver_virtual_packages,
+    EnvironmentName, PixiPlatform, PixiPlatformName,
+    platform::{format_virtual_package, solver_virtual_packages},
 };
 use pypi_modifiers::pypi_tags::{PyPITagError, get_tags_from_machine, is_python_record};
 use rattler_conda_types::ParseMatchSpecError;
@@ -16,12 +17,26 @@ use std::str::FromStr;
 use thiserror::Error;
 use uv_distribution_filename::WheelFilename;
 
+/// Remedy when this machine provides an excluded value. These errors only
+/// carry help where Pixi reuses an installed platform, so reinstalling may
+/// select another declared platform before anything needs declaring.
+const REINSTALL_OR_AUTO_DETECT_HINT: &str = "Reinstall with 'pixi install' to select a \
+    declared platform that fits this machine. If none fits, declare one with \
+    `pixi workspace platform add --auto-detect` so that the lock file is solved for it.";
+
+/// Remedy when this machine lacks a virtual package, see
+/// [`REINSTALL_OR_AUTO_DETECT_HINT`].
+const REINSTALL_HINT: &str =
+    "Reinstall with 'pixi install' to select a declared platform that fits this machine";
+
+/// The machine does not meet a virtual package that a locked package depends
+/// on: it lacks it, or provides an excluded value.
 #[derive(Debug, Error, Diagnostic)]
 #[error("{msg}")]
 pub struct VirtualPackageNotFoundError {
     msg: String,
     #[help]
-    help: Option<String>,
+    help: String,
 }
 
 impl VirtualPackageNotFoundError {
@@ -31,48 +46,74 @@ impl VirtualPackageNotFoundError {
         system_virtual_packages: &[GenericVirtualPackage],
         target: Subdir,
     ) -> Self {
-        let help = spec_override_hint(required_package, target).map(|hint| {
-            format!(
-                " You can mock the virtual package by overriding the environment variable, e.g.: '`{hint}`'"
-            )
-        });
+        match provided_by(system_virtual_packages, required_package) {
+            Some(provided) => Self {
+                msg: format!(
+                    "this machine provides '{}', which the locked requirement '{required_package}' excludes",
+                    format_virtual_package(provided),
+                ),
+                help: REINSTALL_OR_AUTO_DETECT_HINT.to_string(),
+            },
+            None => Self {
+                msg: format!("this machine does not provide '{required_package}'"),
+                help: match spec_override_hint(required_package, target) {
+                    Some(hint) => {
+                        format!("{REINSTALL_HINT}, or mock it via the environment, e.g. `{hint}`.")
+                    }
+                    None => format!("{REINSTALL_HINT}."),
+                },
+            },
+        }
+    }
+}
 
-        let msg = format!(
-            "Virtual package '{}' does not match any of the available virtual packages on your machine: [{}]",
-            required_package,
-            system_virtual_packages
-                .iter()
-                .map(pixi_manifest::platform::format_virtual_package)
-                .join(", "),
-        );
-        VirtualPackageNotFoundError { msg, help }
+/// The machine provides a virtual package at a value that a locked package's
+/// `constrains` excludes.
+#[derive(Debug, Error, Diagnostic)]
+#[error("this machine provides '{provided}', which the locked constraint '{constraint}' excludes")]
+#[diagnostic(help("{}", REINSTALL_OR_AUTO_DETECT_HINT))]
+pub struct VirtualPackageConstraintError {
+    constraint: String,
+    provided: String,
+}
+
+impl VirtualPackageConstraintError {
+    pub fn new(constraint: &MatchSpec, provided: &GenericVirtualPackage) -> Self {
+        Self {
+            constraint: constraint.to_string(),
+            provided: format_virtual_package(provided),
+        }
     }
 }
 
 #[derive(Debug, Error, Diagnostic)]
-#[error("Failed to validate that machine meets the requirements of the environment")]
+#[error("failed to validate that this machine meets the requirements of the environment")]
 pub enum MachineValidationError {
     #[error(transparent)]
     #[diagnostic(transparent)]
     VirtualPackageNotFound(#[from] VirtualPackageNotFoundError),
 
-    #[error("Couldn't get the virtual packages from the system")]
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    VirtualPackageConstraint(#[from] VirtualPackageConstraintError),
+
+    #[error("couldn't get the virtual packages of this machine")]
     VirtualPackageDetectionError(#[from] HostUndetected),
 
     #[error(transparent)]
     RepodataConversionError(#[from] ConversionError),
 
-    #[error("Couldn't parse dependencies")]
+    #[error("couldn't parse dependencies")]
     DependencyParsingError(#[from] ParseMatchSpecError),
 
-    #[error("Can't find environment: {0}")]
+    #[error("can't find environment '{0}'")]
     EnvironmentNotFound(String),
 
     #[error(transparent)]
     #[diagnostic(transparent)]
     PyPITagError(#[from] PyPITagError),
 
-    #[error("Wheel: {0} doesn't match this systems virtual capabilities for tags: {1}")]
+    #[error("wheel '{0}' doesn't match the tags this machine supports: {1}")]
     WheelTagsMismatch(String, String),
 
     #[error("no python record found in the lock file for platform: {0}")]
@@ -87,6 +128,66 @@ pub struct VirtualPackageRequirements {
     pub depends: Vec<MatchSpec>,
     /// Applies only when the host provides the virtual package.
     pub constrains: Vec<MatchSpec>,
+}
+
+impl VirtualPackageRequirements {
+    /// The requirements that `system` does not satisfy.
+    pub(crate) fn unmet(
+        &self,
+        system: &[GenericVirtualPackage],
+    ) -> UnmetVirtualPackages<MatchSpec> {
+        let mut unmet =
+            UnmetVirtualPackages::partition(unmet_requirements(&self.depends, system), |spec| {
+                provided_by(system, spec).is_some()
+            });
+        // A constraint only binds a virtual package the machine provides.
+        unmet
+            .excluded
+            .extend(unmet_constrains(&self.constrains, system));
+        unmet
+    }
+}
+
+/// Virtual packages a machine fails to meet, split by whether it provides them.
+/// The split decides the remedy.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnmetVirtualPackages<T> {
+    /// The machine does not provide the virtual package, e.g. a CI runner
+    /// without a GPU: a `CONDA_OVERRIDE_*` variable can mock it.
+    pub missing: Vec<T>,
+    /// The machine provides the virtual package at an excluded value. Mocking
+    /// another value would misdescribe the machine, so the remedy is to solve
+    /// for it instead.
+    pub excluded: Vec<T>,
+}
+
+impl<T> Default for UnmetVirtualPackages<T> {
+    fn default() -> Self {
+        Self {
+            missing: Vec::new(),
+            excluded: Vec::new(),
+        }
+    }
+}
+
+impl<T> UnmetVirtualPackages<T> {
+    /// Splits `unmet` by whether the machine `provides` each one.
+    pub(crate) fn partition(
+        unmet: impl IntoIterator<Item = T>,
+        provides: impl Fn(&T) -> bool,
+    ) -> Self {
+        let (excluded, missing) = unmet.into_iter().partition(|item| provides(item));
+        Self { missing, excluded }
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.missing.is_empty() && self.excluded.is_empty()
+    }
+
+    /// The missing ones, then the excluded ones.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &T> {
+        self.missing.iter().chain(&self.excluded)
+    }
 }
 
 /// Get the required virtual packages from dependency strings.
@@ -130,6 +231,17 @@ pub(crate) fn unmet_constrains(
         })
         .cloned()
         .collect()
+}
+
+/// The virtual package `system` provides under the name `spec` matches, at any
+/// value.
+pub(crate) fn provided_by<'a>(
+    system: &'a [GenericVirtualPackage],
+    spec: &MatchSpec,
+) -> Option<&'a GenericVirtualPackage> {
+    system
+        .iter()
+        .find(|provided| spec.name.matches(&provided.name))
 }
 
 fn is_checked_virtual_package(spec: &MatchSpec) -> bool {
@@ -346,10 +458,6 @@ pub(crate) fn validate_system_meets_environment_requirements(
     // Check if all the required virtual conda packages match the system virtual packages.
     if let Some(unmet) = unmet_requirements(&required_virtual_packages, &system_capabilities)
         .into_iter()
-        .chain(unmet_constrains(
-            &constrained_virtual_packages,
-            &system_capabilities,
-        ))
         .next()
     {
         return Err(VirtualPackageNotFoundError::new(
@@ -358,6 +466,14 @@ pub(crate) fn validate_system_meets_environment_requirements(
             platform.subdir(),
         )
         .into());
+    }
+    // A violated constraint always names a virtual package the machine provides.
+    if let Some(constraint) = unmet_constrains(&constrained_virtual_packages, &system_capabilities)
+        .into_iter()
+        .next()
+        && let Some(provided) = provided_by(&system_capabilities, &constraint)
+    {
+        return Err(VirtualPackageConstraintError::new(&constraint, provided).into());
     }
 
     // Check if the wheel tags match the system virtual packages if there are any
@@ -999,6 +1115,22 @@ packages:
     }
 
     #[test]
+    fn violated_constraint_suggests_solving_for_this_machine() {
+        let constraint = MatchSpec::from_str("__cuda >=12.8", ParseStrictness::Strict).unwrap();
+        let cuda = GenericVirtualPackage {
+            name: "__cuda".parse().unwrap(),
+            version: "11.6".parse().unwrap(),
+            build_string: BuildString::new_unchecked("0"),
+        };
+        let error = VirtualPackageConstraintError::new(&constraint, &cuda);
+        assert_snapshot!(format_diagnostic(&error), @r"
+          × this machine provides '__cuda=11.6', which the locked constraint '__cuda >=12.8' excludes
+          help: Reinstall with 'pixi install' to select a declared platform that fits this machine. If none fits, declare one with `pixi workspace platform add --auto-detect` so that the lock file is solved
+                for it.
+        ");
+    }
+
+    #[test]
     fn constraints_match_builds_and_versions_but_exclude_archspec() {
         let specs = required_virtual_package_specs(&[
             "__cuda >=12 real",
@@ -1270,7 +1402,7 @@ packages:
             VirtualPackageNotFoundError::new(&spec, &system_virtual_packages, Subdir::Linux64);
 
         assert_snapshot!(format!(
-            "With override:\n{}\nWithout override:\n{}",
+            "Provided at an excluded version:\n{}\nMissing, without an override:\n{}",
             format_diagnostic(&error1),
             format_diagnostic(&error2)
         ));
@@ -1304,7 +1436,7 @@ packages:
                 &system_virtual_packages,
                 target,
             );
-            assert!(error.help.unwrap().contains(msg));
+            assert!(error.help.contains(msg), "{}", error.help);
         }
 
         // The same `__osx` requirement on a linux target suggests nothing:
@@ -1314,7 +1446,7 @@ packages:
             &system_virtual_packages,
             Subdir::Linux64,
         );
-        assert!(error.help.is_none(), "{:?}", error.help);
+        assert!(!error.help.contains("CONDA_OVERRIDE"), "{}", error.help);
     }
 
     #[test]
