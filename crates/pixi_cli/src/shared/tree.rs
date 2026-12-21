@@ -46,20 +46,21 @@ pub struct DirectRequirement {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "dependency_type", rename_all = "lowercase")]
 pub enum DependencyType {
+    /// A standard conda dependency, from e.g. `[dependencies]`.
     Conda,
+    /// A dependency from a Pypi package source, e.g. `[pypi-dependencies]`.
     Pypi,
     /// A dependency of the source package of a `[dev]` entry.
-    Dev {
-        source: String,
-    },
+    Dev { source: String },
 }
 
 /// Whether the text output names the feature of each request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeatureLabels {
+    /// Show it by default.
     Show,
-    /// Leave the feature out, because the workspace has only the default
-    /// feature.
+    /// Leave the feature out,
+    /// because the workspace has only the default feature.
     Hide,
 }
 
