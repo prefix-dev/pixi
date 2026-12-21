@@ -29,7 +29,7 @@ const GAP: &str = "  ";
 /// result line.
 const FAILURE_MARKER: &str = "✘";
 /// Explains EPSS percentiles, linked from the policy line.
-const EPSS_PERCENTILE_URL: &str = "https://www.first.org/epss/articles/prob_percentile_bins";
+const EPSS_PERCENTILE_URL: &str = "https://pixi.sh/latest/security/#reading-the-report";
 
 /// How the report is laid out.
 #[derive(Debug, Clone)]

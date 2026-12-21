@@ -297,8 +297,10 @@ Diagnostics and progress go to stderr; on GitHub Actions, findings are also prin
 
 ### Reading the report
 
+The report starts with the audited lock file and the policy, and ends with the suggested commands and the result.
 Each entry is one vulnerability: a CVE, or an advisory ID when no CVE exists.
 A CVE that affects several packages, environments, or platforms appears once, with its affected packages and their locked versions.
+Vulnerabilities that fail the policy are marked with `✘`.
 
 EPSS percentile
 :   The [EPSS](https://www.first.org/epss/) (Exploit Prediction Scoring System) percentile ranks the predicted probability that a CVE is exploited in the next 30 days among all CVEs that EPSS scores.
