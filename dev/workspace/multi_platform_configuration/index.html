@@ -9752,9 +9752,9 @@ A future resolution can also select packages with different requirements.</p>
   <code>pixi workspace platform add &lt;NAME&gt;=&lt;PLATFORM&gt; [--cuda 12.0] [--cuda-arch 8.6] [--amdgpu] [--amdgpu-arch gfx90a] [--glibc 2.28] ...</code>
   defines a named platform or fully replaces its existing definition, keeping its position.
   An identical definition of the same name is a no-op;
-  an otherwise identical definition already declared under another name is rejected.
+  an otherwise identical definition already declared under another name is accepted.
   Replacement drops omitted virtual packages rather than merging them; use <code>pixi workspace platform edit</code> to merge changes.
-  Virtual-package arguments require <code>&lt;NAME&gt;=&lt;PLATFORM&gt;</code> or <code>--auto-detect</code>, not a bare reference.
+  Adding a platform with virtual packages or using <code>--auto-detect</code> without a name will synthesize the name based on the <code>subdir</code> and the virtual packages. For example <code>linux-64 --cuda 12.1</code> will be named <code>linux-64-cuda-12-1</code>. The synthesized name is only relevant when calling commands in the CLI; it isn't written into the TOML file.
   <code>--cuda-arch</code> requires <code>--cuda</code> and serializes as <code>cuda = { driver, arch }</code>.
   <code>--amdgpu-arch</code> also declares <code>__amdgpu</code> and serializes as <code>amdgpu = "gfx90a"</code>.
   Other virtual packages use <code>__name[=version[=build_string]]</code> positionals, for example <code>__site_service=2=h1</code>.</li>
