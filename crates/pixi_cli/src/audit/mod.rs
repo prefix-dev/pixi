@@ -489,6 +489,10 @@ impl Output<'_> {
                     report,
                     policy,
                     &human::Options {
+                        lock_file: self.lock_file_path.file_name().map_or_else(
+                            || self.lock_file_path.display().to_string(),
+                            |name| name.to_string_lossy().into_owned(),
+                        ),
                         width: terminal
                             .size_checked()
                             .map_or(80, |(_, columns)| usize::from(columns)),
