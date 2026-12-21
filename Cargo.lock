@@ -7014,6 +7014,7 @@ dependencies = [
  "rattler_solve",
  "rattler_virtual_package_detectors",
  "rattler_virtual_packages",
+ "regex",
  "rstest",
  "serde",
  "serde_ignored",

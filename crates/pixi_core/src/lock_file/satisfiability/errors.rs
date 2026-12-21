@@ -14,7 +14,7 @@ use pixi_record::{
 };
 use pixi_uv_conversions::AsPep508Error;
 use rattler_conda_types::{MatchSpec, PackageName, ParseChannelError, ParseMatchSpecError};
-use rattler_lock::{PackageHashes, PypiIndexes};
+use rattler_lock::{FindLinksUrlOrPath, PackageHashes, PypiIndexes};
 use rattler_solve::TimestampExclusionReason;
 use thiserror::Error;
 use url::Url;
@@ -32,7 +32,7 @@ pub enum EnvironmentUnsat {
     #[error("channels were extended with additional lower-priority channels")]
     ChannelsExtended,
 
-    #[error("platform(s) '{platforms}' present in the lock file but not in the environment", platforms = .0.iter().map(|p| p.as_str()).join(", ")
+    #[error("platform(s) '{platforms}' present in the lock file but not in the environment", platforms = .0.iter().map(|p| p.as_str()).sorted().join(", ")
     )]
     AdditionalPlatformsInLockFile(HashSet<PixiPlatformName>),
 
@@ -136,6 +136,15 @@ fn fmt_channel_priority(priority: rattler_solve::ChannelPriority) -> &'static st
         rattler_solve::ChannelPriority::Disabled => "disabled",
         rattler_solve::ChannelPriority::VersionFirst => "version-first",
     }
+}
+
+fn fmt_indexes(indexes: &PypiIndexes) -> String {
+    let find_links = indexes.find_links.iter().map(|link| match link {
+        FindLinksUrlOrPath::Path(path) => path.display().to_string(),
+        FindLinksUrlOrPath::Url(url) => url.to_string(),
+    });
+    let urls = indexes.indexes.iter().map(Url::to_string);
+    urls.chain(find_links).join(", ")
 }
 
 fn fmt_solve_strategy(strategy: rattler_solve::SolveStrategy) -> &'static str {
@@ -286,16 +295,12 @@ impl Display for IndexesMismatch {
         if let Some(previous) = &self.previous {
             write!(
                 f,
-                "the indexes used to previously solve to lock file do not match the environments indexes.\n \
-                Expected: {expected:#?}\n Found: {found:#?}",
-                expected = previous,
-                found = self.current
+                "the indexes used to solve the lock file do not match the environment's indexes (locked: {}, current: {})",
+                fmt_indexes(previous),
+                fmt_indexes(&self.current)
             )
         } else {
-            write!(
-                f,
-                "the indexes used to previously solve to lock file are missing"
-            )
+            write!(f, "the indexes used to solve the lock file are missing")
         }
     }
 }

@@ -72,7 +72,7 @@ including the following:
 You may want to have more control over the interplay between the manifest, the lock file, and the created environment. There are additional command line options to help with this:
 
 - `--frozen`: use the lock file without checking whether it is up to date with the [manifest file](../reference/pixi_manifest.md), and do not update it. It can also be controlled by the `PIXI_FROZEN` environment variable (example: `PIXI_FROZEN=true`).
-- `--locked`: check that `pixi.lock` is up to date with the [manifest file](../reference/pixi_manifest.md), and fail rather than update it if not. It can also be controlled by the `PIXI_LOCKED` environment variable (example: `PIXI_LOCKED=true`). Conflicts with `--frozen`.
+- `--locked`: check that `pixi.lock` is up to date with the [manifest file](../reference/pixi_manifest.md), and fail rather than update it if not, showing one reason (use `-v` to see all). It can also be controlled by the `PIXI_LOCKED` environment variable (example: `PIXI_LOCKED=true`). Conflicts with `--frozen`.
 - `--no-install`: don't modify the environment, only modify the lock file. It can also be controlled by the `PIXI_NO_INSTALL` environment variable (example: `PIXI_NO_INSTALL=true`).
 
 Neither `--locked` nor `--frozen` alone bypass host compatibility validation.
