@@ -175,15 +175,14 @@ __wrap__() {
         esac
         if [ "$CURL_ERR" -ne 0 ]; then
             echo "warn: curl failed with ${CURL_FAILURE_CONTEXT} ${CURL_ERR} when downloading '$(mask_credentials "$DOWNLOAD_URL")'; falling back to wget" >&2
-            rm -f "$TEMP_FILE"
+            : > "$TEMP_FILE"
         fi
     fi
 
     if $HAVE_WGET; then
-        # GNU wget supports retry/timeout options; BusyBox wget does not
+        # GNU wget supports retry/timeout and netrc options; BusyBox wget does not
         HAVE_GNU_WGET=false
-        WGET_VERSION="$(LC_ALL=C wget --version 2>&1 || true)"
-        case "$WGET_VERSION" in
+        case "$(LC_ALL=C wget --version 2>&1 || true)" in
         *"GNU Wget"*) HAVE_GNU_WGET=true ;;
         esac
         if $HAVE_GNU_WGET; then
@@ -200,16 +199,12 @@ __wrap__() {
         else
             WGET_OPTIONS=""
         fi
-        if [ -n "${NETRC:-}" ]; then
-            if $HAVE_GNU_WGET; then
+        if $HAVE_GNU_WGET; then
+            if [ -n "${NETRC:-}" ]; then
                 WGET_OPTIONS="$WGET_OPTIONS --netrc-file=$NETRC"
-            fi
-        elif [ -f "$HOME/.netrc" ]; then
-            if $HAVE_GNU_WGET; then
+            elif [ -f "$HOME/.netrc" ]; then
                 WGET_OPTIONS="$WGET_OPTIONS --netrc"
             fi
-        fi
-        if $HAVE_GNU_WGET; then
             WGET_OPTIONS="$WGET_OPTIONS --tries=5 --timeout=60 --waitretry=5 --retry-connrefused"
         fi
         WGET_ERR=0
