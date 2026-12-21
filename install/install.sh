@@ -128,9 +128,19 @@ __wrap__() {
         WGET_OPTIONS="$WGET_OPTIONS --netrc"
     fi
 
+    # Harden transfer robustness
+    CURL_OPTIONS="$CURL_OPTIONS --connect-timeout 30 --retry 5 --retry-delay 5 --retry-max-time 120 --speed-limit 1024 --speed-time 60"
+    # Newer retry options, only if this curl knows them
+    for opt in --retry-connrefused --retry-all-errors; do
+        if $HAVE_CURL && curl "$opt" --version >/dev/null 2>&1; then
+            CURL_OPTIONS="$CURL_OPTIONS $opt"
+        fi
+    done
+
     if $HAVE_CURL; then
         CURL_ERR=0
-        HTTP_CODE="$(curl -SL --retry 5 --retry-delay 5 $CURL_OPTIONS "$DOWNLOAD_URL" --output "$TEMP_FILE" --write-out "%{http_code}")" || CURL_ERR=$?
+        # shellcheck disable=SC2086 # options are intentionally word-split
+        HTTP_CODE="$(curl -SL $CURL_OPTIONS "$DOWNLOAD_URL" --output "$TEMP_FILE" --write-out "%{http_code}")" || CURL_ERR=$?
         case "$CURL_ERR" in
         35 | 53 | 54 | 59 | 66 | 77)
             if ! $HAVE_WGET; then
