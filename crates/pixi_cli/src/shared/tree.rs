@@ -54,13 +54,30 @@ pub enum RequirementKind {
     },
 }
 
-impl std::fmt::Display for DirectRequirement {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "[feature: '{}']", self.feature)?;
-        match &self.kind {
-            RequirementKind::Run => Ok(()),
-            RequirementKind::Pypi => write!(f, " (pypi)"),
-            RequirementKind::Dev { source } => write!(f, " (dev: {source})"),
+/// Whether the text output names the feature of each request.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FeatureLabels {
+    Show,
+    /// Leave the feature out, because the workspace has only the default
+    /// feature.
+    Hide,
+}
+
+impl DirectRequirement {
+    /// The text of the request line, or `None` if there is nothing to say.
+    fn label(&self, feature_labels: FeatureLabels) -> Option<String> {
+        let feature = match feature_labels {
+            FeatureLabels::Show => Some(format!("[feature: '{}']", self.feature)),
+            FeatureLabels::Hide => None,
+        };
+        let table = match &self.kind {
+            RequirementKind::Run => None,
+            RequirementKind::Pypi => Some("(pypi)".to_string()),
+            RequirementKind::Dev { source } => Some(format!("(dev: {source})")),
+        };
+        match (feature, table) {
+            (Some(feature), Some(table)) => Some(format!("{feature} {table}")),
+            (label, None) | (None, label) => label,
         }
     }
 }
@@ -188,6 +205,7 @@ pub fn print_requested_tree(
     regex: Option<&str>,
     invert: bool,
     json: bool,
+    feature_labels: FeatureLabels,
 ) -> Result<(), TreeError> {
     let tree = match regex {
         // clap only accepts `--invert` together with a regex.
@@ -203,7 +221,7 @@ pub fn print_requested_tree(
     if json {
         print_tree_json(&mut handle, &tree)
     } else {
-        print_tree(&mut handle, &tree)
+        print_tree(&mut handle, &tree, feature_labels)
     }
     .map_err(TreeError::Write)
 }
@@ -452,7 +470,11 @@ fn package_node(
 }
 
 /// Prints the tree with box-drawing characters.
-pub fn print_tree(handle: &mut impl Write, tree: &Tree) -> std::io::Result<()> {
+pub fn print_tree(
+    handle: &mut impl Write,
+    tree: &Tree,
+    feature_labels: FeatureLabels,
+) -> std::io::Result<()> {
     match tree {
         Tree::Dependencies {
             roots,
@@ -478,33 +500,38 @@ pub fn print_tree(handle: &mut impl Write, tree: &Tree) -> std::io::Result<()> {
                 } else {
                     UTF8_SYMBOLS.down
                 };
-                print_children(handle, &format!("{prefix} "), root, false)?;
+                print_children(handle, &format!("{prefix} "), root, None)?;
             }
         }
         Tree::Inverted { roots, .. } => {
             for root in roots {
                 print_node(handle, "\n", root, "", true)?;
-                print_children(handle, "", root, true)?;
+                print_children(handle, "", root, Some(feature_labels))?;
             }
         }
     }
     Ok(())
 }
 
-/// Prints the children of `node`. With `show_requests`, the features that
+/// Prints the children of `node`. With `feature_labels`, the features that
 /// request the node come first, each as the end of a branch, unless the node
 /// is deduplicated.
 fn print_children(
     handle: &mut impl Write,
     prefix: &str,
     node: &TreeNode,
-    show_requests: bool,
+    feature_labels: Option<FeatureLabels>,
 ) -> std::io::Result<()> {
-    // A deduplicated node was shown with its requests earlier.
-    let requests = if show_requests && !node.is_deduplicated {
-        node.requested_in.as_deref().unwrap_or_default()
-    } else {
-        &[]
+    let show_requests = feature_labels.is_some();
+    let requests: Vec<String> = match feature_labels {
+        // A deduplicated node was shown with its requests earlier.
+        Some(feature_labels) if !node.is_deduplicated => node
+            .requested_in
+            .iter()
+            .flatten()
+            .filter_map(|request| request.label(feature_labels))
+            .collect(),
+        _ => Vec::new(),
     };
     let children = node.children.nodes();
     let count = requests.len() + children.len();
@@ -538,7 +565,7 @@ fn print_children(
             handle,
             &format!("{prefix}{continuation} "),
             child,
-            show_requests,
+            feature_labels,
         )?;
     }
     Ok(())
@@ -727,10 +754,10 @@ mod tests {
         .unwrap()
     }
 
-    fn render_text(tree: &Tree) -> String {
+    fn render_text(tree: &Tree, feature_labels: FeatureLabels) -> String {
         console::set_colors_enabled(false);
         let mut text = Vec::new();
-        print_tree(&mut text, tree).unwrap();
+        print_tree(&mut text, tree, feature_labels).unwrap();
         String::from_utf8(text)
             .unwrap()
             .trim_start()
@@ -743,7 +770,7 @@ mod tests {
     fn render(tree: &Tree) -> String {
         console::set_colors_enabled(false);
         let mut text = Vec::new();
-        print_tree(&mut text, tree).unwrap();
+        print_tree(&mut text, tree, FeatureLabels::Show).unwrap();
         let mut json = Vec::new();
         print_tree_json(&mut json, tree).unwrap();
         format!(
@@ -804,7 +831,7 @@ mod tests {
     #[test]
     fn inverted_tree_climbs_past_direct_dependencies() {
         let tree = inverted("^c$");
-        insta::assert_snapshot!(render_text(&tree), @r"
+        insta::assert_snapshot!(render_text(&tree, FeatureLabels::Show), @r"
         c 1.0
         ├── [feature: 'default'] (dev: mypkg)
         ├── [feature: 'default'] (dev: otherpkg)
@@ -817,6 +844,24 @@ mod tests {
         │   └── a 1.0  (*)
         └── d 1.0
             └── [feature: 'default'] (pypi)
+        ");
+    }
+
+    /// Without feature labels, a conda request has no line, and the other
+    /// requests keep only their table.
+    #[test]
+    fn inverted_tree_without_feature_labels() {
+        let tree = inverted("^c$");
+        insta::assert_snapshot!(render_text(&tree, FeatureLabels::Hide), @r"
+        c 1.0
+        ├── (dev: mypkg)
+        ├── (dev: otherpkg)
+        ├── a 1.0
+        │   └── c 1.0  (*)
+        ├── b 1.0
+        │   └── a 1.0  (*)
+        └── d 1.0
+            └── (pypi)
         ");
     }
 

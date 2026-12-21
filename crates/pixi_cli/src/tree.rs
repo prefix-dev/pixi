@@ -2,8 +2,8 @@ use crate::cli_config::{
     LockFileUpdateConfig, NoInstallConfig, ScriptWorkspaceConfig, script_lock_file_usage,
 };
 use crate::shared::tree::{
-    Dependency, DirectRequirement, Package, PackageId, PackageSource, RequirementKind,
-    print_requested_tree,
+    Dependency, DirectRequirement, FeatureLabels, Package, PackageId, PackageSource,
+    RequirementKind, print_requested_tree,
 };
 use ahash::HashSet;
 use clap::Parser;
@@ -17,7 +17,9 @@ use pixi_core::lock_file::{
 };
 use pixi_core::workspace::Environment;
 use pixi_core::workspace::platform_selection::{PrefixPolicy, resolve_operational_platform};
-use pixi_manifest::{FeaturesExt, HasFeaturesIter, PixiPlatform, PixiPlatformName, SpecType};
+use pixi_manifest::{
+    FeaturesExt, HasFeaturesIter, HasWorkspaceManifest, PixiPlatform, PixiPlatformName, SpecType,
+};
 use pixi_pypi_spec::PixiPypiSpec;
 use pixi_uv_conversions::to_marker_environment;
 use pypi_modifiers::pypi_marker_env::determine_marker_environment;
@@ -151,12 +153,19 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         eprintln!("Installed for: {platform}");
     }
 
+    // With only the default feature, naming it says nothing.
+    let feature_labels = if (&workspace).workspace_manifest().features().len() == 1 {
+        FeatureLabels::Hide
+    } else {
+        FeatureLabels::Show
+    };
     print_requested_tree(
         &dep_map,
         &direct_deps,
         args.regex.as_deref(),
         args.invert,
         args.json,
+        feature_labels,
     )
     .map_err(miette::Report::new)
 }
@@ -668,7 +677,6 @@ mod tests {
         print_tree, print_tree_json,
     };
     use pixi_core::Workspace;
-    use pixi_manifest::HasWorkspaceManifest as _;
     use rattler_conda_types::Subdir;
     use rattler_lock::LockFile;
 
@@ -707,7 +715,12 @@ mod tests {
     fn render_pypi_tree(manifest: &std::path::Path, platform: Subdir) -> String {
         console::set_colors_enabled(false);
         let mut buf: Vec<u8> = Vec::new();
-        print_tree(&mut buf, &build_pypi_tree(manifest, platform)).unwrap();
+        print_tree(
+            &mut buf,
+            &build_pypi_tree(manifest, platform),
+            FeatureLabels::Show,
+        )
+        .unwrap();
         String::from_utf8(buf).unwrap()
     }
 
@@ -763,7 +776,7 @@ mod tests {
 
         console::set_colors_enabled(false);
         let mut buf: Vec<u8> = Vec::new();
-        print_tree(&mut buf, &tree).unwrap();
+        print_tree(&mut buf, &tree, FeatureLabels::Show).unwrap();
         String::from_utf8(buf)
             .unwrap()
             .trim_start()

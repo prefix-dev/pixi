@@ -1,6 +1,8 @@
 use crate::cli_interface::cli_global_context;
 use crate::global::GlobalCommandError;
-use crate::shared::tree::{Dependency, Package, PackageId, PackageSource, print_requested_tree};
+use crate::shared::tree::{
+    Dependency, FeatureLabels, Package, PackageId, PackageSource, print_requested_tree,
+};
 use ahash::HashSet;
 use clap::Parser;
 use console::Color;
@@ -103,6 +105,8 @@ pub async fn execute(args: Args) -> Result<(), GlobalCommandError> {
         args.regex.as_deref(),
         args.invert,
         args.json,
+        // Global environments don't track requests.
+        FeatureLabels::Show,
     )?;
     Ok(())
 }
