@@ -539,7 +539,7 @@ fn percentiles_are_red_only_when_they_fail_the_policy() {
 }
 
 #[test]
-fn only_an_unknown_fix_is_dimmed() {
+fn unknown_values_are_dimmed() {
     let opts = options(120);
     let policy = Policy::default();
     for (fixed_versions, expected) in [
@@ -558,6 +558,15 @@ fn only_an_unknown_fix_is_dimmed() {
             expected
         );
     }
+
+    let mut m = finding(conda("pkg"), "1", "CVE-1");
+    m.epss.clear();
+    let report = AuditReport {
+        matches: vec![m],
+        ..Default::default()
+    };
+    let row = Row::new(&report.vulnerabilities()[0], &policy, &opts);
+    assert_eq!(row.percentile.render(true, false), "\x1b[2mUnknown\x1b[0m");
 }
 
 #[test]
