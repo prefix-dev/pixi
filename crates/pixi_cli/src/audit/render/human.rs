@@ -638,7 +638,7 @@ pub(in crate::audit) fn render(report: &AuditReport, policy: &Policy, options: &
         .map(|vulnerability| Row::new(vulnerability, policy, options))
         .collect();
     if !rows.is_empty() {
-        let mut table_section = sections.len();
+        let table_section = sections.len();
         let marker_width = if rows.iter().any(|row| row.failing) {
             width(FAILURE_MARKER) + 1
         } else {
@@ -668,9 +668,6 @@ pub(in crate::audit) fn render(report: &AuditReport, policy: &Policy, options: &
             }
             None => {
                 sections.push(stacked(&rows, options));
-                // The count would read as part of the last entry.
-                table_section = sections.len();
-                sections.push(Vec::new());
             }
         }
 
@@ -697,7 +694,8 @@ pub(in crate::audit) fn render(report: &AuditReport, policy: &Policy, options: &
         } else {
             vec![Span::styled(found, dim)]
         };
-        sections[table_section].extend(paragraph(&spans, "", options));
+        // Its own paragraph below the table, before any details.
+        sections.insert(table_section + 1, paragraph(&spans, "", options));
     }
 
     sections.extend(actions(&active, policy, options));
