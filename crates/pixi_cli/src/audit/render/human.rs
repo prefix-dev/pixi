@@ -303,6 +303,9 @@ struct Widths {
     packages: usize,
     version: usize,
     fixed_in: usize,
+    /// Whether "Exploited in the wild" fits at the end of the line, after the
+    /// fix; otherwise it goes below the id.
+    exploited_at_end: bool,
 }
 
 impl Widths {
@@ -345,8 +348,6 @@ fn column_widths(rows: &[Row], available: usize) -> Option<Widths> {
         })
         .map(|span| span.width())
         .fold("Affected".len(), usize::max);
-    // "Exploited in the wild" goes below the id, across both columns, which
-    // are always wide enough for it.
     let mut percentile = max_width(
         rows.iter().map(|row| &row.percentile),
         "EPSS percentile".len(),
@@ -371,12 +372,18 @@ fn column_widths(rows: &[Row], available: usize) -> Option<Widths> {
         vulnerability = MIN_VULNERABILITY;
     }
     let packages = packages.min(available - fixed(vulnerability, percentile));
+    // Below the id, the label spans both of the vulnerability's columns, which
+    // are always wide enough for it.
+    let exploited_at_end =
+        fixed(vulnerability, percentile) + packages + GAP.len() + KNOWN_EXPLOITED_LABEL.len()
+            <= available;
     Some(Widths {
         vulnerability,
         percentile,
         packages,
         version,
         fixed_in,
+        exploited_at_end,
     })
 }
 
@@ -416,10 +423,11 @@ fn table(rows: &[Row], widths: Widths, options: &Options) -> Vec<String> {
             &[widths.vulnerability, widths.percentile],
             options,
         );
-        if let Some(label) = row.exploitation_label() {
+        let label = row.exploitation_label();
+        if let Some(label) = label.clone().filter(|_| !widths.exploited_at_end) {
             left.extend(grid_lines(&[vec![label]], &[widths.left()], options));
         }
-        let mut right = Vec::new();
+        let mut right: Vec<String> = Vec::new();
         for package in &row.packages {
             right.extend(grid_lines(
                 &[
@@ -433,6 +441,12 @@ fn table(rows: &[Row], widths: Widths, options: &Options) -> Vec<String> {
         }
         if let Some(note) = row.hidden_note() {
             right.extend(grid_lines(&[vec![note]], &[widths.packages], options));
+        }
+        if let (Some(label), Some(first)) =
+            (label.filter(|_| widths.exploited_at_end), right.first_mut())
+        {
+            first.push_str(GAP);
+            first.push_str(&options.line(&[label]));
         }
         let mut entry = join(left, right, widths.left());
         if marked {
