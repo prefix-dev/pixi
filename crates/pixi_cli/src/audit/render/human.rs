@@ -317,11 +317,11 @@ fn column_widths(rows: &[Row], available: usize) -> Option<Widths> {
     let entries = || rows.iter().flat_map(|row| &row.packages);
     let version = entries()
         .map(|entry| width(&entry.version))
-        .fold("Version".len(), usize::max)
+        .fold("Installed".len(), usize::max)
         .min(MAX_VERSION);
     let fixed_in = entries()
         .map(|entry| entry.fixed_in_cell().width())
-        .fold("Fixed in".len(), usize::max)
+        .fold("Fix".len(), usize::max)
         .min(MAX_VERSION);
     let mut vulnerability = rows
         .iter()
@@ -387,7 +387,7 @@ fn table(rows: &[Row], widths: Widths, options: &Options) -> Vec<String> {
             options,
         ),
         grid_lines(
-            &[bold("Affected"), bold("Version"), bold("Fixed in")],
+            &[bold("Affected"), bold("Installed"), bold("Fix")],
             &[widths.packages, widths.version, widths.fixed_in],
             options,
         ),
