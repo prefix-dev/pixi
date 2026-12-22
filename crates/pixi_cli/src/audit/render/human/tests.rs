@@ -526,6 +526,28 @@ fn percentiles_are_red_only_when_they_fail_the_policy() {
 }
 
 #[test]
+fn only_an_unknown_fix_is_dimmed() {
+    let opts = options(120);
+    let policy = Policy::default();
+    for (fixed_versions, expected) in [
+        (vec![], "\x1b[2mUnknown\x1b[0m"),
+        (vec!["2".to_owned()], "2"),
+    ] {
+        let mut m = finding(conda("pkg"), "1", "CVE-1");
+        m.fixed_versions = fixed_versions;
+        let report = AuditReport {
+            matches: vec![m],
+            ..Default::default()
+        };
+        let row = Row::new(&report.vulnerabilities()[0], &policy, &opts);
+        assert_eq!(
+            row.packages[0].fixed_in_cell().render(true, false),
+            expected
+        );
+    }
+}
+
+#[test]
 fn a_missing_feed_is_not_reported_as_passing() {
     let mut report = report();
     for m in report.matches.iter_mut().chain(&mut report.ignored) {

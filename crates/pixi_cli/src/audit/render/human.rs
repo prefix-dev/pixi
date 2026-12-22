@@ -87,7 +87,10 @@ impl PackageEntry {
     }
 
     fn fixed_in_cell(&self) -> Span {
-        Span::plain(self.fixed_in.as_deref().unwrap_or(NO_KNOWN_FIX))
+        match &self.fixed_in {
+            Some(version) => Span::plain(version.as_str()),
+            None => Span::styled(NO_KNOWN_FIX, Style::new().dim()),
+        }
     }
 
     /// The whole entry on one line, as in the stacked layout.
