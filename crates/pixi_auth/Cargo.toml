@@ -18,3 +18,6 @@ rustls = ["rattler_networking/rustls"]
 pixi_config = { workspace = true }
 rattler_networking = { workspace = true, features = ["system-integration"] }
 tracing = { workspace = true }
+
+[dev-dependencies]
+insta = { workspace = true }
