@@ -316,8 +316,8 @@ Order and preview
     Every failing vulnerability is shown. Other vulnerabilities fill the preview up to ten, and long package lists are collapsed.
     Hidden entries count toward the result like shown ones.
 
-Version and Fixed in
-:   Each affected package is listed with its locked version and the lowest fixed release newer than it, which is the fix on its own release branch.
+Installed and Fix
+:   Each affected package is listed with its installed version from the lock file and the lowest fixed release newer than it, which is the fix on its own release branch.
     Unknown: no newer fixed release is known in the package's own ecosystem; a fix may exist upstream or in another ecosystem, which pixi cannot install.
     A reported fix does not mean the manifest allows the upgrade.
 
