@@ -66,8 +66,11 @@ struct Row {
 }
 
 const KNOWN_EXPLOITED_LABEL: &str = "Exploited in the wild";
-/// Shown for a package without a newer fixed release in its own ecosystem.
-const NO_KNOWN_FIX: &str = "Unknown";
+/// Dimmed in place of a missing EPSS score, and of a missing fixed release
+/// newer than the locked version in the package's own ecosystem.
+fn unknown() -> Span {
+    Span::styled("Unknown", Style::new().dim())
+}
 
 /// One affected package of a vulnerability.
 struct PackageEntry {
@@ -89,7 +92,7 @@ impl PackageEntry {
     fn fixed_in_cell(&self) -> Span {
         match &self.fixed_in {
             Some(version) => Span::plain(version.as_str()),
-            None => Span::styled(NO_KNOWN_FIX, Style::new().dim()),
+            None => unknown(),
         }
     }
 
@@ -239,7 +242,7 @@ impl Row {
                 };
                 Span::styled(percentile_label(fraction, policy.fail_on_percentile), style)
             }
-            None => Span::plain("Unknown"),
+            None => unknown(),
         };
         Self {
             id,
