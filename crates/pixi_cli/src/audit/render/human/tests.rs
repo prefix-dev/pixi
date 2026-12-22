@@ -159,7 +159,7 @@ fn renders_one_row_per_vulnerability_at_80_columns() {
 
     Audit: Fails if exploited in the wild or EPSS percentile ≥ 90
 
-      Vulnerability              EPSS  Affected packages           Version  Fixed in
+      Vulnerability              EPSS  Affected                    Version  Fixed in
                            percentile
     ✘ CVE-2024-3094              99.9  xz                          5.6.0    5.6.2
       Exploited in the wild
@@ -195,7 +195,7 @@ fn wide_terminals_keep_headers_on_one_line() {
 
     Audit: Fails if exploited in the wild or EPSS percentile ≥ 90
 
-      Vulnerability        EPSS percentile  Affected packages                       Version  Fixed in
+      Vulnerability        EPSS percentile  Affected                                Version  Fixed in
     ✘ CVE-2024-3094                   99.9  xz                                      5.6.0    5.6.2
       Exploited in the wild
     ✘ CVE-2023-0464                   90.0  libssl-with-a-rather-long-package-name  1.1.1w   Unknown
@@ -571,8 +571,8 @@ fn passing_reports_have_no_failure_markers() {
 
     Audit: Fails if exploited in the wild or EPSS percentile ≥ 90
 
-    Vulnerability    EPSS percentile  Affected packages  Version  Fixed in
-    CVE-2023-45853              50.0  zlib               1.3      Unknown
+    Vulnerability    EPSS percentile  Affected  Version  Fixed in
+    CVE-2023-45853              50.0  zlib      1.3      Unknown
     1 vulnerability in 1 package
 
     Details:
