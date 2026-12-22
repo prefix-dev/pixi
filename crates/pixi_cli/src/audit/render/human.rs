@@ -338,7 +338,7 @@ fn column_widths(rows: &[Row], available: usize) -> Option<Widths> {
                 .chain(row.hidden_note())
         })
         .map(|span| span.width())
-        .fold("Affected packages".len(), usize::max);
+        .fold("Affected".len(), usize::max);
     // "Exploited in the wild" goes below the id, across both columns, which
     // are always wide enough for it.
     let mut percentile = max_width(
@@ -388,7 +388,7 @@ fn table(rows: &[Row], widths: Widths, options: &Options) -> Vec<String> {
             options,
         ),
         grid_lines(
-            &[bold("Affected packages"), bold("Version"), bold("Fixed in")],
+            &[bold("Affected"), bold("Version"), bold("Fixed in")],
             &[widths.packages, widths.version, widths.fixed_in],
             options,
         ),
