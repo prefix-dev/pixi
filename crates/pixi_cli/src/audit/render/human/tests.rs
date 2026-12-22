@@ -188,6 +188,18 @@ fn renders_one_row_per_vulnerability_at_80_columns() {
 }
 
 #[test]
+fn exploitation_is_at_the_end_of_the_line_when_it_fits() {
+    let text = rendered(&report(), &options(130));
+    let table: Vec<&str> = text.lines().skip(5).take(4).collect();
+    insta::assert_snapshot!(table.join("\n"), @"
+      Vulnerability        EPSS percentile  Affected                                Installed  Fix
+    ✘ CVE-2024-3094                   99.9  xz                                      5.6.0      5.6.2    Exploited in the wild
+    ✘ CVE-2023-0464                   90.0  libssl-with-a-rather-long-package-name  1.1.1w     Unknown
+                                            openssl (PyPI)                          3.0.8      Unknown
+    ");
+}
+
+#[test]
 fn wide_terminals_keep_headers_on_one_line() {
     insta::assert_snapshot!(rendered(&report(), &options(120)), @"
     pixi.lock: 8 packages audited, 1 not audited
