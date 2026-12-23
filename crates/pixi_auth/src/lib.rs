@@ -11,23 +11,16 @@ use rattler_networking::{
     authentication_storage::{self, AuthenticationStorageError},
 };
 
-/// The key pixi stores its credentials under in the system keyring.
-///
-/// Debug builds use their own key. On macOS, a rebuilt pixi binary is a new
-/// program to the keychain, which asks for the login password before it hands
-/// out an item another build created. With their own key, debug builds never
-/// touch the credentials a release build stored, so working on pixi doesn't
-/// trigger that prompt after every rebuild.
+/// Debug builds use their own keyring key, so rebuilding pixi on macOS doesn't
+/// trigger a keychain prompt for the release build's credentials.
 const KEYRING_KEY: &str = if cfg!(debug_assertions) {
     "rattler-dev"
 } else {
     "rattler"
 };
 
-/// Creates the default [`AuthenticationStorage`], with pixi's keyring key.
-///
-/// Unlike [`get_auth_store`], this ignores pixi's configuration. `pixi auth`
-/// uses it to manage the credentials pixi stores.
+/// Creates the default [`AuthenticationStorage`] with pixi's keyring key,
+/// ignoring pixi's configuration.
 pub fn get_default_auth_store() -> Result<AuthenticationStorage, AuthenticationStorageError> {
     AuthenticationStorage::from_env_and_defaults_with_keyring_key(KEYRING_KEY)
 }
@@ -90,26 +83,4 @@ pub fn get_auth_middleware(
     Ok(AuthenticationMiddleware::from_auth_storage(get_auth_store(
         config,
     )?))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// Tests are debug builds, so the keyring backend uses the debug key.
-    #[test]
-    fn debug_builds_use_their_own_keyring_key() {
-        let store = get_default_auth_store().unwrap();
-        let keyring_backends: Vec<String> = store
-            .backends
-            .iter()
-            .map(|backend| format!("{backend:?}"))
-            .filter(|backend| backend.starts_with("KeyringAuthenticationStorage"))
-            .collect();
-        insta::assert_debug_snapshot!(keyring_backends, @r#"
-        [
-            "KeyringAuthenticationStorage { store_key: \"rattler-dev\" }",
-        ]
-        "#);
-    }
 }

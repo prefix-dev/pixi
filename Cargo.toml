@@ -316,9 +316,7 @@ panic = "unwind"  # needed for backtraces
 codegen-units = 1  # better line info (slower build, clearer profiles)
 
 [patch.crates-io]
-# Pending conda/rattler change that lets pixi choose the keyring key of the
-# authentication storage. Every rattler crate is patched so only one copy of
-# each is built. Remove once the change is released.
+# Temporary until rattler releases the custom keyring key change.
 coalesced_map = { git = "https://github.com/haecker-felix/rattler", rev = "773ce069d704224409dbefed08245cb5ef7b503b" }
 file_url = { git = "https://github.com/haecker-felix/rattler", rev = "773ce069d704224409dbefed08245cb5ef7b503b" }
 path_resolver = { git = "https://github.com/haecker-felix/rattler", rev = "773ce069d704224409dbefed08245cb5ef7b503b" }

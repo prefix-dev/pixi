@@ -6499,7 +6499,6 @@ dependencies = [
 name = "pixi_auth"
 version = "0.1.0"
 dependencies = [
- "insta",
  "pixi_config",
  "rattler_networking",
  "tracing",
