@@ -9,6 +9,7 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
     "kind": "pypi",
     "is_explicit": true,
     "dev_sources": [],
+    "requested_in": [],
     "via_extras": [],
     "is_deduplicated": false,
     "dependencies": [
@@ -18,6 +19,7 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
         "kind": "pypi",
         "is_explicit": false,
         "dev_sources": [],
+        "requested_in": [],
         "via_extras": [],
         "is_deduplicated": false,
         "dependencies": []
@@ -28,6 +30,7 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
         "kind": "pypi",
         "is_explicit": false,
         "dev_sources": [],
+        "requested_in": [],
         "via_extras": [
           "color"
         ],
@@ -39,6 +42,7 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
             "kind": "pypi",
             "is_explicit": false,
             "dev_sources": [],
+            "requested_in": [],
             "via_extras": [],
             "is_deduplicated": false,
             "dependencies": [
@@ -48,6 +52,7 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
                 "kind": "pypi",
                 "is_explicit": false,
                 "dev_sources": [],
+                "requested_in": [],
                 "via_extras": [],
                 "is_deduplicated": false,
                 "dependencies": []
@@ -60,6 +65,7 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
             "kind": "pypi",
             "is_explicit": false,
             "dev_sources": [],
+            "requested_in": [],
             "via_extras": [],
             "is_deduplicated": false,
             "dependencies": []
@@ -72,6 +78,7 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
         "kind": "pypi",
         "is_explicit": false,
         "dev_sources": [],
+        "requested_in": [],
         "via_extras": [
           "cli"
         ],
