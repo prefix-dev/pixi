@@ -1,4 +1,13 @@
-{% set PYTHON="%PYTHON%" if build_platform == "windows" else "$PYTHON" -%}
+{% set BUILD_PYTHON="%BUILD_PREFIX%\\python.exe" if build_platform == "windows" else "$BUILD_PREFIX/bin/python" -%}
+{% set HOST_PYTHON="%PYTHON%" if build_platform == "windows" else "$PYTHON" -%}
+
+{% if build_with_host_python -%}
+{% set PYTHON=HOST_PYTHON -%}
+{% else -%}
+{% set PYTHON=BUILD_PYTHON -%}
+{% endif -%}
+
+{% set PREFIX="%PREFIX%" if build_platform == "windows" else "$PREFIX" -%}
 {%- set OPTIONS = ([verbosity_flag] if verbosity_flag else []) + [
     "--no-deps",
     "--no-build-isolation",
@@ -13,13 +22,20 @@
 {% endif -%}
 
 {% if installer == "uv" -%}
-uv pip install --python "{{ PYTHON }}" --reinstall {{ OPTIONS }} {{ manifest_root | quote_literal }}
-{% elif build_platform == "windows" -%}
-"{{ PYTHON }}" -m pip install --force-reinstall {{ OPTIONS }} {{ manifest_root | quote_literal }}
-{% else %}
-"{{ PYTHON }}" -m pip install --force-reinstall {{ OPTIONS }} {{ manifest_root | quote_literal }}
+uv pip install --python "{{ PYTHON }}" --prefix "{{ PREFIX }}" --reinstall {{ OPTIONS }} {{ manifest_root | quote_literal }}
+{% else -%}
+"{{ PYTHON }}" -m pip install --prefix "{{ PREFIX }}" --force-reinstall {{ OPTIONS }} {{ manifest_root | quote_literal }}
 {% endif -%}
 
 {% if build_platform == "windows" -%}
 if errorlevel 1 exit 1
-{% endif %}
+{% endif -%}
+
+{#- uv leaves its lock file in the prefix, where it would end up in the package. -#}
+{% if installer == "uv" -%}
+{% if build_platform == "windows" -%}
+if exist "{{ PREFIX }}\.lock" del /q "{{ PREFIX }}\.lock"
+{% else -%}
+rm -f "{{ PREFIX }}/.lock"
+{% endif -%}
+{% endif -%}

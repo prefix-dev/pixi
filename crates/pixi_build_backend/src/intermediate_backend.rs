@@ -293,7 +293,10 @@ where
                 &config,
                 self.source_dir.clone(),
                 params.host_platform,
-                Some(PythonParams { editable: false }),
+                Some(PythonParams {
+                    editable: false,
+                    cross_compiling: build_platform != params.host_platform,
+                }),
                 &variant_config.variants.keys().cloned().collect(),
                 params.channels,
                 self.cache_dir.clone(),
@@ -714,6 +717,7 @@ where
                 host_platform,
                 Some(PythonParams {
                     editable: params.editable.unwrap_or_default(),
+                    cross_compiling: build_platform != host_platform,
                 }),
                 &variants.keys().cloned().collect(),
                 params.channels,

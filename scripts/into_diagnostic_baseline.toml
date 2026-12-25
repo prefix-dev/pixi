@@ -2,7 +2,7 @@
 pixi_build_backend = 40
 pixi_build_cmake = 2
 pixi_build_mojo = 2
-pixi_build_python = 10
+pixi_build_python = 11
 pixi_build_r = 17
 pixi_build_rattler_build = 4
 pixi_build_ros = 2
