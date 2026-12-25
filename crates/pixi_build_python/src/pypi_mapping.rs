@@ -247,7 +247,8 @@ impl PyPiToCondaMapper {
     /// Convert PEP 440 version specifiers to conda VersionSpec.
     ///
     /// This handles common specifiers directly and transforms PEP 440-specific
-    /// syntax like `===` (arbitrary equality) to conda equivalents.
+    /// syntax like `==X.*` (prefix matching) and `===` (arbitrary equality)
+    /// to conda equivalents.
     fn convert_version_specifiers(
         specifiers: &pep508_rs::VersionOrUrl<pep508_rs::VerbatimUrl>,
     ) -> Result<Option<VersionSpec>, MappingError> {
@@ -261,18 +262,27 @@ impl PyPiToCondaMapper {
         }
 
         // Handle PEP 440-specific operators that conda doesn't understand
-        let spec_str = specs.to_string();
-        let converted = Self::convert_pep440_operators(&spec_str);
+        let converted = Self::convert_pep440_operators(specs);
 
         VersionSpec::from_str(&converted, ParseStrictness::Lenient)
             .map(Some)
-            .map_err(|e| MappingError::VersionConversionError(spec_str, e.to_string()))
+            .map_err(|e| MappingError::VersionConversionError(specs.to_string(), e.to_string()))
     }
 
     /// Convert PEP 440-specific operators to conda-compatible equivalents.
-    fn convert_pep440_operators(spec_str: &str) -> String {
-        // Handle === (arbitrary equality): ===1.0.0 becomes ==1.0.0
-        spec_str.replace("===", "==")
+    fn convert_pep440_operators(specs: &pep440_rs::VersionSpecifiers) -> String {
+        specs
+            .iter()
+            .map(|spec| match spec.operator() {
+                // PEP 440 `==X.*` is prefix matching; in conda `==X.*` drops the glob
+                // and becomes an exact match `==X`, so emit `X.*` instead.
+                pep440_rs::Operator::EqualStar => format!("{}.*", spec.version()),
+                // PEP 440 arbitrary equality `===X` maps to conda exact equality `==X`.
+                pep440_rs::Operator::ExactEqual => format!("=={}", spec.version()),
+                _ => spec.to_string(),
+            })
+            .collect::<Vec<_>>()
+            .join(",")
     }
 
     /// Create a marker environment for the given platform and Python version.
@@ -668,18 +678,46 @@ mod tests {
 
     #[test]
     fn test_convert_pep440_operators() {
-        assert_eq!(
-            PyPiToCondaMapper::convert_pep440_operators(">=1.0,<2.0"),
-            ">=1.0,<2.0"
-        );
-        assert_eq!(
-            PyPiToCondaMapper::convert_pep440_operators("===1.0.0"),
-            "==1.0.0"
-        );
-        assert_eq!(
-            PyPiToCondaMapper::convert_pep440_operators("~=1.4.2"),
-            "~=1.4.2"
-        );
+        let convert = |s: &str| {
+            let specs = pep440_rs::VersionSpecifiers::from_str(s).unwrap();
+            PyPiToCondaMapper::convert_pep440_operators(&specs)
+        };
+        assert_eq!(convert(">=1.0,<2.0"), ">=1.0,<2.0");
+        assert_eq!(convert("===1.0.0"), "==1.0.0");
+        assert_eq!(convert("~=1.4.2"), "~=1.4.2");
+        assert_eq!(convert("==1.*"), "1.*");
+        assert_eq!(convert("==2.4.*"), "2.4.*");
+        assert_eq!(convert("==1.*,!=1.2.*"), "1.*,!=1.2.*");
+        assert_eq!(convert("!=1.0.*"), "!=1.0.*");
+        assert_eq!(convert("==1.0"), "==1.0");
+    }
+
+    #[test]
+    fn test_convert_version_specifiers_equal_star_prefix_match() {
+        use rattler_conda_types::Version;
+
+        let req = pep508_rs::Requirement::<pep508_rs::VerbatimUrl>::from_str("boto3==1.*").unwrap();
+        let spec =
+            PyPiToCondaMapper::convert_version_specifiers(req.version_or_url.as_ref().unwrap())
+                .unwrap()
+                .unwrap();
+        assert_eq!(spec.to_string(), "1.*");
+        assert!(spec.matches(&Version::from_str("1.0.0").unwrap()));
+        assert!(spec.matches(&Version::from_str("1.42.0").unwrap()));
+        assert!(!spec.matches(&Version::from_str("2.0.0").unwrap()));
+        assert!(!spec.matches(&Version::from_str("0.9.0").unwrap()));
+
+        let compound =
+            pep508_rs::Requirement::<pep508_rs::VerbatimUrl>::from_str("boto3==1.*,!=1.2.*")
+                .unwrap();
+        let compound_spec = PyPiToCondaMapper::convert_version_specifiers(
+            compound.version_or_url.as_ref().unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+        assert!(compound_spec.matches(&Version::from_str("1.3.0").unwrap()));
+        assert!(!compound_spec.matches(&Version::from_str("1.2.5").unwrap()));
+        assert!(!compound_spec.matches(&Version::from_str("2.0.0").unwrap()));
     }
 
     #[test]
