@@ -6798,6 +6798,7 @@ dependencies = [
  "serde",
  "serde_json",
  "serde_with",
+ "similar 2.7.0",
  "strsim",
  "strum",
  "supports-hyperlinks",
