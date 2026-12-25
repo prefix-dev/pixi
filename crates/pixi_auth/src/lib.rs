@@ -11,6 +11,20 @@ use rattler_networking::{
     authentication_storage::{self, AuthenticationStorageError},
 };
 
+/// Debug builds use their own keyring key, so rebuilding pixi on macOS doesn't
+/// trigger a keychain prompt for the release build's credentials.
+const KEYRING_KEY: &str = if cfg!(debug_assertions) {
+    "rattler-dev"
+} else {
+    "rattler"
+};
+
+/// Creates the default [`AuthenticationStorage`] with pixi's keyring key,
+/// ignoring pixi's configuration.
+pub fn get_default_auth_store() -> Result<AuthenticationStorage, AuthenticationStorageError> {
+    AuthenticationStorage::from_env_and_defaults_with_keyring_key(KEYRING_KEY)
+}
+
 /// Creates an [`AuthenticationStorage`] configured according to pixi's settings.
 ///
 /// This respects:
@@ -30,7 +44,7 @@ use rattler_networking::{
 pub fn get_auth_store(
     config: &Config,
 ) -> Result<AuthenticationStorage, AuthenticationStorageError> {
-    let mut store = AuthenticationStorage::from_env_and_defaults()?;
+    let mut store = get_default_auth_store()?;
     if let Some(auth_file) = config.authentication_override_file() {
         tracing::info!("Loading authentication from file: {:?}", auth_file);
 

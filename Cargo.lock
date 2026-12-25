@@ -1773,8 +1773,7 @@ dependencies = [
 [[package]]
 name = "coalesced_map"
 version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7999d9182e4af02cb588d06d30c69bb0c2630ad34e93da34181fc0037fcc55b4"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "dashmap",
  "tokio",
@@ -3029,8 +3028,7 @@ checksum = "64cd1e32ddd350061ae6edb1b082d7c54915b5c672c389143b9a63403a109f24"
 [[package]]
 name = "file_url"
 version = "0.3.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ec49f140842acf886ff3e4fd47600ffdbb5f1b1ba70f6775880e688837a0b174"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "itertools 0.15.0",
  "percent-encoding",
@@ -5989,8 +5987,7 @@ checksum = "1e91099d4268b0e11973f036e885d652fb0b21fedcf69738c627f94db6a44f42"
 [[package]]
 name = "path_resolver"
 version = "0.2.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "79a5e814975ff5e6dc8dcebf46eeb352d69d110b46b36bb098ac46ed5da950aa"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "ahash",
  "fs-err",
@@ -8372,8 +8369,7 @@ dependencies = [
 [[package]]
 name = "rattler"
 version = "0.56.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2914d6ee7e70acb3fe958bf52166c427d4a0874c746e0ac78a8815b7f9b225a4"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "anyhow",
  "astral-reqwest-middleware",
@@ -8426,8 +8422,7 @@ dependencies = [
 [[package]]
 name = "rattler_boot_id"
 version = "0.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "12caab3f488c7539551b74d2f3802e7789504c874071e8804411ed00df8efba1"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "libc",
  "serde",
@@ -8709,8 +8704,7 @@ dependencies = [
 [[package]]
 name = "rattler_cache"
 version = "0.13.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "32e403f9cd49fb47ef27436daa3ebdcf3e4af91c2398ebe595014a384c30b9c6"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "anyhow",
  "astral-reqwest-middleware",
@@ -8743,8 +8737,7 @@ dependencies = [
 [[package]]
 name = "rattler_conda_types"
 version = "0.61.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cc171446ecf9af75f8071920111b7110f9d9de81b7bb5e57acbddce2f15c6836"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "ahash",
  "core-foundation 0.10.1",
@@ -8786,8 +8779,7 @@ dependencies = [
 [[package]]
 name = "rattler_conda_version"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "351072341169b136f5f6e3d3254073daa28b3a9cc684749539e63e321533b4c6"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "itertools 0.15.0",
  "nom 8.0.0",
@@ -8799,8 +8791,7 @@ dependencies = [
 [[package]]
 name = "rattler_config"
 version = "0.16.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e1ec58637c8e7ef4d43fccc42147412c268dcb6462c0e9d0819da89838939ce6"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "dirs 7.0.0",
  "fs-err",
@@ -8827,8 +8818,7 @@ dependencies = [
 [[package]]
 name = "rattler_digest"
 version = "2.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44b93cf312d8ce4590e034da050a87799f9d51ca8b7589ed048e41a94cfe3010"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "blake2",
  "digest 0.11.3",
@@ -8846,8 +8836,7 @@ dependencies = [
 [[package]]
 name = "rattler_environment_digest"
 version = "0.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4eb7df6642b83704eebd8da65f7cb768f136dabcfb7ca378ec1e65939425a65"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "hex",
  "rattler_conda_types",
@@ -8857,8 +8846,7 @@ dependencies = [
 [[package]]
 name = "rattler_git"
 version = "0.4.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0c6e9956cde618f2bff0e8ab10da7d63fe359e00ecb79db94f86daf702c7c65f"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "astral-reqwest-middleware",
  "dashmap",
@@ -8881,8 +8869,7 @@ dependencies = [
 [[package]]
 name = "rattler_index"
 version = "0.36.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e343f913de72658abcff84e162294acd612930f874066e153effae01cf454c5"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "ahash",
  "anyhow",
@@ -8921,8 +8908,7 @@ dependencies = [
 [[package]]
 name = "rattler_lock"
 version = "0.36.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "add4d73f4c7254e8414d0604df4e7f4d5f6d57bf4e60ab265d5f3d5f349edcd7"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "ahash",
  "file_url",
@@ -8950,8 +8936,7 @@ dependencies = [
 [[package]]
 name = "rattler_macros"
 version = "1.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28b3ff5660b908583f382d3cce4afb6377958950d422fd486c572c5c4fe50dd6"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "quote",
  "syn 3.0.10",
@@ -8960,8 +8945,7 @@ dependencies = [
 [[package]]
 name = "rattler_menuinst"
 version = "0.5.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "284ce6ba80d0f5154a1155091e8512ca53327018c1b1cabd29b691ff4abc8033"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "configparser",
  "dirs 7.0.0",
@@ -8991,8 +8975,7 @@ dependencies = [
 [[package]]
 name = "rattler_networking"
 version = "0.34.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "025489aaa59ef64b4aabbd5a5892043a027da427b28e22d9db70cd8727c78888"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "ambient-id",
  "apple-native-keyring-store",
@@ -9032,8 +9015,7 @@ dependencies = [
 [[package]]
 name = "rattler_package_streaming"
 version = "0.30.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5bd615c48e1cb2982a155b2e9c9ca90b1f6d4ebb05b4c5822014a142fcec7e20"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "astral-reqwest-middleware",
  "astral-tokio-tar",
@@ -9074,8 +9056,7 @@ dependencies = [
 [[package]]
 name = "rattler_prefix_guard"
 version = "0.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31460febbeff0207eaefa9e2e0879a4968e33b3ff5b2f0177bfbaee671f7c725"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "fs-err",
  "libc",
@@ -9088,8 +9069,7 @@ dependencies = [
 [[package]]
 name = "rattler_pty"
 version = "0.2.19"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3de76a4e1de579a741557e4e2baede7dec76c43c3fcb8c7b72e3ef9d19e77ad1"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "libc",
  "nix 0.32.0",
@@ -9100,8 +9080,7 @@ dependencies = [
 [[package]]
 name = "rattler_redaction"
 version = "0.2.8"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84dc8e8ab76666ff99d2cf1a547b281da09a4fd3b228f12605fe9acc0b8b67ce"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "astral-reqwest-middleware",
  "reqwest",
@@ -9111,8 +9090,7 @@ dependencies = [
 [[package]]
 name = "rattler_repodata_gateway"
 version = "0.40.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ef0a2f41e846b006aaef57f6c9bbffde89a1c197af8c268800c900460b129df6"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "ahash",
  "anyhow",
@@ -9178,8 +9156,7 @@ dependencies = [
 [[package]]
 name = "rattler_s3"
 version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2af4fb8c2c8dec22fc921dd3216b30ad61fdcebf644fa7419b053d95b586e4ce"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "aws-config",
  "aws-credential-types",
@@ -9197,8 +9174,7 @@ dependencies = [
 [[package]]
 name = "rattler_shell"
 version = "0.29.17"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "28a95560f9299e6b951b0971bea9196cb20d2315704a52fff7da46b7e9986dc4"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "anyhow",
  "enum_dispatch",
@@ -9221,8 +9197,7 @@ dependencies = [
 [[package]]
 name = "rattler_sigstore"
 version = "0.6.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "eed1b8315fa09b76573d963566bdbe20529902f6c7a4c30183d7327bc8cf328c"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "astral-reqwest-middleware",
  "futures",
@@ -9245,8 +9220,7 @@ dependencies = [
 [[package]]
 name = "rattler_solve"
 version = "17.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5bf6ed705aaceec16645a1e026be152e207d24c29006a6027c6fefa97815018d"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "futures",
  "hex",
@@ -9264,8 +9238,7 @@ dependencies = [
 [[package]]
 name = "rattler_upload"
 version = "0.18.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "91c8f545168dafa94d1e4fd5627b17cde351ca866058a0749a541ec59cef8d32"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "astral-reqwest-middleware",
  "astral-reqwest-retry",
@@ -9301,8 +9274,7 @@ dependencies = [
 [[package]]
 name = "rattler_virtual_package_detectors"
 version = "0.4.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "454797932f08889c00d0d549fc0ab3387e35d074192cd585e92e20ce11249b20"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "async-trait",
  "fs-err",
@@ -9333,8 +9305,7 @@ dependencies = [
 [[package]]
 name = "rattler_virtual_packages"
 version = "9.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "00d0ca165c6a6133e0d4ea8ae81112863e04e38d965f21faa881d083c891897d"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "archspec",
  "libloading",
@@ -11142,8 +11113,7 @@ dependencies = [
 [[package]]
 name = "simple_spawn_blocking"
 version = "1.1.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f453784f5f7e50b62a48c5a6fdc14de6bdcaaeeed6523d1e27e2037151e65b66"
+source = "git+https://github.com/haecker-felix/rattler?rev=773ce069d704224409dbefed08245cb5ef7b503b#773ce069d704224409dbefed08245cb5ef7b503b"
 dependencies = [
  "tokio",
 ]
