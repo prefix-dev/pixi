@@ -116,7 +116,22 @@ The inverted tree takes these options:
 Because a low-level package can be reached through billions of paths, the inverted tree stops after 10,000 paths and prints a warning.
 Each package whose dependents were cut off at that point is marked with `(…)`, including matching packages that were not reached.
 
-Use `--json` to get the same tree as JSON, for example for consumption by other tools.
+Passing `--environment` or `--platform` more than once shows the tree of each of those environments on each of those platforms, or on the platform a single `--environment` would use.
+Identical trees are printed once, below a header that lists the environments and platforms they belong to, and environments without a matching package are left out.
+This works with and without `--invert` and `--json`.
+
+```shell
+➜ pixi tree -e default -e test -p linux-64 -p osx-arm64 -i dummy-c
+Environments: default (linux-64, osx-arm64), test (linux-64, osx-arm64)
+
+dummy-c 0.1.0
+└── dummy-a 0.1.0
+    └── [feature: 'default']
+```
+
+Use `--json` to get the same trees as JSON, for example for consumption by other tools.
+It prints an array with an element for each environment on each platform, in the order they were passed, each with the `environment`, the `platform` and the roots of its `tree`.
+Identical trees are repeated, and an environment without a package matching the regex has an empty `tree` instead of being left out.
 Each node has the same fields, nested under `dependencies`, or under `required_by` with `--invert`.
 A package whose subtree was already shown earlier has `is_deduplicated` set to `true` and no children, like the `(*)` marker above.
 With `--no-dedupe`, `is_deduplicated` instead marks a package that is already on the path and deduplicated to break a cycle.
@@ -126,22 +141,26 @@ Every direct dependency, or every package matching the regex, is listed at the t
 ➜ pixi tree --json pre-commit
 [
   {
-    "name": "pre-commit",
-    "version": "3.3.3",
-    "kind": "conda",
-    "is_explicit": true,
-    "via_extras": [],
-    "is_deduplicated": false,
-    "dependencies": [
+    "environment": "default",
+    "platform": "linux-64",
+    "tree": [
       {
-        "name": "cfgv",
-        "version": "3.3.1",
+        "name": "pre-commit",
+        "version": "3.3.3",
         "kind": "conda",
-        "is_explicit": false,
+        "is_explicit": true,
         "via_extras": [],
         "is_deduplicated": false,
-        "dependencies": [ ... ]
-      },
+        "dependencies": [
+          {
+            "name": "cfgv",
+            "version": "3.3.1",
+            "kind": "conda",
+            "is_explicit": false,
+            "via_extras": [],
+            "is_deduplicated": false,
+            "dependencies": [ ... ]
+          },
 ...
 ```
 

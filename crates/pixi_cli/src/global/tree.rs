@@ -1,7 +1,7 @@
 use crate::cli_interface::cli_global_context;
 use crate::global::GlobalCommandError;
 use crate::shared::tree::{
-    Dependency, FeatureLabels, Package, PackageId, PackageSource, print_requested_tree,
+    Dependency, FeatureLabels, Package, PackageId, PackageSource, TreeOutput, print_requested_tree,
 };
 use ahash::HashSet;
 use clap::Parser;
@@ -107,9 +107,15 @@ pub async fn execute(args: Args) -> Result<(), GlobalCommandError> {
         &direct_deps,
         args.regex.as_deref(),
         args.invert.then(|| args.invert_options.options()).as_ref(),
-        args.json,
-        // Global environments don't track requests.
-        FeatureLabels::Show,
+        if args.json {
+            TreeOutput::Json {
+                environment: env_name.as_str(),
+                platform: None,
+            }
+        } else {
+            // Global environments don't track requests.
+            TreeOutput::Text(FeatureLabels::Show)
+        },
     )?;
     Ok(())
 }

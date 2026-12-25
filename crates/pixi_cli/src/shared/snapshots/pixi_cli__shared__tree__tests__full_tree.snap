@@ -20,21 +20,131 @@ expression: render(&tree)
 
 [
   {
-    "name": "a",
-    "version": "1.0",
-    "kind": "conda",
-    "is_explicit": true,
-    "dev_sources": [],
-    "requested_in": [
+    "environment": "default",
+    "platform": "linux-64",
+    "tree": [
       {
-        "feature": "default",
-        "dependency_type": "conda"
-      }
-    ],
-    "via_extras": [],
-    "is_deduplicated": false,
-    "is_truncated": false,
-    "dependencies": [
+        "name": "a",
+        "version": "1.0",
+        "kind": "conda",
+        "is_explicit": true,
+        "dev_sources": [],
+        "requested_in": [
+          {
+            "feature": "default",
+            "dependency_type": "conda"
+          }
+        ],
+        "via_extras": [],
+        "is_deduplicated": false,
+        "is_truncated": false,
+        "dependencies": [
+          {
+            "name": "b",
+            "version": "1.0",
+            "kind": "conda",
+            "is_explicit": true,
+            "dev_sources": [],
+            "requested_in": [
+              {
+                "feature": "default",
+                "dependency_type": "conda"
+              },
+              {
+                "feature": "test",
+                "dependency_type": "conda"
+              }
+            ],
+            "via_extras": [],
+            "is_deduplicated": false,
+            "is_truncated": false,
+            "dependencies": [
+              {
+                "name": "c",
+                "version": "1.0",
+                "kind": "conda",
+                "is_explicit": false,
+                "dev_sources": [
+                  "mypkg",
+                  "otherpkg"
+                ],
+                "requested_in": [
+                  {
+                    "feature": "default",
+                    "dependency_type": "dev",
+                    "source": "mypkg"
+                  },
+                  {
+                    "feature": "default",
+                    "dependency_type": "dev",
+                    "source": "otherpkg"
+                  }
+                ],
+                "via_extras": [],
+                "is_deduplicated": false,
+                "is_truncated": false,
+                "dependencies": [
+                  {
+                    "name": "a",
+                    "version": "1.0",
+                    "kind": "conda",
+                    "is_explicit": true,
+                    "dev_sources": [],
+                    "requested_in": [
+                      {
+                        "feature": "default",
+                        "dependency_type": "conda"
+                      }
+                    ],
+                    "via_extras": [],
+                    "is_deduplicated": true,
+                    "is_truncated": false,
+                    "dependencies": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "name": "c",
+            "version": "1.0",
+            "kind": "conda",
+            "is_explicit": false,
+            "dev_sources": [
+              "mypkg",
+              "otherpkg"
+            ],
+            "requested_in": [
+              {
+                "feature": "default",
+                "dependency_type": "dev",
+                "source": "mypkg"
+              },
+              {
+                "feature": "default",
+                "dependency_type": "dev",
+                "source": "otherpkg"
+              }
+            ],
+            "via_extras": [],
+            "is_deduplicated": true,
+            "is_truncated": false,
+            "dependencies": []
+          },
+          {
+            "name": "ghost",
+            "version": null,
+            "kind": null,
+            "is_explicit": false,
+            "dev_sources": [],
+            "requested_in": [],
+            "via_extras": [],
+            "is_deduplicated": false,
+            "is_truncated": false,
+            "dependencies": []
+          }
+        ]
+      },
       {
         "name": "b",
         "version": "1.0",
@@ -49,6 +159,23 @@ expression: render(&tree)
           {
             "feature": "test",
             "dependency_type": "conda"
+          }
+        ],
+        "via_extras": [],
+        "is_deduplicated": true,
+        "is_truncated": false,
+        "dependencies": []
+      },
+      {
+        "name": "d",
+        "version": "1.0",
+        "kind": "pypi",
+        "is_explicit": true,
+        "dev_sources": [],
+        "requested_in": [
+          {
+            "feature": "default",
+            "dependency_type": "pypi"
           }
         ],
         "via_extras": [],
@@ -76,28 +203,12 @@ expression: render(&tree)
                 "source": "otherpkg"
               }
             ],
-            "via_extras": [],
-            "is_deduplicated": false,
+            "via_extras": [
+              "x"
+            ],
+            "is_deduplicated": true,
             "is_truncated": false,
-            "dependencies": [
-              {
-                "name": "a",
-                "version": "1.0",
-                "kind": "conda",
-                "is_explicit": true,
-                "dev_sources": [],
-                "requested_in": [
-                  {
-                    "feature": "default",
-                    "dependency_type": "conda"
-                  }
-                ],
-                "via_extras": [],
-                "is_deduplicated": true,
-                "is_truncated": false,
-                "dependencies": []
-              }
-            ]
+            "dependencies": []
           }
         ]
       },
@@ -128,158 +239,40 @@ expression: render(&tree)
         "dependencies": []
       },
       {
-        "name": "ghost",
-        "version": null,
-        "kind": null,
-        "is_explicit": false,
-        "dev_sources": [],
-        "requested_in": [],
-        "via_extras": [],
-        "is_deduplicated": false,
-        "is_truncated": false,
-        "dependencies": []
-      }
-    ]
-  },
-  {
-    "name": "b",
-    "version": "1.0",
-    "kind": "conda",
-    "is_explicit": true,
-    "dev_sources": [],
-    "requested_in": [
-      {
-        "feature": "default",
-        "dependency_type": "conda"
-      },
-      {
-        "feature": "test",
-        "dependency_type": "conda"
-      }
-    ],
-    "via_extras": [],
-    "is_deduplicated": true,
-    "is_truncated": false,
-    "dependencies": []
-  },
-  {
-    "name": "d",
-    "version": "1.0",
-    "kind": "pypi",
-    "is_explicit": true,
-    "dev_sources": [],
-    "requested_in": [
-      {
-        "feature": "default",
-        "dependency_type": "pypi"
-      }
-    ],
-    "via_extras": [],
-    "is_deduplicated": false,
-    "is_truncated": false,
-    "dependencies": [
-      {
-        "name": "c",
+        "name": "e",
         "version": "1.0",
         "kind": "conda",
         "is_explicit": false,
         "dev_sources": [
-          "mypkg",
-          "otherpkg"
+          "mypkg"
         ],
         "requested_in": [
           {
             "feature": "default",
             "dependency_type": "dev",
             "source": "mypkg"
-          },
-          {
-            "feature": "default",
-            "dependency_type": "dev",
-            "source": "otherpkg"
           }
         ],
-        "via_extras": [
-          "x"
-        ],
-        "is_deduplicated": true,
-        "is_truncated": false,
-        "dependencies": []
-      }
-    ]
-  },
-  {
-    "name": "c",
-    "version": "1.0",
-    "kind": "conda",
-    "is_explicit": false,
-    "dev_sources": [
-      "mypkg",
-      "otherpkg"
-    ],
-    "requested_in": [
-      {
-        "feature": "default",
-        "dependency_type": "dev",
-        "source": "mypkg"
-      },
-      {
-        "feature": "default",
-        "dependency_type": "dev",
-        "source": "otherpkg"
-      }
-    ],
-    "via_extras": [],
-    "is_deduplicated": true,
-    "is_truncated": false,
-    "dependencies": []
-  },
-  {
-    "name": "e",
-    "version": "1.0",
-    "kind": "conda",
-    "is_explicit": false,
-    "dev_sources": [
-      "mypkg"
-    ],
-    "requested_in": [
-      {
-        "feature": "default",
-        "dependency_type": "dev",
-        "source": "mypkg"
-      }
-    ],
-    "via_extras": [],
-    "is_deduplicated": false,
-    "is_truncated": false,
-    "dependencies": [
-      {
-        "name": "f",
-        "version": "1.0",
-        "kind": "conda",
-        "is_explicit": false,
-        "dev_sources": [],
-        "requested_in": [],
         "via_extras": [],
         "is_deduplicated": false,
         "is_truncated": false,
-        "dependencies": []
-      }
-    ]
-  },
-  {
-    "name": "g",
-    "version": "1.0",
-    "kind": "conda",
-    "is_explicit": false,
-    "dev_sources": [],
-    "requested_in": [],
-    "via_extras": [],
-    "is_deduplicated": false,
-    "is_truncated": false,
-    "dependencies": [
+        "dependencies": [
+          {
+            "name": "f",
+            "version": "1.0",
+            "kind": "conda",
+            "is_explicit": false,
+            "dev_sources": [],
+            "requested_in": [],
+            "via_extras": [],
+            "is_deduplicated": false,
+            "is_truncated": false,
+            "dependencies": []
+          }
+        ]
+      },
       {
-        "name": "h",
+        "name": "g",
         "version": "1.0",
         "kind": "conda",
         "is_explicit": false,
@@ -290,16 +283,29 @@ expression: render(&tree)
         "is_truncated": false,
         "dependencies": [
           {
-            "name": "g",
+            "name": "h",
             "version": "1.0",
             "kind": "conda",
             "is_explicit": false,
             "dev_sources": [],
             "requested_in": [],
             "via_extras": [],
-            "is_deduplicated": true,
+            "is_deduplicated": false,
             "is_truncated": false,
-            "dependencies": []
+            "dependencies": [
+              {
+                "name": "g",
+                "version": "1.0",
+                "kind": "conda",
+                "is_explicit": false,
+                "dev_sources": [],
+                "requested_in": [],
+                "via_extras": [],
+                "is_deduplicated": true,
+                "is_truncated": false,
+                "dependencies": []
+              }
+            ]
           }
         ]
       }
