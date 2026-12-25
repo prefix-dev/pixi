@@ -9,10 +9,7 @@
 //! (the solve, metadata, instantiation and build keys) rather than looked up
 //! from a side registry, so the inline content participates in every
 //! content-addressed cache key. `content_hash` provides the cheap, hashable
-//! identity: it is a deterministic hash of `(dependency name, package
-//! manifest)` computed at manifest-assembly time, so it distinguishes two
-//! inline definitions that resolve to the same source location and changes
-//! whenever the definition is edited.
+//! identity of the inline definition and the backend groups it uses.
 
 use std::{
     hash::{Hash, Hasher},
@@ -22,8 +19,7 @@ use std::{
 
 use pixi_build_discovery::{DiscoveredBackend, DiscoveryError};
 use pixi_compute_engine::ComputeCtx;
-use pixi_manifest::{InlineContentHash, PackageManifest, WorkspaceManifest};
-use pixi_spec::SpecConversionError;
+use pixi_manifest::{InlineContentHash, InlinePackageManifest, PackageManifest, WorkspaceManifest};
 use rattler_conda_types::ChannelConfig;
 
 use crate::{discovered_backend::DiscoveredBackendKey, injected_config::ChannelConfigKey};
@@ -42,11 +38,22 @@ pub struct InlinePackage {
     pub manifest: Arc<PackageManifest>,
     /// The consuming workspace manifest (used for channels and workspace root).
     pub workspace: Arc<WorkspaceManifest>,
-    /// Content fingerprint of `(dependency name, package manifest)`.
+    /// Includes the multichannels used to resolve the backend.
     pub content_hash: InlineContentHash,
 }
 
 impl InlinePackage {
+    pub fn new(inline: &InlinePackageManifest, workspace: Arc<WorkspaceManifest>) -> Self {
+        Self {
+            manifest: Arc::new(inline.manifest.clone()),
+            content_hash: inline.content_hash_for_channels(
+                &workspace.workspace.channels,
+                &workspace.workspace.multichannels,
+            ),
+            workspace,
+        }
+    }
+
     /// Build a [`DiscoveredBackend`] from the inline manifest, skipping on-disk
     /// discovery. The synthetic manifest is anchored at the source *directory*
     /// (a `path` source may point straight at a file such as a recipe.yaml, in
@@ -56,7 +63,7 @@ impl InlinePackage {
         &self,
         source_path: &Path,
         channel_config: &ChannelConfig,
-    ) -> Result<DiscoveredBackend, SpecConversionError> {
+    ) -> Result<DiscoveredBackend, DiscoveryError> {
         let source_dir = if source_path.is_file() {
             source_path.parent().unwrap_or(source_path)
         } else {
@@ -121,7 +128,7 @@ pub(crate) async fn discover_backend(
             inline
                 .discovered_backend(source_path, &channel_config)
                 .map(Arc::new)
-                .map_err(|err| Arc::new(DiscoveryError::SpecConversionError(err)))
+                .map_err(Arc::new)
         }
         None => ctx.compute(&DiscoveredBackendKey::new(source_path)).await,
     }

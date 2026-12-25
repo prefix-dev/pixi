@@ -8,8 +8,8 @@ use pixi_pypi_spec::PypiPackageName;
 use pixi_spec::{ExcludeNewer, TomlSpec};
 use pixi_toml::TomlEnum;
 use rattler_conda_types::{
-    Arch, GenericVirtualPackage, NamedChannelOrUrl, PackageName, Subdir, VersionSpec,
-    VersionWithSource,
+    Arch, GenericVirtualPackage, MultiChannels, NamedChannelOrUrl, PackageName, Subdir,
+    VersionSpec, VersionWithSource,
 };
 use serde::Deserialize;
 use toml_span::{DeserError, Value};
@@ -56,6 +56,10 @@ pub struct Workspace {
 
     /// The channels used by the project
     pub channels: IndexSet<PrioritizedChannel>,
+
+    /// The multichannels that `channels` of the workspace and its features
+    /// can refer to by name.
+    pub multichannels: MultiChannels,
 
     /// Channel priority for the whole project
     pub channel_priority: Option<ChannelPriority>,

@@ -1,6 +1,6 @@
 use pixi_spec::ResolvedExcludeNewer;
 use pixi_utils::variants::VariantConfig;
-use rattler_conda_types::ChannelUrl;
+use rattler_conda_types::ChannelOrMultiChannel;
 use rattler_solve::ChannelPriority;
 
 use crate::BuildEnvironment;
@@ -19,7 +19,7 @@ use crate::BuildEnvironment;
 /// because `PixiRecord` does not implement `Hash`.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct EnvironmentSpec {
-    pub channels: Vec<ChannelUrl>,
+    pub channels: Vec<ChannelOrMultiChannel>,
     pub build_environment: BuildEnvironment,
     pub variants: VariantConfig,
     pub exclude_newer: Option<ResolvedExcludeNewer>,
