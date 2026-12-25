@@ -14,7 +14,7 @@ use pixi_record::{
 };
 use pixi_uv_conversions::AsPep508Error;
 use rattler_conda_types::{MatchSpec, PackageName, ParseChannelError, ParseMatchSpecError};
-use rattler_lock::{PackageHashes, PypiIndexes};
+use rattler_lock::{FindLinksUrlOrPath, PackageHashes, PypiIndexes};
 use rattler_solve::TimestampExclusionReason;
 use thiserror::Error;
 use url::Url;
@@ -32,7 +32,7 @@ pub enum EnvironmentUnsat {
     #[error("channels were extended with additional lower-priority channels")]
     ChannelsExtended,
 
-    #[error("platform(s) '{platforms}' present in the lock file but not in the environment", platforms = .0.iter().map(|p| p.as_str()).join(", ")
+    #[error("platform(s) '{platforms}' present in the lock file but not in the environment", platforms = .0.iter().map(|p| p.as_str()).sorted().join(", ")
     )]
     AdditionalPlatformsInLockFile(HashSet<PixiPlatformName>),
 
@@ -135,6 +135,30 @@ fn fmt_channel_priority(priority: rattler_solve::ChannelPriority) -> &'static st
         rattler_solve::ChannelPriority::Flexible => "flexible",
         rattler_solve::ChannelPriority::Disabled => "disabled",
         rattler_solve::ChannelPriority::VersionFirst => "version-first",
+    }
+}
+
+/// Labels each kind of index, so a URL moving between them still shows as a
+/// difference.
+fn fmt_indexes(indexes: &PypiIndexes) -> String {
+    let urls = indexes.indexes.iter().map(Url::to_string).join(", ");
+    let find_links = indexes
+        .find_links
+        .iter()
+        .map(|link| match link {
+            FindLinksUrlOrPath::Path(path) => path.display().to_string(),
+            FindLinksUrlOrPath::Url(url) => url.to_string(),
+        })
+        .join(", ");
+    let parts = [("indexes", urls), ("find-links", find_links)]
+        .into_iter()
+        .filter(|(_, list)| !list.is_empty())
+        .map(|(label, list)| format!("{label} [{list}]"))
+        .join(" and ");
+    if parts.is_empty() {
+        "none".to_string()
+    } else {
+        parts
     }
 }
 
@@ -286,16 +310,12 @@ impl Display for IndexesMismatch {
         if let Some(previous) = &self.previous {
             write!(
                 f,
-                "the indexes used to previously solve to lock file do not match the environments indexes.\n \
-                Expected: {expected:#?}\n Found: {found:#?}",
-                expected = previous,
-                found = self.current
+                "the indexes used to solve the lock file do not match the environment's indexes (locked: {}; current: {})",
+                fmt_indexes(previous),
+                fmt_indexes(&self.current)
             )
         } else {
-            write!(
-                f,
-                "the indexes used to previously solve to lock file are missing"
-            )
+            write!(f, "the indexes used to solve the lock file are missing")
         }
     }
 }
@@ -374,15 +394,15 @@ fn format_requires_python(specifiers: &Option<VersionSpecifiers>) -> String {
 
 /// Formats a list of requirements, showing only the first 3 names.
 fn format_requirements(reqs: &[pep508_rs::Requirement]) -> String {
+    format_names(reqs.iter().map(|r| &r.name))
+}
+
+fn format_names<T: Display>(names: impl ExactSizeIterator<Item = T>) -> String {
     const MAX_DISPLAY: usize = 3;
-    let names: Vec<_> = reqs
-        .iter()
-        .take(MAX_DISPLAY)
-        .map(|r| r.name.to_string())
-        .collect();
-    let formatted = names.join(", ");
-    if reqs.len() > MAX_DISPLAY {
-        format!("{}, ... and {} more", formatted, reqs.len() - MAX_DISPLAY)
+    let total = names.len();
+    let formatted = names.take(MAX_DISPLAY).join(", ");
+    if total > MAX_DISPLAY {
+        format!("{}, ... and {} more", formatted, total - MAX_DISPLAY)
     } else {
         formatted
     }
@@ -483,7 +503,7 @@ pub enum PlatformUnsat {
     #[error("the requirement '{0}' failed to parse")]
     FailedToParseMatchSpec(String, #[source] ParseMatchSpecError),
 
-    #[error("there are more conda packages in the lock file than are used by the environment: {}", .0.iter().map(rattler_conda_types::PackageName::as_source).format(", ")
+    #[error("there are more conda packages in the lock file than are used by the environment: {}", format_names(.0.iter().map(rattler_conda_types::PackageName::as_source))
     )]
     TooManyCondaPackages(Vec<PackageName>),
 
@@ -493,7 +513,7 @@ pub enum PlatformUnsat {
     #[error("corrupted lock file entry for '{0}'")]
     CorruptedEntry(String, ParseLockFileError),
 
-    #[error("there are more pypi packages in the lock file than are used by the environment: {}", .0.iter().format(", ")
+    #[error("there are more pypi packages in the lock file than are used by the environment: {}", format_names(.0.iter())
     )]
     TooManyPypiPackages(Vec<pep508_rs::PackageName>),
 
@@ -892,6 +912,51 @@ mod tests {
     use std::str::FromStr;
 
     use super::*;
+
+    #[test]
+    fn too_many_conda_packages_caps_the_names() {
+        let names = ["a", "b", "c", "d", "e"]
+            .map(PackageName::new_unchecked)
+            .to_vec();
+        insta::assert_snapshot!(
+            PlatformUnsat::TooManyCondaPackages(names),
+            @"there are more conda packages in the lock file than are used by the environment: a, b, c, ... and 2 more"
+        );
+    }
+
+    #[test]
+    fn indexes_mismatch_labels_index_kinds() {
+        let url = Url::parse("https://example.com/simple").unwrap();
+        let mismatch = IndexesMismatch {
+            previous: Some(PypiIndexes {
+                indexes: vec![url.clone()],
+                find_links: Vec::new(),
+            }),
+            current: PypiIndexes {
+                indexes: Vec::new(),
+                find_links: vec![
+                    FindLinksUrlOrPath::Url(url),
+                    FindLinksUrlOrPath::Path("./wheels".into()),
+                ],
+            },
+        };
+        insta::assert_snapshot!(
+            mismatch,
+            @"the indexes used to solve the lock file do not match the environment's indexes (locked: indexes [https://example.com/simple]; current: find-links [https://example.com/simple, ./wheels])"
+        );
+
+        let mismatch = IndexesMismatch {
+            previous: Some(PypiIndexes::default()),
+            current: PypiIndexes {
+                indexes: vec![Url::parse("https://example.com/simple").unwrap()],
+                find_links: Vec::new(),
+            },
+        };
+        insta::assert_snapshot!(
+            mismatch,
+            @"the indexes used to solve the lock file do not match the environment's indexes (locked: none; current: indexes [https://example.com/simple])"
+        );
+    }
 
     #[test]
     fn requires_python_mismatch_prints_the_specifiers() {

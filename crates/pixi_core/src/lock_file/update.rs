@@ -443,6 +443,7 @@ impl Workspace {
         // If the lock file is out of date, but we're not allowed to update it, we
         // should exit.
         if !options.lock_file_usage.allow_updates() {
+            outdated.warn_reason();
             return Err(UpdateLockFileError::NotUpToDate);
         }
 
