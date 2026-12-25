@@ -100,6 +100,8 @@ async fn install_inner(
     mut spec: InstallPixiEnvironmentSpec,
     install_reporter: Option<Box<dyn rattler::install::Reporter>>,
 ) -> Result<InstallPixiEnvironmentResult, CommandDispatcherError<InstallPixiEnvironmentError>> {
+    let ignored_packages = spec.ignore_packages.unwrap_or_default();
+
     // Split into source and binary records up front. Ignored source
     // packages are dropped so they never drive a SourceBuildKey.
     let mut source_records: Vec<Arc<pixi_record::UnresolvedSourceRecord>> =
@@ -108,11 +110,7 @@ async fn install_inner(
     for record in std::mem::take(&mut spec.records) {
         match record {
             UnresolvedPixiRecord::Source(r) => {
-                if !spec
-                    .ignore_packages
-                    .as_ref()
-                    .is_some_and(|set| set.contains(r.name()))
-                {
+                if !ignored_packages.contains(r.name()) {
                     source_records.push(r);
                 }
             }
@@ -230,10 +228,12 @@ async fn install_inner(
         binary_records.push(record);
     }
 
-    // Fingerprint of what will land in the prefix, using each record's
-    // checksum or package identity without file I/O.
-    let installed_fingerprint =
-        pixi_utils::EnvironmentFingerprint::compute(binary_records.iter().map(|arc| arc.as_ref()));
+    // A filtered install leaves ignored packages alone, so it must not
+    // share a fingerprint with a full install of the same records.
+    let installed_fingerprint = pixi_utils::EnvironmentFingerprint::compute_for_install(
+        binary_records.iter().map(Arc::as_ref),
+        &ignored_packages,
+    );
 
     // Cross-process install lock, held across the recheck + install +
     // write. Periodic warn so a long wait on a peer is visible.
@@ -299,7 +299,7 @@ async fn install_inner(
         .with_download_client(data.download_client().clone())
         .with_package_cache(data.package_cache().clone())
         .with_reinstall_packages(std::mem::take(&mut spec.force_reinstall))
-        .with_ignored_packages(spec.ignore_packages.take().unwrap_or_default())
+        .with_ignored_packages(ignored_packages)
         .with_execute_link_scripts(data.allow_execute_link_scripts())
         .with_link_options(data.allow_link_options());
     if let Some(io_semaphore) = data.io_concurrency_semaphore() {
