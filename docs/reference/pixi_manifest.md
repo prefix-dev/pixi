@@ -609,6 +609,28 @@ file that defines build variants.
 If the file is called `conda_build_config.yaml`, it will attempt to parse it with a subset of [`conda-build`'s variant syntax](https://docs.conda.io/projects/conda-build/en/stable/resources/variants.html#using-variants-with-the-conda-build-api).
 Otherwise, it will use `rattler-build`'s syntax as outlined in the [rattler-build documentation](https://rattler.build/latest/variants/#variant-configuration).
 
+### `audit` (optional)
+
+The policy of [`pixi audit`](cli/pixi/audit/index.md).
+
+```toml
+[workspace.audit]
+fail-on-percentile = 95
+accept-until-fixed = [{ id = "CVE-2026-7777", package = "libssh2", reason = "not reachable" }]
+accept-even-if-fixed = [
+  "CVE-2023-0464",
+  { id = "CVE-2026-1234", package = "openssl", ecosystem = "conda-forge", up-to-version = "3.1.0", reason = "not reachable", expired-at = "2026-12-01" },
+  { package = "vendored-thing", reason = "only used for its data files" },
+]
+```
+
+- `fail-on-percentile`: fail for vulnerabilities at or above this EPSS percentile, from 0 to 100 (default 90). Known exploited vulnerabilities always fail.
+- `accept-until-fixed`: accepted risks that stop applying once a fixed release newer than the locked version is reported in the package's own ecosystem. Each entry must name an `id`.
+- `accept-even-if-fixed`: advisory ids or aliases, or tables with an `id` and/or `package`, that stay accepted after a fix is released.
+- Entries of both lists can be limited by `ecosystem` (`conda-forge` or `PyPI`), `version`, or `up-to-version`. `reason` documents a rule, and `expired-at` (`YYYY-MM-DD`) is the last day, in UTC, on which it applies.
+
+See [`pixi audit`](cli/pixi/audit/index.md).
+
 ### `dependencies` (optional)
 
 A pool of conda dependency specs that dependency tables can inherit from per entry by writing `{ workspace = true }`.
