@@ -87,12 +87,17 @@ pub struct InvertArgs {
     /// instead of once followed by `(*)`
     #[arg(long, requires = "invert")]
     pub no_dedupe: bool,
+
+    /// The most levels of dependents shown below a matching package
+    #[arg(short, long, default_value_t = 255, requires = "invert")]
+    pub depth: usize,
 }
 
 impl InvertArgs {
     pub fn options(&self) -> InvertOptions {
         InvertOptions {
             no_dedupe: self.no_dedupe,
+            depth: self.depth,
         }
     }
 }
