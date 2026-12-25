@@ -41,6 +41,19 @@ pub enum SourceBuildError {
     #[error("failed to create the build environment directory")]
     CreateBuildEnvironmentDirectory(#[source] Arc<std::io::Error>),
 
+    #[error(
+        "failed to reset the build and host prefixes of {} for the next build",
+        directory.display()
+    )]
+    #[diagnostic(help(
+        "a process started by the previous build may still be using a file in them, or the build left directories owned by another user or immutable files; stop the process, or remove the directory"
+    ))]
+    ResetBuildPrefixes {
+        directory: PathBuf,
+        #[source]
+        source: Arc<std::io::Error>,
+    },
+
     #[error("failed to install the build environment")]
     InstallBuildEnvironment(#[source] Arc<InstallPixiEnvironmentError>),
 

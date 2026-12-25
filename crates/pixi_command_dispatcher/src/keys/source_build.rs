@@ -39,6 +39,7 @@ use crate::cache::{
     compute_artifact_cache_key, compute_workspace_key,
     markers::{SourceBuildArtifactsDir, SourceBuildWorkspacesDir},
 };
+use crate::file_fingerprint::spawn_blocking_with_io_permit;
 use crate::{
     BackendSourceBuildError, BackendSourceBuildExt, BackendSourceBuildMethod,
     BackendSourceBuildPrefix, BackendSourceBuildSpec, BackendSourceBuildV1Method, BuildEnvironment,
@@ -46,7 +47,10 @@ use crate::{
     InstallPixiEnvironmentExt, InstallPixiEnvironmentSpec, InstantiateBackendKey,
     PrefixPlatformMismatchError, PrefixRecordOrigin, ProjectModelOverrides, SourceBuildError,
     SourceBuildPrefixKind,
-    build::{Dependencies, PixiRunExports, convert_extra_dependencies},
+    build::{
+        Dependencies, PixiRunExports, convert_extra_dependencies,
+        prefix_changes::{RecreateReason, TrackedPrefixes},
+    },
     compute_data::{HasGateway, HasIoConcurrencySemaphore},
     injected_config::{ChannelConfigKey, EnabledProtocolsKey},
     inline_package::discover_backend,
@@ -523,6 +527,9 @@ async fn compute_inner(
         .await
         .map_err(|err| SourceBuildError::CreateWorkDirectory(Arc::new(err)))?;
     let work_directory = workspace_guard.path().to_path_buf();
+    // Shared with the blocking tasks that change the prefixes: they keep
+    // running if this future is dropped, and must not race the next holder.
+    let workspace_guard = Arc::new(workspace_guard);
 
     // Find the output matching our (name, variants) pair. Caching this
     // call is future work; see BuildBackendMetadataKey for a shape that
@@ -537,6 +544,28 @@ async fn compute_inner(
     let build_source_dep_records = records_by_name(&build_source_dep_results);
     let host_source_dep_records = records_by_name(&host_source_dep_results);
     let directories = Directories::new(&work_directory, spec.build_environment.host_platform);
+    // Undo what the previous build wrote into the reused prefixes.
+    let tracked_prefixes = Arc::new(TrackedPrefixes::new(
+        &work_directory,
+        vec![
+            directories.build_prefix.clone(),
+            directories.host_prefix.clone(),
+        ],
+    ));
+    let recreated = run_blocking(ctx, {
+        let tracked_prefixes = tracked_prefixes.clone();
+        let workspace_guard = workspace_guard.clone();
+        move || {
+            let _workspace_guard = workspace_guard;
+            tracked_prefixes.reset()
+        }
+    })
+    .await
+    .map_err(|e| SourceBuildError::ResetBuildPrefixes {
+        directory: work_directory.clone(),
+        source: Arc::new(e),
+    })?;
+    log_recreated_prefixes(spec.record.name(), &directories, recreated);
     let ((build_records, _build_install_result), (host_records, _host_install_result)) = ctx
         .try_compute2(
             async |ctx| {
@@ -667,6 +696,13 @@ async fn compute_inner(
 
     let editable =
         matches!(spec.build_profile, BuildProfile::Development) && spec.record.has_mutable_source();
+    let prefix_snapshots = run_blocking(ctx, {
+        let tracked_prefixes = tracked_prefixes.clone();
+        move || Ok(tracked_prefixes.begin_build())
+    })
+    .await
+    .ok()
+    .flatten();
     // Anything the backend reads it reads after this point; a file modified
     // later gets an unconfirmed fingerprint in the cache entry.
     let build_started = std::time::SystemTime::now();
@@ -701,7 +737,22 @@ async fn compute_inner(
             work_directory,
             channels: spec.channels.clone(),
         })
-        .await
+        .await;
+
+    // The prefixes are left as they are for inspection until the next build.
+    if let Some(snapshots) = prefix_snapshots {
+        let workspace_guard = workspace_guard.clone();
+        let recorded = run_blocking(ctx, move || {
+            let _workspace_guard = workspace_guard;
+            tracked_prefixes.finish_build(&snapshots)
+        })
+        .await;
+        if let Err(err) = recorded {
+            tracing::debug!("failed to record the changes of the build prefixes: {err}");
+        }
+    }
+
+    let built = built
         .map_err_with(SourceBuildError::from)
         .map_err(unwrap_dispatcher_err)?;
 
@@ -1143,6 +1194,57 @@ fn map_cache_err(err: ArtifactCacheError) -> SourceBuildError {
         }
         ArtifactCacheError::Glob(err) => SourceBuildError::GlobSet(err),
         ArtifactCacheError::ArtifactFilename(path) => SourceBuildError::MissingOutputFile(path),
+    }
+}
+
+/// Tells why the build and host prefixes are installed again instead of
+/// reused, which makes the build slower.
+fn log_recreated_prefixes(
+    package: &PackageName,
+    directories: &Directories,
+    reason: Option<RecreateReason>,
+) {
+    let package = package.as_source();
+    match reason {
+        None => {}
+        // Usually a problem of the recipe, which slows down every rebuild.
+        Some(RecreateReason::Changed { prefix, path }) => {
+            // By name: the record may use another path to the build directory.
+            let prefix = if prefix.file_name() == directories.build_prefix.file_name() {
+                "build"
+            } else {
+                "host"
+            };
+            tracing::warn!(
+                "recreating the build and host prefixes of {package}: its last build changed or removed '{}', which was installed in the {prefix} prefix",
+                path.display()
+            );
+        }
+        Some(RecreateReason::Interrupted) => tracing::info!(
+            "recreating the build and host prefixes of {package}: its last build did not finish"
+        ),
+        Some(RecreateReason::Untracked) => tracing::info!(
+            "recreating the build and host prefixes of {package}: it is not known what its last build wrote into them"
+        ),
+        Some(RecreateReason::RemoveFailed) => tracing::info!(
+            "recreating the build and host prefixes of {package}: the files its last build added could not be removed"
+        ),
+    }
+}
+
+/// Runs blocking filesystem work on the blocking thread pool, within the
+/// dispatcher's shared I/O budget, propagating panics.
+async fn run_blocking<T: Send + 'static>(
+    ctx: &ComputeCtx,
+    task: impl FnOnce() -> std::io::Result<T> + Send + 'static,
+) -> std::io::Result<T> {
+    let io_semaphore = ctx.global_data().io_concurrency_semaphore().cloned();
+    match spawn_blocking_with_io_permit(io_semaphore, task).await {
+        Ok(result) => result,
+        Err(err) => match err.try_into_panic() {
+            Ok(payload) => std::panic::resume_unwind(payload),
+            Err(err) => Err(std::io::Error::other(err)),
+        },
     }
 }
 
