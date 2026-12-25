@@ -4,25 +4,29 @@ expression: options
 ---
 PypiOptions {
     index_url: Some(
-        Url {
-            scheme: "https",
-            cannot_be_a_base: false,
-            username: "",
-            password: None,
-            host: Some(
-                Domain(
-                    "pypi.org",
+        PypiIndex {
+            url: Url {
+                scheme: "https",
+                cannot_be_a_base: false,
+                username: "",
+                password: None,
+                host: Some(
+                    Domain(
+                        "pypi.org",
+                    ),
                 ),
-            ),
-            port: None,
-            path: "/simple",
-            query: None,
-            fragment: None,
+                port: None,
+                path: "/simple",
+                query: None,
+                fragment: None,
+            },
+            artifact_url: None,
         },
     ),
     extra_index_urls: Some(
         [
             PypiExtraIndex {
+                artifact_url: None,
                 url: Url {
                     scheme: "https",
                     cannot_be_a_base: false,
@@ -41,6 +45,7 @@ PypiOptions {
                 exclude_newer: None,
             },
             PypiExtraIndex {
+                artifact_url: None,
                 url: Url {
                     scheme: "file",
                     cannot_be_a_base: false,

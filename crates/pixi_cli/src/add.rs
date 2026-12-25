@@ -328,7 +328,7 @@ fn map_pypi_requirements_with_index(
                 // Only apply index if this is a Registry source
                 match spec.source_mut() {
                     PixiPypiSource::Registry { index, .. } => {
-                        *index = Some(index_url.clone());
+                        *index = Some(index_url.clone().into());
                         Some(spec) // Return spec only when index was actually applied
                     }
                     _ => None, // For Git, Path, etc. - index doesn't apply

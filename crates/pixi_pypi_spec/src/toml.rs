@@ -1,4 +1,4 @@
-use crate::{PixiPypiSource, PixiPypiSpec, VersionOrStar};
+use crate::{PixiPypiSource, PixiPypiSpec, PypiIndex, VersionOrStar};
 use itertools::Itertools;
 use pep508_rs::{ExtraName, MarkerTree};
 use pixi_spec::{GitReference, GitSpec, SubdirectoryError};
@@ -10,6 +10,23 @@ use thiserror::Error;
 use toml_span::de_helpers::TableHelper;
 use toml_span::{DeserError, Value};
 use url::Url;
+
+impl<'de> toml_span::Deserialize<'de> for PypiIndex {
+    fn deserialize(value: &mut Value<'de>) -> Result<Self, DeserError> {
+        if !matches!(value.as_ref(), toml_span::value::ValueInner::Table(_)) {
+            return TomlFromStr::<Url>::deserialize(value).map(|url| url.into_inner().into());
+        }
+
+        // The same table syntax is accepted for primary and pinned indexes.
+        let mut th = TableHelper::new(value)?;
+        let url = th.required::<TomlFromStr<Url>>("url")?.into_inner();
+        let artifact_url = th
+            .optional::<TomlFromStr<Url>>("artifact-url")
+            .map(|url| Box::new(url.into_inner()));
+        th.finalize(None)?;
+        Ok(Self { url, artifact_url })
+    }
+}
 
 #[derive(Error, Debug)]
 pub enum SpecConversion {
@@ -80,7 +97,7 @@ struct RawPyPiRequirement {
     pub subdirectory: Option<String>,
 
     // Pinned index
-    pub index: Option<Url>,
+    pub index: Option<PypiIndex>,
 }
 
 impl RawPyPiRequirement {
@@ -216,9 +233,7 @@ impl<'de> toml_span::Deserialize<'de> for RawPyPiRequirement {
 
         let subdirectory = th.optional("subdirectory");
 
-        let index = th
-            .optional::<TomlFromStr<_>>("index")
-            .map(TomlFromStr::into_inner);
+        let index = th.optional("index");
 
         let marker = th
             .optional::<TomlFromStr<_>>("env-markers")
@@ -305,12 +320,15 @@ impl From<PixiPypiSpec> for toml_edit::Value {
             }
         }
 
-        fn insert_index(table: &mut toml_edit::InlineTable, index: &Option<Url>) {
-            if let Some(index) = index {
-                table.insert(
-                    "index",
-                    toml_edit::Value::String(toml_edit::Formatted::new(index.to_string())),
-                );
+        fn insert_index(table: &mut toml_edit::InlineTable, index: &Option<PypiIndex>) {
+            let Some(index) = index else { return };
+            if let Some(base) = &index.artifact_url {
+                let mut entry = toml_edit::InlineTable::new();
+                entry.insert("url", index.url.as_str().into());
+                entry.insert("artifact-url", base.as_str().into());
+                table.insert("index", entry.into());
+            } else {
+                table.insert("index", index.url.as_str().into());
             }
         }
 
