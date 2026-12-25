@@ -165,6 +165,7 @@ nav = [
           {
             "audit" = [
               "reference/cli/pixi/audit/index.md",
+              { "fix" = "reference/cli/pixi/audit/fix.md" },
               { "accept" = "reference/cli/pixi/audit/accept.md" },
             ]
           },

@@ -28,7 +28,7 @@ use pixi_test_utils::{MockRepoData, Package};
 use rattler_conda_types::Subdir;
 use url::Url;
 
-use crate::common::{PixiControl, isolated_config_source};
+use crate::common::{LockFileExt, PixiControl, isolated_config_source};
 
 const CHANNEL: &str = "https://prefix.dev/conda-forge";
 
@@ -219,6 +219,17 @@ fn lookup(vulnerable: Vulnerable<'_>) -> QueryHandler {
     Arc::new(move |_, queries| Json(answer(&table, &queries)).into_response())
 }
 
+/// Answers the first batch (the audit of the current lock file) from
+/// `first`, and every later batch (the candidate) from `later`.
+fn lookup_phased(first: Vulnerable<'_>, later: Vulnerable<'_>) -> QueryHandler {
+    let first = table(first);
+    let later = table(later);
+    Arc::new(move |call, queries| {
+        let table = if call == 0 { &first } else { &later };
+        Json(answer(table, &queries)).into_response()
+    })
+}
+
 /// Database and threat feeds on one server.
 async fn services(query: QueryHandler, documents: Vec<OsvVulnerability>) -> Url {
     spawn(database(query, documents)).await
@@ -283,6 +294,7 @@ fn fixed_in(id: &str, package: &str, fixed: Option<&str>) -> OsvVulnerability {
 
 struct Workspace {
     pixi: PixiControl,
+    platform: Subdir,
     _channels: Vec<pixi_test_utils::LocalChannel>,
 }
 
@@ -366,6 +378,7 @@ platforms = [{platforms}]
     .expect("write the workspace config");
     Workspace {
         pixi,
+        platform,
         _channels: vec![channel],
     }
 }
@@ -493,12 +506,379 @@ async fn audit_fails(pixi: &PixiControl, services: &Url, args: &[&str]) -> Strin
 }
 
 // ---------------------------------------------------------------------------
-// Lookup failures
+// `pixi audit fix`
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
 #[cfg_attr(not(feature = "online_tests"), ignore)]
-async fn failing_vulnerability_lookups_fail_the_audit() {
+async fn fix_writes_nothing_when_the_constrained_solve_fails() {
+    // A prefix requirement has no exact interval form, so planning leaves it
+    // to the solver, which then cannot satisfy both it and the fix.
+    let workspace = workspace(
+        "[dependencies]\nopenssl = \"3.1.*\"\n",
+        &["openssl=3.1.0", "openssl=3.2.0"],
+    )
+    .await;
+    lock_with(&workspace, &[]).await;
+    let before = snapshot(&workspace.pixi);
+    let url = services(
+        lookup(&[("openssl==3.1.0", &["BSLK-SSL"])]),
+        vec![fixed_in("BSLK-SSL", "openssl", Some("3.2.0"))],
+    )
+    .await;
+
+    let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
+    assert!(
+        chain.contains("none of the selected fixes could be solved"),
+        "{chain}"
+    );
+    assert!(
+        chain.contains("openssl >=3.2.0: conflicts with other requirements"),
+        "{chain}"
+    );
+    assert_untouched(&workspace.pixi, &before);
+}
+
+#[tokio::test]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn fix_applies_the_fixes_that_solve_and_leaves_out_the_others() {
+    // The manifest holds openssl on 3.1, so only the zlib fix can be solved.
+    let workspace = workspace(
+        "[dependencies]\nopenssl = \"3.1.*\"\nzlib = \"*\"\n",
+        &["openssl=3.1.0", "openssl=3.2.0", "zlib=1.0", "zlib=1.1"],
+    )
+    .await;
+    lock_with(&workspace, &["zlib ==1.0"]).await;
+    let platform = workspace.platform;
+    let (manifest, _) = snapshot(&workspace.pixi);
+    let url = services(
+        lookup(&[
+            ("openssl==3.1.0", &["BSLK-SSL"]),
+            ("zlib==1.0", &["BSLK-Z"]),
+        ]),
+        vec![
+            fixed_in("BSLK-SSL", "openssl", Some("3.2.0")),
+            fixed_in("BSLK-Z", "zlib", Some("1.1")),
+        ],
+    )
+    .await;
+
+    // The audit may still fail for openssl; the zlib fix is applied anyway.
+    let _ = audit(&workspace.pixi, &url, &["fix"]).await;
+    assert_eq!(snapshot(&workspace.pixi).0, manifest);
+    assert_no_environments(&workspace.pixi);
+    let lock = workspace.pixi.lock_file().await.expect("lock file");
+    assert!(lock.contains_match_spec("default", platform, "zlib ==1.1"));
+    assert!(lock.contains_match_spec("default", platform, "openssl ==3.1.0"));
+}
+
+#[tokio::test]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn a_fix_newer_than_the_cutoff_is_left_out_until_exempted() {
+    let workspace = workspace(
+        "exclude-newer = \"7d\"\n\n[dependencies]\nopenssl = \"*\"\n",
+        &["openssl=3.1.0", "openssl=3.1.1@recent"],
+    )
+    .await;
+    lock_with(&workspace, &[]).await;
+    let before = snapshot(&workspace.pixi);
+    let url = services(
+        lookup(&[("openssl==3.1.0", &["BSLK-SSL"])]),
+        vec![fixed_in("BSLK-SSL", "openssl", Some("3.1.1"))],
+    )
+    .await;
+
+    let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
+    assert!(
+        chain.contains("none of the selected fixes could be solved"),
+        "{chain}"
+    );
+    assert!(
+        chain.contains(
+            "openssl >=3.1.1: the fixed releases are newer than the `exclude-newer` cutoff"
+        ),
+        "{chain}"
+    );
+    assert_untouched(&workspace.pixi, &before);
+
+    // The exemption the hint suggests lets the fix through.
+    let manifest = String::from_utf8(before.0)
+        .expect("UTF-8 manifest")
+        .replace(
+            "exclude-newer = \"7d\"\n",
+            "[workspace.exclude-newer]\ncutoff = \"7d\"\nexemptions = { openssl = \">=3.1.1\" }\n",
+        );
+    fs_err::write(workspace.pixi.manifest_path(), manifest).expect("write the manifest");
+    assert_eq!(
+        audit(&workspace.pixi, &url, &["fix"])
+            .await
+            .expect("the exempted fix solves"),
+        std::process::ExitCode::SUCCESS
+    );
+    let lock = workspace.pixi.lock_file().await.expect("lock file");
+    assert!(lock.contains_match_spec("default", workspace.platform, "openssl ==3.1.1"));
+}
+
+#[tokio::test]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn fix_follows_release_branches_per_environment() {
+    let workspace = workspace(
+        r#"
+[dependencies]
+openssl = "*"
+
+[feature.lts.dependencies]
+openssl = ">=3.0,<3.1"
+
+[environments]
+lts = { features = ["lts"], no-default-feature = true }
+"#,
+        &[
+            "openssl=3.0.4",
+            "openssl=3.0.5",
+            "openssl=3.0.6",
+            "openssl=3.1.0",
+            "openssl=3.1.1",
+            "openssl=3.1.2",
+        ],
+    )
+    .await;
+    lock_with(&workspace, &["openssl ==3.1.0|==3.0.4"]).await;
+    let platform = workspace.platform;
+    let lock = workspace.pixi.lock_file().await.expect("lock file");
+    assert!(lock.contains_match_spec("default", platform, "openssl ==3.1.0"));
+    assert!(lock.contains_match_spec("lts", platform, "openssl ==3.0.4"));
+    let (manifest, _) = snapshot(&workspace.pixi);
+
+    // Both branches are affected; 3.0.5 and 3.1.2 are the fixes.
+    let branches = ranged(
+        "BSLK-BRANCH",
+        "openssl",
+        serde_json::json!([
+            {"introduced": "0"}, {"fixed": "3.0.5"},
+            {"introduced": "3.1.0"}, {"fixed": "3.1.2"}
+        ]),
+        CRITICAL,
+    );
+    let url = services(
+        lookup(&[
+            ("openssl==3.0.4", &["BSLK-BRANCH"]),
+            ("openssl==3.1.0", &["BSLK-BRANCH"]),
+            ("openssl==3.1.1", &["BSLK-BRANCH"]),
+        ]),
+        vec![branches],
+    )
+    .await;
+
+    assert_eq!(
+        audit(&workspace.pixi, &url, &["fix"])
+            .await
+            .expect("each branch has a fix"),
+        std::process::ExitCode::SUCCESS
+    );
+    assert_eq!(snapshot(&workspace.pixi).0, manifest);
+    assert_no_environments(&workspace.pixi);
+    let lock = workspace.pixi.lock_file().await.expect("lock file");
+    assert!(
+        lock.contains_match_spec("default", platform, "openssl ==3.1.2"),
+        "the default environment moves to the fixed release of its branch"
+    );
+    assert!(
+        lock.contains_match_spec("lts", platform, "openssl ==3.0.6"),
+        "the lts environment stays on its branch"
+    );
+}
+
+#[tokio::test]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn fix_updates_every_environment_of_a_solve_group_and_no_default_feature_environments() {
+    let workspace = workspace(
+        r#"
+[dependencies]
+openssl = "*"
+
+[feature.extra.dependencies]
+zlib = "*"
+
+[feature.z.dependencies]
+zlib = "*"
+
+[environments]
+a = { features = ["extra"], solve-group = "group" }
+b = { features = ["z"], solve-group = "group" }
+minimal = { features = ["z"], no-default-feature = true }
+"#,
+        &["openssl=3.1.0", "openssl=3.1.1", "zlib=1.3", "zlib=1.3.1"],
+    )
+    .await;
+    lock_with(&workspace, &["openssl ==3.1.0", "zlib ==1.3"]).await;
+    let (manifest, original_lock) = snapshot(&workspace.pixi);
+    let url = services(
+        lookup(&[
+            ("openssl==3.1.0", &["BSLK-SSL"]),
+            ("zlib==1.3", &["BSLK-ZLIB"]),
+        ]),
+        vec![
+            fixed_in("BSLK-SSL", "openssl", Some("3.1.1")),
+            fixed_in("BSLK-ZLIB", "zlib", Some("1.3.1")),
+        ],
+    )
+    .await;
+
+    assert_eq!(
+        audit(&workspace.pixi, &url, &["fix"])
+            .await
+            .expect("both packages have a fix"),
+        std::process::ExitCode::SUCCESS
+    );
+    let (manifest_after, lock_after) = snapshot(&workspace.pixi);
+    assert_eq!(manifest_after, manifest);
+    assert_ne!(lock_after, original_lock);
+    assert_no_environments(&workspace.pixi);
+    let platform = workspace.platform;
+    let lock = workspace.pixi.lock_file().await.expect("lock file");
+    for environment in ["default", "a", "b"] {
+        assert!(
+            lock.contains_match_spec(environment, platform, "openssl ==3.1.1"),
+            "{environment}"
+        );
+    }
+    for environment in ["a", "b", "minimal"] {
+        assert!(
+            lock.contains_match_spec(environment, platform, "zlib ==1.3.1"),
+            "{environment}"
+        );
+    }
+    assert!(!lock.contains_conda_package("minimal", platform, "openssl"));
+    assert!(!lock.contains_conda_package("default", platform, "zlib"));
+}
+
+#[tokio::test]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn fix_is_rejected_when_the_candidate_loses_audit_coverage() {
+    // The fixed release depends on a package that only another channel
+    // provides, so the candidate contains a package no database covers.
+    let platform = Subdir::current().unwrap_or(Subdir::Linux64);
+    let mut other = MockRepoData::default();
+    other.add_package(package(platform, "libextra=1.0", &[]));
+    let other = other.into_channel().await.expect("mock channel");
+    let mut workspace = workspace_with(
+        "[dependencies]\nopenssl = \"*\"\n",
+        &["openssl=3.1.0", "openssl=3.1.1"],
+        &[("openssl=3.1.1", "libextra")],
+        &[other.url().to_string()],
+    )
+    .await;
+    workspace._channels.push(other);
+    lock_with(&workspace, &["openssl ==3.1.0"]).await;
+    let before = snapshot(&workspace.pixi);
+    let url = services(
+        lookup(&[("openssl==3.1.0", &["BSLK-SSL"])]),
+        vec![fixed_in("BSLK-SSL", "openssl", Some("3.1.1"))],
+    )
+    .await;
+
+    let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
+    assert!(
+        chain.contains("the updated lock file would audit fewer packages than the current one"),
+        "{chain}"
+    );
+    assert!(chain.contains("libextra"), "{chain}");
+    assert_untouched(&workspace.pixi, &before);
+}
+
+#[tokio::test]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn fix_rejects_the_candidate_when_its_audit_fails() {
+    let workspace = workspace(
+        "[dependencies]\nopenssl = \"*\"\n",
+        &["openssl=3.1.0", "openssl=3.1.1"],
+    )
+    .await;
+    lock_with(&workspace, &["openssl ==3.1.0"]).await;
+    let before = snapshot(&workspace.pixi);
+
+    // The database fails once the candidate is audited.
+    let flaky: QueryHandler = {
+        let first = table(&[("openssl==3.1.0", &["BSLK-SSL"])]);
+        Arc::new(move |call, queries| {
+            if call == 0 {
+                Json(answer(&first, &queries)).into_response()
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR.into_response()
+            }
+        })
+    };
+    let url = services(flaky, vec![fixed_in("BSLK-SSL", "openssl", Some("3.1.1"))]).await;
+    let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
+    assert!(
+        chain.contains("auditing the updated lock file failed"),
+        "{chain}"
+    );
+    assert_untouched(&workspace.pixi, &before);
+
+    // The candidate is reported with an advisory whose document is missing.
+    let url = services(
+        lookup_phased(
+            &[("openssl==3.1.0", &["BSLK-SSL"])],
+            &[("openssl==3.1.1", &["BSLK-GHOST"])],
+        ),
+        vec![fixed_in("BSLK-SSL", "openssl", Some("3.1.1"))],
+    )
+    .await;
+    let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
+    assert!(
+        chain.contains("auditing the updated lock file failed"),
+        "{chain}"
+    );
+    assert_untouched(&workspace.pixi, &before);
+}
+
+#[tokio::test]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn fix_detects_a_manifest_changed_while_it_runs() {
+    let workspace = workspace(
+        "[dependencies]\nopenssl = \"*\"\n",
+        &["openssl=3.1.0", "openssl=3.1.1"],
+    )
+    .await;
+    lock_with(&workspace, &["openssl ==3.1.0"]).await;
+    let (_, lock) = snapshot(&workspace.pixi);
+
+    // A concurrent edit lands while the candidate is audited.
+    let manifest_path = workspace.pixi.manifest_path();
+    let first = table(&[("openssl==3.1.0", &["BSLK-SSL"])]);
+    let editing: QueryHandler = Arc::new(move |call, queries| {
+        if call == 1 {
+            let mut contents = fs_err::read_to_string(&manifest_path).unwrap();
+            contents.push_str("\n# edited concurrently\n");
+            fs_err::write(&manifest_path, contents).unwrap();
+        }
+        let empty = HashMap::new();
+        Json(answer(if call == 0 { &first } else { &empty }, &queries)).into_response()
+    });
+    let url = services(
+        editing,
+        vec![fixed_in("BSLK-SSL", "openssl", Some("3.1.1"))],
+    )
+    .await;
+
+    let chain = audit_fails(&workspace.pixi, &url, &["fix"]).await;
+    assert!(
+        chain.contains("changed while `pixi audit fix` was running"),
+        "{chain}"
+    );
+    assert_eq!(snapshot(&workspace.pixi).1, lock, "the lock file changed");
+    assert_no_environments(&workspace.pixi);
+}
+
+// ---------------------------------------------------------------------------
+// Vulnerability lookups
+// ---------------------------------------------------------------------------
+
+#[tokio::test]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn failing_vulnerability_lookups_fail_the_audit_and_the_fix() {
     let workspace = workspace("[dependencies]\nopenssl = \"*\"\n", &["openssl=3.1.0"]).await;
     lock_with(&workspace, &[]).await;
     let before = snapshot(&workspace.pixi);
@@ -569,7 +949,7 @@ async fn failing_vulnerability_lookups_fail_the_audit() {
 
     for (case, router, expected) in cases {
         let url = spawn(router.merge(threat_feeds())).await;
-        for args in [&[][..], &["--json"][..]] {
+        for args in [&[][..], &["fix"][..], &["--json"][..]] {
             let chain = audit_fails(&workspace.pixi, &url, args).await;
             assert!(chain.contains(expected), "{case} ({args:?}): {chain}");
             assert_untouched(&workspace.pixi, &before);
@@ -697,7 +1077,7 @@ async fn basilisk_redirects_are_not_followed() {
         )
         .await
     };
-    for args in [&[][..]] {
+    for args in [&[][..], &["fix"][..]] {
         let err = audit_as(
             &workspace.pixi,
             &Endpoints {
@@ -796,4 +1176,37 @@ async fn acceptance_is_scoped_idempotent_and_requires_an_unfixed_failure() {
         .await
         .expect_err("the stale rule no longer accepts this risk");
     assert_untouched(&workspace.pixi, &accepted);
+}
+
+#[tokio::test]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn fix_upgrades_the_dependent_that_holds_a_vulnerable_transitive_dependency() {
+    let workspace = workspace_with(
+        "[dependencies]\napp = \"*\"\n",
+        &["app=1.0", "app=1.1", "openssl=3.1.0", "openssl=3.1.1"],
+        &[
+            ("app=1.0", "openssl ==3.1.0"),
+            ("app=1.1", "openssl >=3.1.1"),
+        ],
+        &[],
+    )
+    .await;
+    lock_with(&workspace, &["app ==1.0"]).await;
+    let (manifest, _) = snapshot(&workspace.pixi);
+    let url = services(
+        lookup(&[("openssl==3.1.0", &["BSLK-SSL"])]),
+        vec![fixed_in("BSLK-SSL", "openssl", Some("3.1.1"))],
+    )
+    .await;
+    assert_eq!(
+        audit(&workspace.pixi, &url, &["fix"])
+            .await
+            .expect("the solver may move the dependent"),
+        std::process::ExitCode::SUCCESS
+    );
+    assert_eq!(snapshot(&workspace.pixi).0, manifest);
+    assert_no_environments(&workspace.pixi);
+    let lock = workspace.pixi.lock_file().await.expect("lock file");
+    assert!(lock.contains_match_spec("default", workspace.platform, "app ==1.1"));
+    assert!(lock.contains_match_spec("default", workspace.platform, "openssl ==3.1.1"));
 }

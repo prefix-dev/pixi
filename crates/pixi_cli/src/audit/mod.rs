@@ -14,6 +14,7 @@ use error::AuditCommandError;
 mod accept;
 mod clients;
 mod error;
+mod fix;
 mod policy;
 mod render;
 
@@ -69,7 +70,7 @@ pub struct Args {
 }
 
 /// The configuration options that apply to commands that only make network
-/// requests.
+/// requests. `pixi audit fix` solves, so it takes all of them.
 #[derive(Debug, Clone, Default, clap::Args)]
 pub struct NetworkConfigCli {
     /// Path to the file containing the authentication token.
@@ -92,6 +93,17 @@ pub struct NetworkConfigCli {
 
     #[clap(flatten)]
     pub tls: pixi_config::ConfigCliTls,
+}
+
+impl NetworkConfigCli {
+    /// `config` with these options where it does not set them itself.
+    fn fill(self, mut config: pixi_config::ConfigCli) -> pixi_config::ConfigCli {
+        config.auth_file = config.auth_file.or(self.auth_file);
+        config.offline = config.offline.or(self.offline);
+        config.tls.tls_no_verify |= self.tls.tls_no_verify;
+        config.tls.tls_root_certs = config.tls.tls_root_certs.or(self.tls.tls_root_certs);
+        config
+    }
 }
 
 impl From<NetworkConfigCli> for pixi_config::Config {
@@ -163,6 +175,7 @@ impl OutputArgs {
 
 #[derive(Debug, Subcommand)]
 enum Command {
+    Fix(fix::Args),
     Accept(accept::Args),
 }
 
@@ -192,7 +205,8 @@ impl From<WarnOnlyEcosystem> for PackageEcosystem {
     }
 }
 
-/// Audits lock files with the settings of one invocation.
+/// Audits lock files with the settings of one invocation, so the candidate
+/// of `pixi audit fix` is audited exactly like the original.
 struct Auditor<'a> {
     policy: policy::EffectivePolicy,
     environments: &'a [String],
@@ -371,10 +385,11 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
         && audit_options_given
     {
         let name = match command {
+            Command::Fix(_) => "fix",
             Command::Accept(_) => "accept",
         };
         miette::bail!(
-            help = "`pixi audit {name}` always covers every environment and platform",
+            help = "`pixi audit fix` takes its policy and output options after `fix`, and always covers every environment and platform",
             "the audit options before `{name}` do not apply to `pixi audit {name}`"
         );
     }
@@ -386,6 +401,11 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
         Some(Command::Accept(accept_args)) => {
             accept::execute(accept_args, locator.with_cli_config(args.config)).await?;
             Ok(ExitCode::SUCCESS)
+        }
+        Some(Command::Fix(fix_args)) => {
+            let locator = locator.with_cli_config(args.config.fill(fix_args.config.clone()));
+            let session = Session::open(locator, &fix_args.policy).await?;
+            fix::execute(session, fix_args).await
         }
         None => {
             let locator = locator.with_cli_config(args.config.clone());
@@ -406,6 +426,7 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
                 args: &args.output,
                 lock_file_path: &session.lock_file_path,
                 lock_file_contents: &session.lock_file_contents,
+                state: ReportState::Current,
             };
             output.write(&report, &session.policy.policy)?;
             if args.output.format() == Format::Human {
@@ -415,7 +436,7 @@ pub async fn execute(args: Args) -> miette::Result<ExitCode> {
                     ExitCode::FAILURE
                 });
             }
-            verdict(&session.policy.policy, &report)
+            verdict(&session.policy.policy, &report, None)
         }
     }
 }
@@ -425,6 +446,14 @@ struct Output<'a> {
     args: &'a OutputArgs,
     lock_file_path: &'a std::path::Path,
     lock_file_contents: &'a str,
+    state: ReportState,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ReportState {
+    Current,
+    Preview,
+    Applied,
 }
 
 impl Output<'_> {
@@ -478,8 +507,17 @@ impl Output<'_> {
 
     /// Writes `text`, which stands for `report`, like [`Self::write`].
     fn write_text(&self, text: &str, report: &AuditReport, policy: &Policy) -> miette::Result<()> {
-        crate::shared::stdout::print(text)
-            .map_err(|err| miette::miette!("failed to write the report: {}", err.0))?;
+        if let Err(err) = crate::shared::stdout::print(text) {
+            let err = miette::miette!("failed to write the report: {}", err.0);
+            return Err(if self.state == ReportState::Applied {
+                err.wrap_err(format!(
+                    "the lock file at '{}' was already updated",
+                    self.lock_file_path.display()
+                ))
+            } else {
+                err
+            });
+        }
 
         self.write_notices(report, policy);
         Ok(())
@@ -504,8 +542,13 @@ impl Output<'_> {
     }
 }
 
-/// The exit status of `report` under `policy`.
-fn verdict(policy: &Policy, report: &AuditReport) -> miette::Result<ExitCode> {
+/// The exit status of `report` under `policy`. A failure after `applied`
+/// fixes says so, so a partial fix is not mistaken for a passing audit.
+fn verdict(
+    policy: &Policy,
+    report: &AuditReport,
+    applied: Option<&str>,
+) -> miette::Result<ExitCode> {
     let evaluation = policy.evaluate(report);
     if evaluation.passes() {
         return Ok(ExitCode::SUCCESS);
@@ -527,7 +570,10 @@ fn verdict(policy: &Policy, report: &AuditReport) -> miette::Result<ExitCode> {
             evaluation.incomplete.iter().format(" and ")
         ));
     }
-    let message = reasons.join(", and ");
+    let mut message = reasons.join(", and ");
+    if let Some(applied) = applied {
+        message = format!("{applied}, but {message}");
+    }
     Err(if evaluation.incomplete.is_empty() {
         miette::miette!("{message}")
     } else {

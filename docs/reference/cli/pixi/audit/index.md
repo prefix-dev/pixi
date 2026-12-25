@@ -16,6 +16,7 @@ pixi audit [OPTIONS] [COMMAND]
 ## Subcommands
 | Command | Description |
 |---------|-------------|
+| [`fix`](fix.md) | Update the lock file to fixed releases of vulnerable packages |
 | [`accept`](accept.md) | Review failing findings with no known fix and record the selected risks in the manifest |
 
 

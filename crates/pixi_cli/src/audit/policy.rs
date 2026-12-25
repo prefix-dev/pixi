@@ -1,5 +1,7 @@
 //! Combines the `[workspace.audit]` policy with the command line into the
-//! effective policy of one invocation.
+//! effective policy of one invocation. Audits and the verdict after
+//! `pixi audit fix` both use the result, so they agree on which
+//! vulnerabilities fail.
 
 use chrono::NaiveDate;
 use pixi_audit::{IgnoreMode, IgnoreRule, IgnoreScope, PackageEcosystem, Percentile, Policy};

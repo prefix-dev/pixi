@@ -104,7 +104,7 @@ impl<T: Tracker> MainProgressBar<T> {
         state.finish(id);
     }
 
-    /// Called to clear the progress bar.
+    /// Called to clear the progress bar, including items still in progress.
     pub fn clear(&self) {
         let mut state = self.inner.write();
         state.clear();
@@ -126,42 +126,44 @@ impl<T: Tracker> State<T> {
             return;
         }
 
-        // Clear all items that have finished processing.
-        trackers.retain(|_, item| item.finished.is_none());
+        // Forget items still in progress too: a clear comes at a phase boundary, and
+        // the bar must not draw over whatever is printed next. When one solve fails,
+        // the others are aborted and can report finishing after the clear. The
+        // callbacks of forgotten items are ignored.
+        trackers.clear();
 
         // Drop the write lock to the trackers. The progress bar also requires access to
         // entries so holding on to the write lock might deadlock!
-        let is_empty = trackers.is_empty();
         drop(trackers);
 
-        // Clear or update the progress bar.
-        if is_empty {
-            if self.osc_report {
-                pixi_progress::osc::clear_progress();
-            }
-            // We cannot clear the progress bar and restart it later, so replacing it with a
-            // new hidden one is currently the only option.
-            self.title = Some(self.pb.prefix());
-            let new_pb = self
-                .multi_progress
-                .insert_after(&self.pb, ProgressBar::hidden());
-            self.pb.finish_and_clear();
-            self.pb = new_pb;
-        } else {
-            self.update()
+        if self.osc_report {
+            pixi_progress::osc::clear_progress();
         }
+        // We cannot clear the progress bar and restart it later, so replacing it with a
+        // new hidden one is currently the only option.
+        self.title = Some(self.pb.prefix());
+        let new_pb = self
+            .multi_progress
+            .insert_after(&self.pb, ProgressBar::hidden());
+        self.pb.finish_and_clear();
+        self.pb = new_pb;
     }
 
     pub fn start(&mut self, id: usize) {
         let mut trackers = self.tracker.write();
-        trackers.get_mut(&id).expect("missing tracker id").started = Some(Instant::now());
+        let Some(tracker) = trackers.get_mut(&id) else {
+            return;
+        };
+        tracker.started = Some(Instant::now());
         drop(trackers);
         self.update();
     }
 
     pub fn finish(&mut self, id: usize) {
         let mut trackers = self.tracker.write();
-        let tracker = trackers.get_mut(&id).expect("missing tracker id");
+        let Some(tracker) = trackers.get_mut(&id) else {
+            return;
+        };
         if tracker.finished.is_none() {
             let now = Instant::now();
             tracker.started.get_or_insert(now);
@@ -334,5 +336,67 @@ impl<T: Send + Sync + 'static> ProgressTracker for TotalCount<T> {
     fn reset(&mut self, _state: &ProgressState, _now: Instant) {}
     fn write(&self, _state: &ProgressState, w: &mut dyn fmt::Write) {
         write!(w, "{}", self.count).expect("failed to write progress count");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use indicatif::ProgressDrawTarget;
+
+    use super::*;
+
+    fn progress_bar() -> MainProgressBar<String> {
+        let multi_progress = MultiProgress::with_draw_target(ProgressDrawTarget::hidden());
+        let anchor = multi_progress.add(ProgressBar::hidden());
+        MainProgressBar::new(
+            multi_progress,
+            ProgressBarPlacement::After(anchor),
+            "solving".to_owned(),
+        )
+    }
+
+    /// Whether the bar draws anything: it is given its title when it is first
+    /// shown.
+    fn is_shown(bar: &MainProgressBar<String>) -> bool {
+        bar.inner.read().title.is_none()
+    }
+
+    /// When one solve fails the others are aborted, and they can report
+    /// starting or finishing after the clear. That must not show the bar again.
+    #[test]
+    fn clear_forgets_items_in_progress() {
+        let bar = progress_bar();
+        let finished = bar.queued("finished".to_owned());
+        let running = bar.queued("running".to_owned());
+        let queued = bar.queued("queued".to_owned());
+        bar.start(finished);
+        bar.finish(finished);
+        bar.start(running);
+        assert!(is_shown(&bar));
+
+        bar.clear();
+        assert!(!is_shown(&bar));
+
+        bar.finish(running);
+        bar.start(queued);
+        bar.finish(queued);
+        assert!(!is_shown(&bar));
+    }
+
+    /// Items queued after a clear are unaffected by the late callbacks of
+    /// items it forgot.
+    #[test]
+    fn items_queued_after_a_clear_are_tracked_alone() {
+        let bar = progress_bar();
+        let forgotten = bar.queued("forgotten".to_owned());
+        bar.clear();
+
+        let next = bar.queued("next".to_owned());
+        bar.finish(forgotten);
+        assert!(is_shown(&bar));
+        assert!(bar.is_tracked(next));
+        assert!(!bar.is_tracked(forgotten));
+        let state = bar.inner.read();
+        assert_eq!((state.pb.position(), state.pb.length()), (0, Some(1)));
     }
 }
