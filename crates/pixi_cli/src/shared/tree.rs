@@ -54,31 +54,26 @@ pub enum DependencyType {
     Dev { source: String },
 }
 
-/// Whether the text output names the feature of each request.
+/// Whether the inverted tree names the feature of each request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FeatureLabels {
-    /// Show it by default.
+    /// Follow each requested package with a line per request, naming the
+    /// feature and the dependency type.
     Show,
-    /// Leave the feature out,
-    /// because the workspace has only the default feature.
+    /// Label the requested package's own line with its dependency types, as
+    /// the tree without `--invert` does, because the workspace has only the
+    /// default feature.
     Hide,
 }
 
 impl DirectRequirement {
-    /// The text of the request line, or `None` if there is nothing to say.
-    fn label(&self, feature_labels: FeatureLabels) -> Option<String> {
-        let feature = match feature_labels {
-            FeatureLabels::Show => Some(format!("[feature: '{}']", self.feature)),
-            FeatureLabels::Hide => None,
-        };
-        let dependency_type = match &self.dependency_type {
-            DependencyType::Conda => None,
-            DependencyType::Pypi => Some("(pypi)".to_string()),
-            DependencyType::Dev { source } => Some(format!("(dev: {source})")),
-        };
-        match (feature, dependency_type) {
-            (Some(feature), Some(dependency_type)) => Some(format!("{feature} {dependency_type}")),
-            (label, None) | (None, label) => label,
+    /// The text of the request line.
+    fn label(&self) -> String {
+        let feature = format!("[feature: '{}']", self.feature);
+        match &self.dependency_type {
+            DependencyType::Conda => feature,
+            DependencyType::Pypi => format!("{feature} (pypi)"),
+            DependencyType::Dev { source } => format!("{feature} (dev: {source})"),
         }
     }
 }
@@ -501,38 +496,38 @@ pub fn print_tree(
                 } else {
                     UTF8_SYMBOLS.down
                 };
-                print_children(handle, &format!("{prefix} "), root, None)?;
+                print_children(handle, &format!("{prefix} "), root, false)?;
             }
         }
         Tree::Inverted { roots, .. } => {
+            let request_lines = feature_labels == FeatureLabels::Show;
             for root in roots {
-                print_node(handle, "\n", root, "", true)?;
-                print_children(handle, "", root, Some(feature_labels))?;
+                print_node(handle, "\n", root, "", request_lines)?;
+                print_children(handle, "", root, request_lines)?;
             }
         }
     }
     Ok(())
 }
 
-/// Prints the children of `node`. With `feature_labels`, the features that
+/// Prints the children of `node`. With `request_lines`, the features that
 /// request the node come first, each as the end of a branch, unless the node
 /// is deduplicated.
 fn print_children(
     handle: &mut impl Write,
     prefix: &str,
     node: &TreeNode,
-    feature_labels: Option<FeatureLabels>,
+    request_lines: bool,
 ) -> std::io::Result<()> {
-    let show_requests = feature_labels.is_some();
-    let requests: Vec<String> = match feature_labels {
-        // A deduplicated node was shown with its requests earlier.
-        Some(feature_labels) if !node.is_deduplicated => node
-            .requested_in
+    let requests: Vec<String> = if request_lines && !node.is_deduplicated {
+        node.requested_in
             .iter()
             .flatten()
-            .filter_map(|request| request.label(feature_labels))
-            .collect(),
-        _ => Vec::new(),
+            .map(DirectRequirement::label)
+            .collect()
+    } else {
+        // A deduplicated node was shown with its requests earlier.
+        Vec::new()
     };
     let children = node.children.nodes();
     let count = requests.len() + children.len();
@@ -560,33 +555,44 @@ fn print_children(
             &format!("{prefix}{symbol} "),
             child,
             "",
-            show_requests,
+            request_lines,
         )?;
         print_children(
             handle,
             &format!("{prefix}{continuation} "),
             child,
-            feature_labels,
+            request_lines,
         )?;
     }
     Ok(())
 }
 
-/// Prints one line for `node`. With `show_requests`, the `[dev]` entries that
-/// require the node are left to its request lines.
+/// Prints one line for `node`, labelled `(pypi)` if a PyPI dependency requests
+/// it and with the `[dev]` entries that require it. With `request_lines`, both
+/// are left to its request lines.
 fn print_node(
     handle: &mut impl Write,
     prefix: &str,
     node: &TreeNode,
     note: &str,
-    show_requests: bool,
+    request_lines: bool,
 ) -> std::io::Result<()> {
     let extras_label = if node.via_extras.is_empty() {
         String::new()
     } else {
         format!("(extra: {})", node.via_extras.join(", "))
     };
-    let dev_label = if show_requests || node.dev_sources.is_empty() {
+    let is_pypi_request = node
+        .requested_in
+        .iter()
+        .flatten()
+        .any(|request| request.dependency_type == DependencyType::Pypi);
+    let pypi_label = if request_lines || !is_pypi_request {
+        ""
+    } else {
+        " (pypi)"
+    };
+    let dev_label = if request_lines || node.dev_sources.is_empty() {
         String::new()
     } else {
         format!(" (dev: {})", node.dev_sources.join(", "))
@@ -607,11 +613,12 @@ fn print_node(
     });
     write_or_exit(writeln!(
         handle,
-        "{}{} {} {}{}{}{}",
+        "{}{} {} {}{}{}{}{}",
         prefix,
         name,
         version,
         console::style(extras_label).fg(Color::Cyan),
+        console::style(pypi_label).fg(Color::Magenta),
         console::style(dev_label).fg(Color::Magenta),
         if node.is_deduplicated { " (*)" } else { "" },
         console::style(note).dim()
@@ -848,21 +855,18 @@ mod tests {
         ");
     }
 
-    /// Without feature labels, a conda request has no line, and the other
-    /// requests keep only their table.
+    /// Without feature labels, the requested packages are labelled with their
+    /// dependency types on their own line, as in the tree without `--invert`.
     #[test]
     fn inverted_tree_without_feature_labels() {
         let tree = inverted("^c$");
         insta::assert_snapshot!(render_text(&tree, FeatureLabels::Hide), @r"
-        c 1.0
-        ├── (dev: mypkg)
-        ├── (dev: otherpkg)
+        c 1.0  (dev: mypkg, otherpkg)
         ├── a 1.0
-        │   └── c 1.0  (*)
+        │   └── c 1.0  (dev: mypkg, otherpkg) (*)
         ├── b 1.0
         │   └── a 1.0  (*)
-        └── d 1.0
-            └── (pypi)
+        └── d 1.0  (pypi)
         ");
     }
 
