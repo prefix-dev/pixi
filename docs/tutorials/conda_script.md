@@ -46,9 +46,11 @@ Here are examples for languages that have a great selection of libraries on cond
 
 === "Python"
 
+    <!-- fmt: off -->
     ```py title="main.py"
     --8<-- "docs/source_files/conda_scripts/main.py"
     ```
+    <!-- fmt: on -->
 
 === "R"
 
