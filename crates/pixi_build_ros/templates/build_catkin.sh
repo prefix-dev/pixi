@@ -34,17 +34,19 @@ fi
 echo "USING PYTHON_EXECUTABLE=${PYTHON_EXECUTABLE}"
 echo "USING PKG_CONFIG_EXECUTABLE=${PKG_CONFIG_EXECUTABLE}"
 
-export ROS_PYTHON_VERSION=$($PYTHON_EXECUTABLE -c "import sys; print('%i.%i' % (sys.version_info[0:2]))")
-echo "Using Python $ROS_PYTHON_VERSION"
+PYTHON_MAJOR_MINOR=$($PYTHON_EXECUTABLE -c "import sys; print('%i.%i' % (sys.version_info[0:2]))")
+echo "Using Python $PYTHON_MAJOR_MINOR"
+# ROS expects only the major version here (REP 149)
+export ROS_PYTHON_VERSION=3
 # Fix up SP_DIR which for some reason might contain a path to a wrong Python version
-FIXED_SP_DIR=$(echo $SP_DIR | sed -E "s/python[0-9]+\.[0-9]+/python$ROS_PYTHON_VERSION/")
+FIXED_SP_DIR=$(echo $SP_DIR | sed -E "s/python[0-9]+\.[0-9]+/python$PYTHON_MAJOR_MINOR/")
 echo "Using site-package dir ${FIXED_SP_DIR}"
 
 # see https://github.com/conda-forge/cross-python-feedstock/issues/24
 if [[ $CONDA_BUILD_CROSS_COMPILATION == "1" ]]; then
-    find $PREFIX/lib/cmake -type f -exec sed -i "s~\${_IMPORT_PREFIX}/lib/python$ROS_PYTHON_VERSION/site-packages~$BUILD_PREFIX/lib/python$ROS_PYTHON_VERSION/site-packages~g" {} + || true
-    find $PREFIX/share/rosidl* -type f -exec sed -i "s~$PREFIX/lib/python$ROS_PYTHON_VERSION/site-packages~$BUILD_PREFIX/lib/python$ROS_PYTHON_VERSION/site-packages~g" {} + || true
-    find $PREFIX/share/rosidl* -type f -exec sed -i "s~\${_IMPORT_PREFIX}/lib/python$ROS_PYTHON_VERSION/site-packages~$BUILD_PREFIX/lib/python$ROS_PYTHON_VERSION/site-packages~g" {} + || true
+    find $PREFIX/lib/cmake -type f -exec sed -i "s~\${_IMPORT_PREFIX}/lib/python$PYTHON_MAJOR_MINOR/site-packages~$BUILD_PREFIX/lib/python$PYTHON_MAJOR_MINOR/site-packages~g" {} + || true
+    find $PREFIX/share/rosidl* -type f -exec sed -i "s~$PREFIX/lib/python$PYTHON_MAJOR_MINOR/site-packages~$BUILD_PREFIX/lib/python$PYTHON_MAJOR_MINOR/site-packages~g" {} + || true
+    find $PREFIX/share/rosidl* -type f -exec sed -i "s~\${_IMPORT_PREFIX}/lib/python$PYTHON_MAJOR_MINOR/site-packages~$BUILD_PREFIX/lib/python$PYTHON_MAJOR_MINOR/site-packages~g" {} + || true
     find $PREFIX/lib/cmake -type f -exec sed -i 's~message(FATAL_ERROR "The imported target~message(WARNING "The imported target~g' {} + || true
     # way around bad CPU type issues
     # rm $PREFIX/bin/doxygen || echo "doxygen not found"

@@ -81,21 +81,24 @@ else
 fi
 echo "USING PYTHON_EXECUTABLE=${PYTHON_EXECUTABLE}"
 
-export ROS_PYTHON_VERSION=$("$PYTHON_EXECUTABLE" -c "import sys; print('%i.%i' % (sys.version_info[0:2]))")
-echo "Using Python ${ROS_PYTHON_VERSION}"
+# No newline in the output: bash would keep the carriage return of Windows' "\r\n"
+PYTHON_MAJOR_MINOR=$("$PYTHON_EXECUTABLE" -c "import sys; sys.stdout.write('%i.%i' % sys.version_info[:2])")
+echo "Using Python ${PYTHON_MAJOR_MINOR}"
+# ROS expects only the major version here (REP 149)
+export ROS_PYTHON_VERSION=3
 
 export ROS_DISTRO="@(distro)"
 
 # see https://github.com/conda-forge/cross-python-feedstock/issues/24
 if [[ "${CONDA_BUILD_CROSS_COMPILATION:-}" == "1" ]]; then
-  find $PREFIX/lib/cmake -type f -exec sed -i "s~\${_IMPORT_PREFIX}/lib/python${ROS_PYTHON_VERSION}/site-packages~${BUILD_PREFIX}/lib/python${ROS_PYTHON_VERSION}/site-packages~g" {} + || true
-  find $PREFIX/share/rosidl* -type f -exec sed -i "s~${PREFIX}/lib/python${ROS_PYTHON_VERSION}/site-packages~${BUILD_PREFIX}/lib/python${ROS_PYTHON_VERSION}/site-packages~g" {} + || true
-  find $PREFIX/share/rosidl* -type f -exec sed -i "s~\${_IMPORT_PREFIX}/lib/python${ROS_PYTHON_VERSION}/site-packages~${BUILD_PREFIX}/lib/python${ROS_PYTHON_VERSION}/site-packages~g" {} + || true
+  find $PREFIX/lib/cmake -type f -exec sed -i "s~\${_IMPORT_PREFIX}/lib/python${PYTHON_MAJOR_MINOR}/site-packages~${BUILD_PREFIX}/lib/python${PYTHON_MAJOR_MINOR}/site-packages~g" {} + || true
+  find $PREFIX/share/rosidl* -type f -exec sed -i "s~${PREFIX}/lib/python${PYTHON_MAJOR_MINOR}/site-packages~${BUILD_PREFIX}/lib/python${PYTHON_MAJOR_MINOR}/site-packages~g" {} + || true
+  find $PREFIX/share/rosidl* -type f -exec sed -i "s~\${_IMPORT_PREFIX}/lib/python${PYTHON_MAJOR_MINOR}/site-packages~${BUILD_PREFIX}/lib/python${PYTHON_MAJOR_MINOR}/site-packages~g" {} + || true
   find $PREFIX/lib/cmake -type f -exec sed -i "s~message(FATAL_ERROR \"The imported target~message(WARNING \"The imported target~g" {} + || true
   # The cross-python interpreter reports NumPy's headers in $BUILD_PREFIX, which
   # CMAKE_FIND_ROOT_PATH_MODE_INCLUDE=ONLY hides from FindPython3; point it at the
   # target's NumPy instead (numpy 2 moved them from core/ to _core/).
-  for NUMPY_INCLUDE_DIR in "$PREFIX"/lib/python${ROS_PYTHON_VERSION}/site-packages/numpy/{_core,core}/include; do
+  for NUMPY_INCLUDE_DIR in "$PREFIX"/lib/python${PYTHON_MAJOR_MINOR}/site-packages/numpy/{_core,core}/include; do
     if [[ -d "$NUMPY_INCLUDE_DIR" ]]; then
       PLATFORM_CMAKE_ARGS="$PLATFORM_CMAKE_ARGS -DPython3_NumPy_INCLUDE_DIR=$NUMPY_INCLUDE_DIR"
       break
@@ -120,7 +123,7 @@ if [[ -n "${SP_DIR:-}" ]]; then
 elif [[ $WIN == 1 ]]; then
   export PYTHON_INSTALL_DIR="../Lib/site-packages"
 else
-  export PYTHON_INSTALL_DIR="lib/python${ROS_PYTHON_VERSION}/site-packages"
+  export PYTHON_INSTALL_DIR="lib/python${PYTHON_MAJOR_MINOR}/site-packages"
 fi
 echo "Using PYTHON_INSTALL_DIR: $PYTHON_INSTALL_DIR"
 
@@ -139,7 +142,7 @@ if [[ $target_platform =~ emscripten.* ]]; then
 
   export BUILD_TYPE="Debug"
   EXTRA_CMAKE_ARGS=" \
-      -DPYTHON_SOABI="cpython-${ROS_PYTHON_VERSION//./}-wasm32-emscripten" \
+      -DPYTHON_SOABI="cpython-${PYTHON_MAJOR_MINOR//./}-wasm32-emscripten" \
       -DRMW_IMPLEMENTATION=rmw_wasm_cpp \
       -DCMAKE_FIND_ROOT_PATH=$PREFIX \
       -DCMAKE_POSITION_INDEPENDENT_CODE=TRUE \
