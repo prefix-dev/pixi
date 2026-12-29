@@ -33,7 +33,7 @@ pixi init [OPTIONS] [PATH]
 <br>**options**: `pixi`, `pyproject`, `mojoproject`, `pep723`, `conda-script`
 - <a id="arg---scm" href="#arg---scm">`--scm <SCM>`</a>
 :  Source Control Management used for this workspace
-<br>**options**: `github`, `gitlab`, `codeberg`
+<br>**options**: `github`, `gitlab`, `codeberg`, `none`
 - <a id="arg---conda-pypi-map" href="#arg---conda-pypi-map">`--conda-pypi-map <CONDA_PYPI_MAP>`</a>
 :  Set conda↔PyPI mapping configuration
 

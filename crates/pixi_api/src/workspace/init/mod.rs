@@ -828,6 +828,11 @@ fn create_or_append_file(path: &Path, template: &str) -> std::io::Result<()> {
 }
 
 fn create_scm_files(options: &InitOptions, dir: &Path) {
+    let git_attributes = options.scm.as_ref().unwrap_or(&GitAttributes::Github);
+    if matches!(git_attributes, GitAttributes::None) {
+        return;
+    }
+
     let gitignore_path = dir.join(".gitignore");
     let gitattributes_path = dir.join(".gitattributes");
     // create a .gitignore if one is missing
@@ -841,10 +846,10 @@ fn create_scm_files(options: &InitOptions, dir: &Path) {
         );
     }
 
-    let git_attributes = options.scm.as_ref().unwrap_or(&GitAttributes::Github);
-
     // create a .gitattributes if one is missing
-    if let Err(e) = create_or_append_file(&gitattributes_path, git_attributes.template()) {
+    if let Some(template) = git_attributes.template()
+        && let Err(e) = create_or_append_file(&gitattributes_path, template)
+    {
         tracing::warn!(
             "Warning, couldn't update '{}' because of: {}",
             gitattributes_path.to_string_lossy(),
@@ -906,6 +911,63 @@ mod tests {
         assert_eq!(read_file_content(&file_path3), "data/\nTemplate Content");
 
         dir.close().unwrap();
+    }
+
+    #[test]
+    fn test_create_scm_files() {
+        let make_options = |dir: &Path, scm: Option<GitAttributes>| InitOptions {
+            path: dir.to_path_buf(),
+            channels: None,
+            platforms: vec![],
+            env_file: None,
+            format: None,
+            scm,
+            conda_pypi_mapping: None,
+        };
+
+        let default_dir = tempdir().unwrap();
+        create_scm_files(&make_options(default_dir.path(), None), default_dir.path());
+        assert!(default_dir.path().join(".gitignore").is_file());
+        assert_eq!(
+            fs_err::read_to_string(default_dir.path().join(".gitattributes")).unwrap(),
+            GitAttributes::Github.template().unwrap()
+        );
+
+        let gitlab_dir = tempdir().unwrap();
+        create_scm_files(
+            &make_options(gitlab_dir.path(), Some(GitAttributes::Gitlab)),
+            gitlab_dir.path(),
+        );
+        assert!(gitlab_dir.path().join(".gitignore").is_file());
+        assert_eq!(
+            fs_err::read_to_string(gitlab_dir.path().join(".gitattributes")).unwrap(),
+            GitAttributes::Gitlab.template().unwrap()
+        );
+
+        assert_eq!(GitAttributes::None.template(), None);
+
+        let none_empty_dir = tempdir().unwrap();
+        create_scm_files(
+            &make_options(none_empty_dir.path(), Some(GitAttributes::None)),
+            none_empty_dir.path(),
+        );
+        assert!(!none_empty_dir.path().join(".gitignore").exists());
+        assert!(!none_empty_dir.path().join(".gitattributes").exists());
+
+        let none_existing_dir = tempdir().unwrap();
+        let gitignore = none_existing_dir.path().join(".gitignore");
+        let gitattributes = none_existing_dir.path().join(".gitattributes");
+        fs_err::write(&gitignore, "keep-me/\n").unwrap();
+        fs_err::write(&gitattributes, "*.dat binary\n").unwrap();
+        create_scm_files(
+            &make_options(none_existing_dir.path(), Some(GitAttributes::None)),
+            none_existing_dir.path(),
+        );
+        assert_eq!(fs_err::read_to_string(&gitignore).unwrap(), "keep-me/\n");
+        assert_eq!(
+            fs_err::read_to_string(&gitattributes).unwrap(),
+            "*.dat binary\n"
+        );
     }
 
     fn assert_conda_pypi_map_render_roundtrips(mapping: CondaPypiMap) {

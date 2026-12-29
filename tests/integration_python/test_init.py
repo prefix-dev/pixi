@@ -116,3 +116,28 @@ def test_pixi_init_gitignore_append_newline(pixi: Path, tmp_pixi_workspace: Path
     gitignore_content = gitignore_path.read_text()
     assert gitignore_content.startswith("data/\n")
     assert ".pixi/*" in gitignore_content
+
+
+def test_pixi_init_scm_none_skips_vcs_files(pixi: Path, tmp_pixi_workspace: Path) -> None:
+    fresh_dir = tmp_pixi_workspace / "fresh"
+    verify_cli_command([pixi, "init", "--scm", "none", fresh_dir])
+    assert (fresh_dir / "pixi.toml").is_file()
+    assert not (fresh_dir / ".gitignore").exists()
+    assert not (fresh_dir / ".gitattributes").exists()
+
+    existing_dir = tmp_pixi_workspace / "existing"
+    existing_dir.mkdir()
+    gitignore = existing_dir / ".gitignore"
+    gitattributes = existing_dir / ".gitattributes"
+    gitignore.write_text("custom-ignore/\n")
+    gitattributes.write_text("*.bin binary\n")
+    env_file = existing_dir / "environment.yml"
+    env_file.write_text("name: test\nchannels:\n  - conda-forge\ndependencies:\n  - python=3.13\n")
+
+    verify_cli_command(
+        [pixi, "init", "--import", "environment.yml", "--scm", "none"],
+        cwd=existing_dir,
+    )
+    assert (existing_dir / "pixi.toml").is_file()
+    assert gitignore.read_text() == "custom-ignore/\n"
+    assert gitattributes.read_text() == "*.bin binary\n"
