@@ -13,7 +13,7 @@ use std::{
     path::Path,
 };
 
-use rattler_conda_types::RepoDataRecord;
+use rattler_conda_types::{PackageName, RepoDataRecord};
 use serde::{Deserialize, Serialize};
 use xxhash_rust::xxh3::Xxh3;
 
@@ -21,7 +21,8 @@ use crate::environment_lock::{FINGERPRINT_WIDTH, marker_path};
 
 /// Fingerprint of every record installed into a prefix.
 /// Folds each record's name and checksum (or package identity), sorted by
-/// name so the result is order-independent.
+/// name so the result is independent of package ordering. An install also
+/// accounts for any packages it intentionally ignores.
 #[derive(Clone, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct EnvironmentFingerprint(String);
@@ -29,6 +30,14 @@ pub struct EnvironmentFingerprint(String);
 impl EnvironmentFingerprint {
     /// Compute the fingerprint using existing record metadata (no file I/O).
     pub fn compute<'a>(records: impl IntoIterator<Item = &'a RepoDataRecord>) -> Self {
+        Self::compute_for_install(records, [])
+    }
+
+    /// Fingerprint an install's packages and exclusions.
+    pub fn compute_for_install<'a>(
+        records: impl IntoIterator<Item = &'a RepoDataRecord>,
+        ignored_packages: impl IntoIterator<Item = &'a PackageName>,
+    ) -> Self {
         let mut inputs: Vec<&RepoDataRecord> = records.into_iter().collect();
         inputs.sort_by(|a, b| {
             a.package_record
@@ -61,6 +70,12 @@ impl EnvironmentFingerprint {
                 }
             }
         }
+        // Include the empty set as well, since older Pixi versions recorded
+        // the same fingerprint for partial and full installs.
+        let mut ignored_names: Vec<_> = ignored_packages.into_iter().collect();
+        ignored_names.sort_unstable();
+        "ignored-packages".hash(&mut hasher);
+        ignored_names.hash(&mut hasher);
         let s = format!("{:016x}", hasher.finish());
         debug_assert_eq!(s.len(), FINGERPRINT_WIDTH);
         EnvironmentFingerprint(s)

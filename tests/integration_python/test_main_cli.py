@@ -1270,6 +1270,29 @@ def test_pixi_manifest_path(pixi: Path, tmp_pixi_workspace: Path) -> None:
     )
 
 
+def test_full_install_after_skip(
+    pixi: Path, tmp_pixi_workspace: Path, dummy_channel_1: str
+) -> None:
+    manifest = tmp_pixi_workspace / "pixi.toml"
+    manifest.write_text(f"""
+[workspace]
+channels = ["{dummy_channel_1}"]
+platforms = ["{CURRENT_PLATFORM}"]
+
+[dependencies]
+dummy-a = "==0.1.0"
+""")
+    install = [pixi, "install", "--manifest-path", manifest]
+    conda_meta = tmp_pixi_workspace / ".pixi" / "envs" / "default" / "conda-meta"
+
+    verify_cli_command([*install, "--skip", "dummy-c"])
+    assert any(conda_meta.glob("dummy-a-*.json"))
+    assert not any(conda_meta.glob("dummy-c-*.json"))
+
+    verify_cli_command(install)
+    assert any(conda_meta.glob("dummy-c-*.json"))
+
+
 def test_pixi_lock(pixi: Path, tmp_pixi_workspace: Path, dummy_channel_1: str) -> None:
     manifest_path = tmp_pixi_workspace / "pixi.toml"
     lock_file_path = tmp_pixi_workspace / "pixi.lock"
