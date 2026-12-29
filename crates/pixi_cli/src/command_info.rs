@@ -1,6 +1,5 @@
 use clap::CommandFactory;
 use is_executable::IsExecutable;
-use miette::{Context, IntoDiagnostic};
 use pixi_config::pixi_home;
 use std::collections::{HashMap, HashSet};
 use std::env;
@@ -114,17 +113,54 @@ pub fn find_external_subcommand(cmd: &str) -> Option<PathBuf> {
     })
 }
 
+/// An error from running an external `pixi-<name>` subcommand.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum ExternalCommandError {
+    #[error("no external subcommand was passed")]
+    NoSubcommand,
+
+    #[error("failed to set the ctrl-c handler")]
+    CtrlCHandler(#[source] ctrlc::Error),
+
+    #[error("failed to print the unrecognized subcommand error")]
+    PrintUnrecognized(#[source] std::io::Error),
+
+    #[cfg(target_family = "unix")]
+    #[error("failed to execute command '{program}'")]
+    Exec {
+        program: String,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[cfg(target_family = "windows")]
+    #[error("failed to spawn the child process '{program}'")]
+    Spawn {
+        program: String,
+        #[source]
+        source: std::io::Error,
+    },
+
+    #[cfg(target_family = "windows")]
+    #[error("failed to wait for the child process '{program}'")]
+    Wait {
+        program: String,
+        #[source]
+        source: std::io::Error,
+    },
+}
+
 /// Execute an external subcommand
 pub fn execute_external_command(args: Vec<String>) -> miette::Result<ExitCode> {
-    let command_name = args
-        .first()
-        .ok_or_else(|| miette::miette!("No external subcommand was passed"))?;
+    execute_external_command_inner(args).map_err(miette::Report::new)
+}
+
+fn execute_external_command_inner(args: Vec<String>) -> Result<ExitCode, ExternalCommandError> {
+    let command_name = args.first().ok_or(ExternalCommandError::NoSubcommand)?;
     let command_args = &args[1..];
 
     if let Some(path) = find_external_subcommand(command_name) {
-        ctrlc::set_handler(move || {})
-            .into_diagnostic()
-            .wrap_err("Couldn't set the ctrl-c handler")?;
+        ctrlc::set_handler(move || {}).map_err(ExternalCommandError::CtrlCHandler)?;
 
         let mut command = std::process::Command::new(&path);
         command.args(command_args);
@@ -146,7 +182,8 @@ pub fn execute_external_command(args: Vec<String>) -> miette::Result<ExitCode> {
             .styles(styles)
             .error(clap::error::ErrorKind::InvalidSubcommand, message);
         let exit_code = process_exit::exit_code_from_code(error.exit_code());
-        crate::shared::stdout::ignore_broken_pipe(error.print()).into_diagnostic()?;
+        crate::shared::stdout::ignore_broken_pipe(error.print())
+            .map_err(ExternalCommandError::PrintUnrecognized)?;
         Ok(exit_code)
     }
 }
@@ -177,37 +214,40 @@ fn search_directories() -> Option<Vec<PathBuf>> {
 mod imp {
     use std::os::unix::process::CommandExt;
 
+    use super::ExternalCommandError;
+
     pub(crate) fn execute_command(
         mut command: std::process::Command,
-    ) -> miette::Result<std::process::ExitCode> {
-        let error = command.exec();
-        Err(miette::miette!(
-            "Failed to execute command '{}': {}",
-            command.get_program().to_string_lossy(),
-            error
-        ))
+    ) -> Result<std::process::ExitCode, ExternalCommandError> {
+        let source = command.exec();
+        Err(ExternalCommandError::Exec {
+            program: command.get_program().to_string_lossy().into_owned(),
+            source,
+        })
     }
 }
 
 #[cfg(target_family = "windows")]
 mod imp {
-    use miette::{Context, IntoDiagnostic};
+    use super::ExternalCommandError;
 
     /// On windows, we will rely on spawning the child process
     /// using `CreateProcess``
     /// and waiting for it to complete, since we cannot use `exec`.
     pub(crate) fn execute_command(
         mut command: std::process::Command,
-    ) -> miette::Result<std::process::ExitCode> {
-        let mut child = command.spawn().into_diagnostic().wrap_err(format!(
-            "Couldn't spawn the child process {}",
-            command.get_program().to_string_lossy()
-        ))?;
+    ) -> Result<std::process::ExitCode, ExternalCommandError> {
+        let program = command.get_program().to_string_lossy().into_owned();
+        let mut child = command
+            .spawn()
+            .map_err(|source| ExternalCommandError::Spawn {
+                program: program.clone(),
+                source,
+            })?;
 
-        let status = child.wait().into_diagnostic().wrap_err(format!(
-            "Couldn't wait for the child process {}",
-            command.get_program().to_string_lossy()
-        ))?;
+        let status = child
+            .wait()
+            .map_err(|source| ExternalCommandError::Wait { program, source })?;
 
         Ok(super::process_exit::exit_code_from_status(status))
     }

@@ -4,10 +4,10 @@ use std::io::{Seek, Write};
 use flate2::read::GzDecoder;
 use tar::Archive;
 
-use miette::{IntoDiagnostic, WrapErr};
-use pixi_config::{Config, ConfigCliTls};
+use pixi_config::{Config, ConfigCliTls, ConfigError};
 use pixi_consts::consts;
-use pixi_utils::reqwest::build_reqwest_clients;
+use pixi_utils::reqwest::{ReqwestClientError, build_reqwest_clients};
+use reqwest::StatusCode;
 use reqwest_middleware::ClientWithMiddleware;
 
 use tempfile::{NamedTempFile, TempDir};
@@ -16,7 +16,114 @@ use url::Url;
 use std::str::FromStr;
 
 use crate::GlobalOptions;
+use crate::offline::NetworkRequiredError;
 use pixi_reporters::format_release_notes;
+
+/// An error from `pixi self-update`.
+#[derive(Debug, thiserror::Error, miette::Diagnostic)]
+pub(crate) enum SelfUpdateError {
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Config(#[from] ConfigError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    NetworkRequired(#[from] NetworkRequiredError),
+
+    #[error("invalid `--from-url` '{url}'")]
+    InvalidFromUrl {
+        url: String,
+        #[source]
+        source: url::ParseError,
+    },
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Client(#[from] ReqwestClientError),
+
+    #[error(transparent)]
+    Version(#[from] VersionError),
+
+    #[error("failed to fetch '{url}'")]
+    Fetch {
+        url: String,
+        #[source]
+        source: reqwest_middleware::Error,
+    },
+
+    #[error("'{url}' returned {status}")]
+    UnsuccessfulStatus { url: String, status: StatusCode },
+
+    #[error("'{url}' does not contain any releases")]
+    NoReleases { url: String },
+
+    #[error("tag name '{tag}' must start with 'v'")]
+    TagWithoutV { tag: String },
+
+    #[error("'{url}' redirected to '{final_url}', which is not a release tag")]
+    NotAReleaseTag { url: String, final_url: String },
+
+    #[error("failed to ask for confirmation")]
+    Confirm(#[source] dialoguer::Error),
+
+    #[error("failed to create a temporary file for the download")]
+    CreateTempFile(#[source] std::io::Error),
+
+    #[error("failed to download '{url}'")]
+    Download {
+        url: String,
+        #[source]
+        source: reqwest_middleware::Error,
+    },
+
+    #[error("failed to download '{url}'")]
+    DownloadBody {
+        url: String,
+        #[source]
+        source: reqwest::Error,
+    },
+
+    #[error("failed to write the downloaded archive")]
+    WriteArchive(#[source] std::io::Error),
+
+    #[error("failed to create a temporary directory to unpack the archive")]
+    CreateTempDir(#[source] std::io::Error),
+
+    #[error("failed to unpack the archive")]
+    UnpackTarGz(#[source] std::io::Error),
+
+    #[error("failed to extract the file name from '{0}'")]
+    ArchiveEntryWithoutFileName(String),
+
+    #[error("failed to unpack the archive")]
+    UnpackZip(#[source] zip::result::ZipError),
+
+    #[error("unsupported archive format: '{0}'")]
+    UnsupportedArchive(&'static str),
+
+    #[error("failed to replace the pixi binary")]
+    Replace(#[source] std::io::Error),
+
+    #[error("this version of pixi was built without self-update support")]
+    #[diagnostic(help("use your package manager to update pixi"))]
+    Disabled,
+
+    #[error("{0}")]
+    DisabledWithMessage(&'static str),
+}
+
+/// Fetching the release notes failed; reported as a warning only.
+#[derive(Debug, thiserror::Error)]
+enum ReleaseNotesError {
+    #[error(transparent)]
+    Request(#[from] reqwest_middleware::Error),
+
+    #[error(transparent)]
+    Body(#[from] reqwest::Error),
+
+    #[error("server returned {0}")]
+    Status(StatusCode),
+}
 
 /// Pixi publishes stable releases and `git describe` nightlies. A nightly
 /// follows its base release; its commit distance is compared numerically.
@@ -54,7 +161,7 @@ impl FromStr for Version {
 }
 
 #[derive(Debug, thiserror::Error)]
-enum VersionError {
+pub(crate) enum VersionError {
     #[error(transparent)]
     Release(#[from] rattler_conda_types::ParseVersionError),
     #[error("expected a nightly version of the form <release>-<distance>-g<hash>")]
@@ -204,7 +311,7 @@ fn archive_name(os: &str, arch: &str) -> Option<&'static str> {
 async fn latest_version(
     client: &ClientWithMiddleware,
     channel: ReleaseChannel,
-) -> miette::Result<Version> {
+) -> Result<Version, SelfUpdateError> {
     // GitHub redirects the /latest endpoint to /tag/vX.Y.Z, so the tag is the
     // last segment of the final URL.
     let url = format!("{}/latest", channel.releases_url());
@@ -214,27 +321,31 @@ async fn latest_version(
         .header("User-Agent", user_agent())
         .send()
         .await
-        .into_diagnostic()
-        .wrap_err_with(|| format!("failed to fetch {url}"))?;
+        .map_err(|source| SelfUpdateError::Fetch {
+            url: url.clone(),
+            source,
+        })?;
     if !response.status().is_success() {
-        miette::bail!("{url} returned {}", response.status());
+        return Err(SelfUpdateError::UnsuccessfulStatus {
+            url,
+            status: response.status(),
+        });
     }
     let final_url = response.url();
     let mut segments = final_url.path_segments().into_iter().flatten().rev();
     match (segments.next(), segments.next()) {
         // /latest redirect took us back to /releases instead of /tag/vX.Y.Z
-        (Some("releases"), _) => {
-            miette::bail!("{url} does not contain any releases");
-        }
+        (Some("releases"), _) => Err(SelfUpdateError::NoReleases { url }),
         (Some(tag), Some("tag")) => match tag.strip_prefix('v') {
-            Some(version) => Version::from_str(version).into_diagnostic(),
-            None => {
-                miette::bail!("tag name '{tag}' must start with 'v'");
-            }
+            Some(version) => Ok(Version::from_str(version)?),
+            None => Err(SelfUpdateError::TagWithoutV {
+                tag: tag.to_owned(),
+            }),
         },
-        _ => {
-            miette::bail!("{url} redirected to {final_url}, which is not a release tag");
-        }
+        _ => Err(SelfUpdateError::NotAReleaseTag {
+            url,
+            final_url: final_url.to_string(),
+        }),
     }
 }
 
@@ -242,7 +353,7 @@ async fn fetch_release_notes(
     client: &ClientWithMiddleware,
     channel: ReleaseChannel,
     version: &Option<Version>,
-) -> miette::Result<String> {
+) -> Result<String, ReleaseNotesError> {
     let url = if let Some(version) = version {
         format!("{}/v{}", channel.api_by_tag(), version)
     } else {
@@ -253,11 +364,10 @@ async fn fetch_release_notes(
         .get(&url)
         .header("User-Agent", user_agent())
         .send()
-        .await
-        .into_diagnostic()?;
+        .await?;
 
     if response.status().is_success() {
-        let release_response: ReleaseResponse = response.json().await.into_diagnostic()?;
+        let release_response: ReleaseResponse = response.json().await?;
 
         // We only care for the date, not the time
         let date = release_response
@@ -276,7 +386,7 @@ async fn fetch_release_notes(
             release_response.body.trim()
         ))
     } else {
-        miette::bail!("Status code {}", response.status());
+        Err(ReleaseNotesError::Status(response.status()))
     }
 }
 
@@ -293,6 +403,12 @@ fn config_from_args(args: &Args) -> Config {
 /// * `args` - The self-update specific arguments.
 /// * `global_options` - Reference to the global CLI options.
 pub async fn execute(args: Args, global_options: &GlobalOptions) -> miette::Result<()> {
+    Box::pin(execute_inner(args, global_options))
+        .await
+        .map_err(miette::Report::new)
+}
+
+async fn execute_inner(args: Args, global_options: &GlobalOptions) -> Result<(), SelfUpdateError> {
     let source = args.config_source.source();
     let config = Config::try_load_global_with(&source)?.merge_config(config_from_args(&args));
 
@@ -307,9 +423,12 @@ pub async fn execute(args: Args, global_options: &GlobalOptions) -> miette::Resu
 
     // Exam the validity of provided url
     if let Some(ref url) = args.from_url
-        && let Err(err) = Url::parse(url)
+        && let Err(source) = Url::parse(url)
     {
-        miette::bail!("URL: {}. Url validation failed: {}", url, err);
+        return Err(SelfUpdateError::InvalidFromUrl {
+            url: url.clone(),
+            source,
+        });
     }
 
     // A single client serves every request so TLS, proxy, and auth settings
@@ -330,7 +449,7 @@ pub async fn execute(args: Args, global_options: &GlobalOptions) -> miette::Resu
                         version
                     );
                 }
-                Some(Version::from_str(&version.to_string()[1..]).into_diagnostic()?)
+                Some(Version::from_str(&version.to_string()[1..])?)
             } else {
                 Some(version.clone())
             }
@@ -345,7 +464,7 @@ pub async fn execute(args: Args, global_options: &GlobalOptions) -> miette::Resu
     };
 
     // Get the current version of the pixi binary
-    let current_version = Version::from_str(consts::PIXI_VERSION).into_diagnostic()?;
+    let current_version = Version::from_str(consts::PIXI_VERSION)?;
 
     let up_to_date = target_version
         .as_ref()
@@ -420,7 +539,7 @@ pub async fn execute(args: Args, global_options: &GlobalOptions) -> miette::Resu
                 .default(false)
                 .show_default(true)
                 .interact()
-                .into_diagnostic()?;
+                .map_err(SelfUpdateError::Confirm)?;
             if !confirmation {
                 return Ok(());
             };
@@ -459,25 +578,37 @@ pub async fn execute(args: Args, global_options: &GlobalOptions) -> miette::Resu
     };
 
     // Create a temp file to download the archive
-    let mut archived_tempfile = NamedTempFile::new().into_diagnostic()?;
+    let mut archived_tempfile = NamedTempFile::new().map_err(SelfUpdateError::CreateTempFile)?;
 
     let mut res = client
         .get(&download_url)
         .header("User-Agent", user_agent())
         .send()
         .await
-        .into_diagnostic()
-        .wrap_err_with(|| format!("failed to download {download_url}"))?;
+        .map_err(|source| SelfUpdateError::Download {
+            url: download_url.clone(),
+            source,
+        })?;
 
-    if res.status() != reqwest::StatusCode::OK {
-        miette::bail!(format!("URL {} returned {}", download_url, res.status()));
+    if res.status() != StatusCode::OK {
+        return Err(SelfUpdateError::UnsuccessfulStatus {
+            url: download_url,
+            status: res.status(),
+        });
     } else {
         // Download the archive
-        while let Some(chunk) = res.chunk().await.into_diagnostic()? {
+        while let Some(chunk) =
+            res.chunk()
+                .await
+                .map_err(|source| SelfUpdateError::DownloadBody {
+                    url: download_url.clone(),
+                    source,
+                })?
+        {
             archived_tempfile
                 .as_file()
                 .write_all(&chunk)
-                .into_diagnostic()?;
+                .map_err(SelfUpdateError::WriteArchive)?;
         }
     }
 
@@ -494,17 +625,19 @@ pub async fn execute(args: Args, global_options: &GlobalOptions) -> miette::Resu
         .expect("Failed to rewind the archive file");
 
     // Create a temporary directory to unpack the archive
-    let binary_tempdir = &tempfile::tempdir().into_diagnostic()?;
+    let binary_tempdir = &tempfile::tempdir().map_err(SelfUpdateError::CreateTempDir)?;
 
     // Uncompress the archive
     if archive_name.ends_with(".tar.gz") {
         unpack_tar_gz(&archived_tempfile, binary_tempdir)?;
     } else if archive_name.ends_with(".zip") {
-        let mut archive = zip::ZipArchive::new(archived_tempfile.as_file()).into_diagnostic()?;
-        archive.extract(binary_tempdir).into_diagnostic()?;
+        let mut archive = zip::ZipArchive::new(archived_tempfile.as_file())
+            .map_err(SelfUpdateError::UnpackZip)?;
+        archive
+            .extract(binary_tempdir)
+            .map_err(SelfUpdateError::UnpackZip)?;
     } else {
-        let error_message = format!("Unsupported archive format: {archive_name}");
-        Err(miette::miette!(error_message))?
+        return Err(SelfUpdateError::UnsupportedArchive(archive_name));
     }
 
     if !is_quiet {
@@ -518,7 +651,7 @@ pub async fn execute(args: Args, global_options: &GlobalOptions) -> miette::Resu
     let new_binary_path = binary_tempdir.path().join(pixi_binary_name());
 
     // Replace the current binary with the new binary
-    self_replace::self_replace(new_binary_path).into_diagnostic()?;
+    self_replace::self_replace(new_binary_path).map_err(SelfUpdateError::Replace)?;
 
     if !is_quiet {
         if let Some(ref target_version) = target_version {
@@ -570,25 +703,27 @@ fn get_dry_run_message(current: &Version, target: &Version) -> String {
 fn unpack_tar_gz(
     archived_tempfile: &NamedTempFile,
     binary_tempdir: &TempDir,
-) -> miette::Result<()> {
+) -> Result<(), SelfUpdateError> {
     let mut archive = Archive::new(GzDecoder::new(archived_tempfile.as_file()));
 
-    for entry in archive.entries().into_diagnostic()? {
-        let mut entry = entry.into_diagnostic()?;
-        let path = entry.path().into_diagnostic()?;
+    for entry in archive.entries().map_err(SelfUpdateError::UnpackTarGz)? {
+        let mut entry = entry.map_err(SelfUpdateError::UnpackTarGz)?;
+        let path = entry.path().map_err(SelfUpdateError::UnpackTarGz)?;
 
         // Skip directories; we only care about files.
         if entry.header().entry_type().is_file() {
             // Create a flat path by stripping any directory components.
-            let stripped_path = path
-                .file_name()
-                .ok_or_else(|| miette::miette!("Failed to extract file name from {:?}", path))?;
+            let stripped_path = path.file_name().ok_or_else(|| {
+                SelfUpdateError::ArchiveEntryWithoutFileName(path.display().to_string())
+            })?;
 
             // Construct the final path in the target directory.
             let final_path = binary_tempdir.path().join(stripped_path);
 
             // Unpack the file to the destination.
-            entry.unpack(final_path).into_diagnostic()?;
+            entry
+                .unpack(final_path)
+                .map_err(SelfUpdateError::UnpackTarGz)?;
         }
     }
     Ok(())
@@ -599,10 +734,11 @@ fn pixi_binary_name() -> String {
 }
 
 pub async fn execute_stub(_: Args, _: &GlobalOptions) -> miette::Result<()> {
-    let message = option_env!("PIXI_SELF_UPDATE_DISABLED_MESSAGE");
-    miette::bail!(
-        message.unwrap_or("This version of pixi was built without self-update support. Please use your package manager to update pixi.")
-    );
+    let error = match option_env!("PIXI_SELF_UPDATE_DISABLED_MESSAGE") {
+        Some(message) => SelfUpdateError::DisabledWithMessage(message),
+        None => SelfUpdateError::Disabled,
+    };
+    Err(miette::Report::new(error))
 }
 
 #[cfg(test)]
