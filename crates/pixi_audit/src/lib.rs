@@ -2,7 +2,7 @@
 //! vulnerability APIs: Basilisk for conda-forge and OSV.dev for PyPI.
 //!
 //! The crate does not discover workspaces or write files. Callers configure
-//! the HTTP clients and decide what to do with reports.
+//! the HTTP clients and decide what to do with reports and remediation plans.
 
 mod advisory;
 mod audit;
@@ -10,6 +10,7 @@ pub mod client;
 mod cvss_v2;
 pub mod lock;
 pub mod policy;
+pub mod remediation;
 pub mod report;
 #[cfg(test)]
 mod test_support;
@@ -27,6 +28,9 @@ pub use lock::{
 };
 pub use osv_protocol as types;
 pub use policy::{Evaluation, InvalidPercentile, Percentile, Policy, ThreatSource};
+pub use remediation::{
+    ManifestRequirement, PlanBlocker, RemediationPlan, Selection, TemporaryConstraint,
+};
 pub use report::{
     AdvisoryEvidence, AffectedRange, AuditPackage, AuditReport, AuditSummary, CondaForgeBuild,
     FixAvailability, IgnoreMode, IgnoreRule, IgnoreScope, IgnoredCve, InvalidIgnoreRule,

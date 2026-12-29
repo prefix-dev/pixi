@@ -181,6 +181,9 @@ fn renders_one_row_per_vulnerability_at_80_columns() {
       CVE-2026-9999        https://basilisk.prefix.dev/advisories/CVE-2026-9999
       GHSA-9wx4-h78v-vm56  https://github.com/advisories/GHSA-9wx4-h78v-vm56
 
+    To try fixing the 2 vulnerabilities with a reported fix:
+      pixi audit fix
+
     To review the 1 policy failure without a known fix:
       pixi audit accept
 
@@ -227,6 +230,9 @@ fn wide_terminals_keep_headers_on_one_line() {
       CVE-2023-45853       https://basilisk.prefix.dev/advisories/CVE-2023-45853
       CVE-2026-9999        https://basilisk.prefix.dev/advisories/CVE-2026-9999
       GHSA-9wx4-h78v-vm56  https://github.com/advisories/GHSA-9wx4-h78v-vm56
+
+    To try fixing the 2 vulnerabilities with a reported fix:
+      pixi audit fix
 
     To review the 1 policy failure without a known fix:
       pixi audit accept
@@ -280,6 +286,9 @@ fn narrow_terminals_wrap_and_then_stack() {
 
     5 vulnerabilities in 8 packages
 
+    To try fixing the 2 vulnerabilities with a reported fix:
+      pixi audit fix
+
     To review the 1 policy failure without a known fix:
       pixi audit accept
 
@@ -330,6 +339,10 @@ fn narrow_terminals_wrap_and_then_stack() {
       Details: https://github.com/advisories/GHSA-9wx4-h78v-vm56
 
     5 vulnerabilities in 8 packages
+
+    To try fixing the 2 vulnerabilities with
+    a reported fix:
+      pixi audit fix
 
     To review the 1 policy failure without a
     known fix:

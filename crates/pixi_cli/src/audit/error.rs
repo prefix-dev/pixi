@@ -14,6 +14,9 @@ pub(super) enum AuditCommandError {
     #[error("failed to read the review response")]
     Prompt(#[source] dialoguer::Error),
 
+    #[error("failed to print the lock file changes")]
+    PrintDiff(#[source] std::io::Error),
+
     #[error("invalid {variable} value '{value}'")]
     InvalidUrl {
         variable: &'static str,

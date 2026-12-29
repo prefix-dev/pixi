@@ -21,7 +21,7 @@ use pixi_test_utils::{MockRepoData, Package};
 use rattler_conda_types::Subdir;
 use url::Url;
 
-use crate::common::{PixiControl, isolated_config_source};
+use crate::common::{LockFileExt, PixiControl, isolated_config_source};
 
 const CHANNEL: &str = "https://prefix.dev/conda-forge";
 
@@ -176,6 +176,7 @@ async fn scored_audit_services(
 /// A workspace locking from the mock conda-forge mirror.
 struct Workspace {
     pixi: PixiControl,
+    platform: Subdir,
     _channel: pixi_test_utils::LocalChannel,
 }
 
@@ -211,6 +212,7 @@ async fn workspace(manifest_body: &str, packages: &[(&str, &str)]) -> Workspace 
     .expect("write the workspace config");
     Workspace {
         pixi,
+        platform,
         _channel: channel,
     }
 }
@@ -396,6 +398,245 @@ async fn manifest_exceptions_and_expiry() {
 }
 
 #[tokio::test]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn fix_applies_only_verified_improvements() {
+    let workspace = workspace(
+        r#"
+        [dependencies]
+        openssl = "*"
+
+        [feature.other.dependencies]
+        zlib = "*"
+
+        [environments]
+        other = { features = ["other"], no-default-feature = true }
+        "#,
+        &[("openssl", "3.1.0"), ("openssl", "3.1.1"), ("zlib", "1.3")],
+    )
+    .await;
+    lock_with(&workspace, &["openssl ==3.1.0"]).await;
+    let (manifest, original_lock) = snapshot(&workspace.pixi);
+    let platform = workspace.platform;
+
+    // The fixed release is affected by another advisory: the candidate
+    // adds a vulnerability that fails the policy and is rejected.
+    let regressed = audit_services(
+        &[
+            ("openssl==3.1.0", &["BSLK-1"]),
+            ("openssl==3.1.1", &["BSLK-2"]),
+        ],
+        vec![
+            advisory("BSLK-1", "openssl", Some("3.1.1")),
+            advisory("BSLK-2", "openssl", Some("3.1.2")),
+        ],
+    )
+    .await;
+    let err = audit(&workspace.pixi, &regressed.url, &["fix"])
+        .await
+        .expect_err("the candidate has a new finding");
+    let chain = error_chain(&err);
+    assert!(
+        chain.contains("would add vulnerabilities that fail the audit policy"),
+        "{chain}"
+    );
+    assert!(chain.contains("BSLK-2 in openssl 3.1.1"), "{chain}");
+    assert_eq!(
+        snapshot(&workspace.pixi),
+        (manifest.clone(), original_lock.clone())
+    );
+    assert!(!environments_dir(&workspace.pixi).exists());
+
+    // Below the threshold, the audit passes; an explicit cutoff selects
+    // nothing, while a bare fix still applies every available fix.
+    let low = scored_audit_services(
+        &[("openssl==3.1.0", &["BSLK-1"])],
+        vec![advisory("BSLK-1", "openssl", Some("3.1.1"))],
+        Some(0.2),
+    )
+    .await;
+    assert_eq!(
+        audit(&workspace.pixi, &low.url, &[])
+            .await
+            .expect("the percentile is below the threshold"),
+        std::process::ExitCode::SUCCESS
+    );
+    assert_eq!(
+        audit(
+            &workspace.pixi,
+            &low.url,
+            &["fix", "--min-percentile", "50"],
+        )
+        .await
+        .expect("nothing is selected"),
+        std::process::ExitCode::SUCCESS
+    );
+    assert_eq!(
+        snapshot(&workspace.pixi),
+        (manifest.clone(), original_lock.clone())
+    );
+    assert_eq!(
+        audit(&workspace.pixi, &low.url, &["fix"])
+            .await
+            .expect("the low-ranked fix is applied"),
+        std::process::ExitCode::SUCCESS
+    );
+    let lock = workspace.pixi.lock_file().await.expect("lock file");
+    assert!(lock.contains_match_spec("default", platform, "openssl ==3.1.1"));
+    assert_eq!(snapshot(&workspace.pixi).0, manifest);
+
+    // A finding without a fix does not block the fixable one, but the
+    // audit still fails afterwards.
+    lock_with(&workspace, &["openssl ==3.1.0"]).await;
+    let (_, original_lock) = snapshot(&workspace.pixi);
+    let partial = audit_services(
+        &[
+            ("openssl==3.1.0", &["BSLK-1"]),
+            ("zlib==1.3", &["BSLK-ZLIB"]),
+        ],
+        vec![
+            advisory("BSLK-1", "openssl", Some("3.1.1")),
+            advisory("BSLK-ZLIB", "zlib", None),
+        ],
+    )
+    .await;
+    let err = audit(&workspace.pixi, &partial.url, &["fix"])
+        .await
+        .expect_err("the unfixable finding still fails the policy");
+    assert_eq!(
+        err.to_string(),
+        "fixes were applied, but 1 vulnerability fails the audit policy"
+    );
+    let (manifest_after, lock_after) = snapshot(&workspace.pixi);
+    assert_eq!(manifest_after, manifest);
+    assert_ne!(lock_after, original_lock);
+    assert!(!environments_dir(&workspace.pixi).exists());
+    let lock = workspace.pixi.lock_file().await.expect("lock file");
+    assert!(lock.contains_match_spec("default", platform, "openssl ==3.1.1"));
+    assert!(lock.contains_match_spec("other", platform, "zlib ==1.3"));
+
+    // Nothing left to fix: the lock file stays as it is.
+    let fixable = audit_services(
+        &[("openssl==3.1.0", &["BSLK-1"])],
+        vec![advisory("BSLK-1", "openssl", Some("3.1.1"))],
+    )
+    .await;
+    assert_eq!(
+        audit(&workspace.pixi, &fixable.url, &["fix"])
+            .await
+            .expect("nothing to fix"),
+        std::process::ExitCode::SUCCESS
+    );
+    assert_eq!(snapshot(&workspace.pixi), (manifest, lock_after));
+}
+
+/// Runs the `pixi` binary, so stdout can be checked.
+fn pixi_binary(pixi: &PixiControl, services: &Url, args: &[&str]) -> std::process::Output {
+    let home = pixi.workspace_path().join("home");
+    let url = services.as_str();
+    fs_err::create_dir_all(&home).expect("create test home");
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_pixi"));
+    command.env_clear();
+    #[cfg(windows)]
+    for name in [
+        "SYSTEMROOT",
+        "SYSTEMDRIVE",
+        "COMSPEC",
+        "PATHEXT",
+        "TEMP",
+        "TMP",
+    ] {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    command
+        .args(["audit", "--manifest-path"])
+        .arg(pixi.manifest_path())
+        .args(args)
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("APPDATA", home.join("config"))
+        .env("LOCALAPPDATA", home.join("local"))
+        .env("RATTLER_HOME", home.join("rattler"))
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_CACHE_HOME", home.join("cache"))
+        .env("PIXI_HOME", home.join("pixi"))
+        .env("PIXI_CACHE_DIR", home.join("pixi-cache"))
+        .env("NO_COLOR", "1")
+        .env("PIXI_AUDIT_BASILISK_URL", url)
+        .env("PIXI_AUDIT_OSV_URL", url)
+        .env("PIXI_AUDIT_EPSS_BASE_URL", url)
+        .env("PIXI_AUDIT_KEV_URL", format!("{url}kev.json"))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .expect("run pixi")
+}
+
+// The mock services keep serving while the test blocks on the binary.
+#[tokio::test(flavor = "multi_thread")]
+#[cfg_attr(not(feature = "online_tests"), ignore)]
+async fn fix_json_is_a_lock_file_diff_with_vulnerability_outcomes() {
+    let workspace = workspace(
+        "[dependencies]\nopenssl = \"*\"\nzlib = \"*\"\n",
+        &[("openssl", "3.1.0"), ("openssl", "3.1.1"), ("zlib", "1.3")],
+    )
+    .await;
+    lock_with(&workspace, &["openssl ==3.1.0"]).await;
+    let services = audit_services(
+        &[
+            ("openssl==3.1.0", &["BSLK-1"]),
+            ("zlib==1.3", &["BSLK-ZLIB"]),
+        ],
+        vec![
+            advisory("BSLK-1", "openssl", Some("3.1.1")),
+            advisory("BSLK-ZLIB", "zlib", None),
+        ],
+    )
+    .await;
+
+    let output = pixi_binary(
+        &workspace.pixi,
+        &services.url,
+        &["fix", "--json", "--succeed-on-update"],
+    );
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON on stdout");
+    // The format of `pixi update --json`, which `pixi-diff-to-markdown` reads.
+    assert_eq!(json["version"], 1);
+    let changes = &json["environment"]["default"][workspace.platform.as_str()];
+    assert_eq!(changes.as_array().map(Vec::len), Some(1), "{json:#}");
+    assert_eq!(changes[0]["name"], "openssl");
+    assert!(
+        changes[0]["before"]["conda"]
+            .as_str()
+            .is_some_and(|url| url.contains("openssl-3.1.0")),
+        "{json:#}"
+    );
+    let outcomes: Vec<(&str, &str)> = json["vulnerabilities"]
+        .as_array()
+        .expect("vulnerabilities")
+        .iter()
+        .map(|v| (v["id"].as_str().unwrap(), v["status"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        outcomes,
+        [("CVE-BSLK-1", "resolved"), ("CVE-BSLK-ZLIB", "remaining")]
+    );
+
+    // Without the flag, the remaining vulnerability fails the run, and
+    // nothing is left to fix.
+    let output = pixi_binary(&workspace.pixi, &services.url, &["fix", "--json"]);
+    assert!(!output.status.success());
+    let json: serde_json::Value = serde_json::from_slice(&output.stdout).expect("JSON on stdout");
+    assert_eq!(json["environment"], serde_json::json!({}));
+}
+
+#[tokio::test]
 async fn offline_audits_send_no_requests() {
     let pixi = PixiControl::from_manifest(&format!(
         r#"
@@ -482,7 +723,7 @@ packages:
 }
 
 #[tokio::test]
-async fn missing_lock_files_and_filters_of_accept_are_rejected() {
+async fn missing_lock_files_and_filters_of_fix_are_rejected() {
     let pixi = PixiControl::from_manifest(&format!(
         r#"
         [workspace]
@@ -514,14 +755,17 @@ async fn missing_lock_files_and_filters_of_accept_are_rejected() {
         .is_ok()
     );
 
-    // `pixi audit accept` always covers every environment and platform.
+    // `pixi audit fix` always covers every environment and platform.
     for filter in [["--environment", "default"], ["--platform", "linux-64"]] {
-        let err = audit(&pixi, &services, &[filter[0], filter[1], "accept", "CVE-1"])
+        let err = pixi_cli::audit::Args::try_parse_from(["audit", "fix"].into_iter().chain(filter))
+            .expect_err("filters do not apply to `pixi audit fix`");
+        assert_eq!(err.kind(), clap::error::ErrorKind::UnknownArgument);
+        let err = audit(&pixi, &services, &[filter[0], filter[1], "fix"])
             .await
-            .expect_err("filters before `accept` are rejected");
+            .expect_err("filters before `fix` are rejected");
         assert_eq!(
             err.to_string(),
-            "the audit options before `accept` do not apply to `pixi audit accept`"
+            "the audit options before `fix` do not apply to `pixi audit fix`"
         );
     }
 }
@@ -536,12 +780,15 @@ async fn removed_flags_are_rejected() {
     assert!(pixi_cli::audit::Args::try_parse_from(["audit", "--format", "json"]).is_err());
     assert!(pixi_cli::audit::Args::try_parse_from(["audit", "--all"]).is_err());
     assert!(pixi_cli::audit::Args::try_parse_from(["audit", "explain"]).is_err());
-    // Only network configuration applies to an audit.
+    // Only network configuration applies to an audit; `fix` solves and takes
+    // all of it.
     assert!(
         pixi_cli::audit::Args::try_parse_from(["audit", "--pinning-strategy", "semver"]).is_err()
     );
     pixi_cli::audit::Args::try_parse_from(["audit", "--offline", "--tls-no-verify"])
         .expect("network configuration");
+    pixi_cli::audit::Args::try_parse_from(["audit", "fix", "-n", "--pinning-strategy", "semver"])
+        .expect("`fix` takes the solver configuration");
 
     for flag in [
         "--fix",
