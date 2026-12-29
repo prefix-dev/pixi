@@ -14,6 +14,12 @@ pub(super) enum AuditCommandError {
     #[error("failed to read the review response")]
     Prompt(#[source] dialoguer::Error),
 
+    #[error("failed to render the manifest")]
+    RenderManifest(#[source] pixi_manifest::ManifestRenderError),
+
+    #[error("cannot preview non-UTF-8 manifest '{}'", .0.display())]
+    ManifestEncoding(PathBuf, #[source] std::str::Utf8Error),
+
     #[error("failed to print the lock file changes")]
     PrintDiff(#[source] std::io::Error),
 

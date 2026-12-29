@@ -1,5 +1,6 @@
-//! Plan, solve and audit the candidate before replacing the lock file. The
-//! manifest requirements are preserved.
+//! Plan, solve and audit each candidate before changing either input file.
+//! The default attempt preserves manifest requirements. Opt-in upgrades stage
+//! manifest edits in memory; both attempts start from the original workspace.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -40,8 +41,9 @@ use super::{
 ///
 /// Without `--min-percentile`, attempts every available fix that no ignore
 /// rule covers, also below the failure threshold and for vulnerabilities
-/// without an EPSS percentile. Solves once with temporary constraints
-/// without editing the manifest. PyPI source resolution can use a temporary
+/// without an EPSS percentile. By default, solves once with temporary
+/// constraints without editing the manifest. With `--upgrade`, may also
+/// upgrade manifest requirements. PyPI source resolution can use a temporary
 /// build environment, without installing into project environments. Audits the
 /// whole result. Fixes that cannot be solved are left out and listed, and
 /// the others are still applied; for fixed releases newer than the
@@ -57,7 +59,12 @@ use super::{
 /// applied, or when no fix could be applied safely.
 #[derive(Debug, Parser)]
 pub struct Args {
-    /// Show the verified lock file changes without writing the lock file.
+    /// Allow manifest upgrades if current requirements block a fix: first
+    /// affected direct dependencies, then all upgradable dependencies if needed.
+    #[arg(long)]
+    pub upgrade: bool,
+
+    /// Show the verified manifest and lock file changes without writing either file.
     #[arg(short = 'n', long, conflicts_with = "succeed_on_update")]
     pub dry_run: bool,
 
@@ -183,6 +190,7 @@ enum FixOutcome {
     NothingToFix,
     /// The candidate passed verification. Neither file has been written.
     Verified {
+        manifest: Option<String>,
         report: Box<AuditReport>,
         lock_file: LockFile,
         lock_file_contents: String,
@@ -198,8 +206,39 @@ enum FixOutcome {
     Rejected(FixRejected),
 }
 
+impl FixOutcome {
+    /// Whether upgrading manifest requirements might fix more. The cutoff
+    /// of `exclude-newer` is not lifted by an upgrade.
+    fn upgrade_may_help(&self) -> bool {
+        match self {
+            Self::Rejected(rejection) => rejection.requirements_block_fix(),
+            Self::Verified { not_fixed, .. } => not_fixed.iter().any(|n| !n.newer_than_cutoff),
+            Self::NothingToFix => false,
+        }
+    }
+
+    /// Whether the later attempt `self` replaces the earlier `other`: when
+    /// it fixes more, or when neither fixes anything, because the later
+    /// rejection explains what upgrading could not solve. Among verified
+    /// updates the earlier one, which changes less, wins a tie.
+    fn improves_on(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::Verified { resolved, .. },
+                Self::Verified {
+                    resolved: before, ..
+                },
+            ) => resolved > before,
+            (Self::Verified { .. }, _) => true,
+            (_, Self::Verified { .. }) => false,
+            (Self::Rejected(_), _) => true,
+            (Self::NothingToFix, _) => false,
+        }
+    }
+}
+
 /// Explains how the fixes left out could still be applied.
-fn print_not_fixed_hints(not_fixed: &[NotFixed]) {
+fn print_not_fixed_hints(not_fixed: &[NotFixed], upgrade: bool) {
     let exemptions: Vec<String> = not_fixed.iter().filter_map(NotFixed::exemption).collect();
     if !exemptions.is_empty() {
         eprintln!(
@@ -211,6 +250,12 @@ fn print_not_fixed_hints(not_fixed: &[NotFixed]) {
                 .map(|n| constraint_package(&n.constraint).to_string())
                 .join(", "),
             sanitize(&exemptions.join(" "))
+        );
+    }
+    if !upgrade && not_fixed.iter().any(|n| !n.newer_than_cutoff) {
+        eprintln!(
+            "{}Manifest requirements may hold back the fixes that were left out. To preview a fix that can upgrade them, run:\n  pixi audit fix --upgrade --dry-run",
+            console::style(console::Emoji("i ", "i ")).blue(),
         );
     }
 }
@@ -633,11 +678,91 @@ fn threat_data_missing(report: &AuditReport) -> Vec<&'static str> {
     .collect()
 }
 
+#[derive(Clone, Copy)]
+enum UpgradeScope {
+    None,
+    Targeted,
+    All,
+}
+
+/// Use the same upgradeable registry specs and pinning policy as `pixi upgrade`,
+/// but stage all features/targets before running a single constrained solve.
+fn stage_upgrades(
+    original: &Workspace,
+    edited: &mut pixi_core::workspace::WorkspaceMut,
+    selected: Option<&BTreeSet<PackageName>>,
+) -> miette::Result<Vec<pixi_core::workspace::PendingDependencyUpdate>> {
+    let mut pending = Vec::new();
+    let args = crate::upgrade::UpgradeSpecsArgs {
+        packages: selected.map(|names| names.iter().map(ToString::to_string).collect()),
+        ..Default::default()
+    };
+    for (_, feature) in original.workspace.value.all_features() {
+        let targets = std::iter::once((None, feature.targets.default())).chain(
+            feature
+                .targets
+                .user_defined_targets()
+                .map(|(selector, target)| (Some(selector), target)),
+        );
+        for (selector, target) in targets {
+            let (mut conda, mut pypi) =
+                crate::upgrade::parse_specs_for_target(feature, &args, edited, selector, target);
+            if let Some(names) = selected {
+                // An equally named package in the other ecosystem is not a target.
+                conda.retain(|name, _| names.contains(&PackageName::Conda(name.clone())));
+                pypi.retain(|name, _| {
+                    PackageName::pypi(name.as_normalized().as_ref())
+                        .is_ok_and(|p| names.contains(&p))
+                });
+            }
+            if conda.is_empty() && pypi.is_empty() {
+                continue;
+            }
+            let (update, _) = edited.stage_dependency_update(
+                conda,
+                pypi,
+                Default::default(),
+                &feature.name,
+                selector.map(std::slice::from_ref).unwrap_or_default(),
+                false,
+                pixi_manifest::DependencyOverwriteBehavior::Overwrite,
+            )?;
+            pending.push(update);
+        }
+    }
+    Ok(pending)
+}
+
+impl FixRejected {
+    fn requirements_block_fix(&self) -> bool {
+        match self {
+            Self::Blocked(blockers) => blockers
+                .iter()
+                .any(|b| matches!(b, PlanBlocker::IncompatibleRequirement { .. })),
+            Self::Solve(err) => err.is_unsatisfiable(),
+            Self::Unsolvable(not_fixed) => not_fixed.iter().any(|n| !n.newer_than_cutoff),
+            _ => false,
+        }
+    }
+
+    fn try_broader_upgrade(&self) -> bool {
+        self.requirements_block_fix()
+            || matches!(
+                self,
+                Self::CoverageLost(_)
+                    | Self::NewVulnerabilities(_)
+                    | Self::NoNetReduction { .. }
+                    | Self::NoProgress(_)
+            )
+    }
+}
+
 async fn run(
     session: &Session,
     auditor: &Auditor<'_>,
     baseline: &AuditReport,
     selection: Selection,
+    scope: UpgradeScope,
 ) -> miette::Result<FixOutcome> {
     let workspace = &session.workspace;
     let missing = threat_data_missing(baseline);
@@ -651,6 +776,34 @@ async fn run(
         return Ok(FixOutcome::NothingToFix);
     }
 
+    let mut preferences = session.lock_file.clone();
+    let mut edits = match scope {
+        UpgradeScope::None => None,
+        UpgradeScope::Targeted | UpgradeScope::All => {
+            let fixable = pixi_audit::remediation::plan(&targets, &[]);
+            if fixable.constraints.is_empty() {
+                return Ok(FixOutcome::Rejected(FixRejected::Blocked(fixable.blockers)));
+            }
+            let names = fixable.constraints.iter().map(constraint_package).collect();
+            let mut edited = workspace.clone().modify()?;
+            let pending = stage_upgrades(
+                workspace,
+                &mut edited,
+                matches!(scope, UpgradeScope::Targeted).then_some(&names),
+            )?;
+            preferences = if matches!(scope, UpgradeScope::All) {
+                LockFile::default()
+            } else {
+                pending.iter().fold(preferences, |lock, update| {
+                    edited.unlock_dependency_update(update, &lock)
+                })
+            };
+            Some((edited, pending))
+        }
+    };
+    let workspace = edits
+        .as_ref()
+        .map_or(workspace, |(edited, _)| edited.workspace());
     let requirements = manifest_requirements(workspace);
     let mut plan = pixi_audit::remediation::plan(&targets, &requirements);
     for blocker in &plan.blockers {
@@ -668,8 +821,13 @@ async fn run(
             }));
         }
         eprintln!(
-            "{}Solving within current manifest requirements with temporary constraints: {}",
+            "{}{} with temporary constraints: {}",
             console::style(console::Emoji("i ", "i ")).blue(),
+            match scope {
+                UpgradeScope::None => "Solving within current manifest requirements",
+                UpgradeScope::Targeted => "Trying upgrades to affected direct dependencies",
+                UpgradeScope::All => "Trying upgrades to all direct dependencies",
+            },
             sanitize(&plan.constraints.iter().join(", "))
         );
 
@@ -691,7 +849,7 @@ async fn run(
                     upgrade_lock_file_format: false,
                     max_concurrent_solves: constrained.config().max_concurrent_solves(),
                 },
-                session.lock_file.clone(),
+                preferences.clone(),
             )
             .await;
         drop(clear_progress);
@@ -752,6 +910,19 @@ async fn run(
         .into_iter()
         .filter(|m| plan.includes(&m.package.name))
         .collect();
+    let manifest = if let Some((mut edited, pending)) = edits.take() {
+        for update in pending {
+            edited.finish_dependency_update(update, &candidate)?;
+        }
+        Some(
+            edited
+                .document()
+                .render()
+                .map_err(AuditCommandError::RenderManifest)?,
+        )
+    } else {
+        None
+    };
     let candidate_report = match auditor
         .audit(
             &session.clients,
@@ -800,6 +971,7 @@ async fn run(
         return Ok(FixOutcome::Rejected(FixRejected::InputsChanged(changed)));
     }
     Ok(FixOutcome::Verified {
+        manifest,
         report: Box::new(candidate_report),
         lock_file: candidate,
         lock_file_contents: contents,
@@ -943,6 +1115,87 @@ fn write(
     output.write_text(&text, report, policy)
 }
 
+/// The two files are replaced individually, after verification. Restore the
+/// original manifest if replacing the lock file fails.
+struct VerifiedChanges<'a> {
+    manifest: Option<(&'a std::path::Path, &'a [u8], &'a str)>,
+    lock_path: &'a std::path::Path,
+    lock_contents: &'a str,
+}
+
+impl<'a> VerifiedChanges<'a> {
+    fn new(
+        session: &'a Session,
+        manifest: Option<&'a str>,
+        lock_contents: &'a str,
+    ) -> miette::Result<Self> {
+        let path = session.workspace.workspace.provenance.path.as_path();
+        let manifest = if let Some(new) = manifest {
+            let old = session
+                .inputs
+                .0
+                .iter()
+                .find(|(p, _)| p == path)
+                .and_then(|(_, bytes)| bytes.as_deref())
+                .ok_or_else(|| {
+                    miette::miette!(
+                        "missing original manifest contents for '{}'",
+                        path.display()
+                    )
+                })?;
+            (new.as_bytes() != old).then_some((path, old, new))
+        } else {
+            None
+        };
+        Ok(Self {
+            manifest,
+            lock_path: &session.lock_file_path,
+            lock_contents,
+        })
+    }
+
+    fn preview(&self) -> miette::Result<()> {
+        if let Some((path, old, new)) = self.manifest {
+            let old = std::str::from_utf8(old)
+                .map_err(|err| AuditCommandError::ManifestEncoding(path.to_owned(), err))?;
+            let path = path.display().to_string();
+            eprintln!(
+                "{}",
+                similar::TextDiff::from_lines(old, new)
+                    .unified_diff()
+                    .header(&path, &path)
+            );
+        }
+        Ok(())
+    }
+
+    fn apply(&self) -> miette::Result<()> {
+        use pixi_utils::atomic_write::replace_atomically;
+        if let Some((path, _, new)) = self.manifest {
+            replace_atomically(path, new)
+                .map_err(|err| AuditCommandError::SaveManifest(path.to_owned(), err))?;
+        }
+        if let Err(err) = replace_atomically(self.lock_path, self.lock_contents) {
+            if let Some((path, old, _)) = self.manifest {
+                replace_atomically(path, old).map_err(|restore| {
+                    miette::miette!(
+                        "could not replace the lock file ({err}) or restore '{}' ({restore})",
+                        path.display()
+                    )
+                })?;
+            }
+            miette::bail!(
+                "failed to replace '{}', which is unchanged: {err}",
+                self.lock_path.display()
+            );
+        }
+        if let Some((path, _, _)) = self.manifest {
+            eprintln!("Updated dependency requirements in {}", path.display());
+        }
+        Ok(())
+    }
+}
+
 pub(super) async fn execute(session: Session, args: Args) -> miette::Result<ExitCode> {
     let auditor = Auditor {
         policy: session.policy.clone(),
@@ -968,7 +1221,35 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
         state: ReportState::Current,
     };
 
-    let outcome = run(&session, &auditor, &baseline, selection).await?;
+    let mut outcome = run(&session, &auditor, &baseline, selection, UpgradeScope::None).await?;
+    if args.upgrade && outcome.upgrade_may_help() {
+        eprintln!(
+            "Current requirements block a fix; trying upgrades to affected direct dependencies."
+        );
+        let targeted = run(
+            &session,
+            &auditor,
+            &baseline,
+            selection,
+            UpgradeScope::Targeted,
+        )
+        .await?;
+        let try_all = match &targeted {
+            FixOutcome::Rejected(reason) => reason.try_broader_upgrade(),
+            verified @ FixOutcome::Verified { .. } => verified.upgrade_may_help(),
+            FixOutcome::NothingToFix => false,
+        };
+        if targeted.improves_on(&outcome) {
+            outcome = targeted;
+        }
+        if try_all {
+            eprintln!("Targeted upgrade could not fix everything; trying all dependencies.");
+            let all = run(&session, &auditor, &baseline, selection, UpgradeScope::All).await?;
+            if all.improves_on(&outcome) {
+                outcome = all;
+            }
+        }
+    }
     match outcome {
         FixOutcome::NothingToFix => {
             eprintln!(
@@ -990,7 +1271,13 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
                 FixRejected::Unsolvable(not_fixed) => not_fixed,
                 _ => &[],
             };
-            print_not_fixed_hints(not_fixed);
+            if !not_fixed.is_empty() {
+                print_not_fixed_hints(not_fixed, args.upgrade);
+            } else if !args.upgrade && rejection.requirements_block_fix() {
+                eprintln!(
+                    "Current requirements may block the fix. To preview a fix that can upgrade manifest requirements, run:\n  pixi audit fix --upgrade --dry-run"
+                );
+            }
             write(
                 &unchanged,
                 &session,
@@ -1005,6 +1292,7 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
             )))
         }
         FixOutcome::Verified {
+            manifest,
             report,
             lock_file,
             lock_file_contents,
@@ -1014,20 +1302,16 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
             introduced,
             not_fixed,
         } => {
+            let changes = VerifiedChanges::new(&session, manifest.as_deref(), &lock_file_contents)?;
             if args.dry_run {
+                changes.preview()?;
                 if args.output.format() != Format::Json {
                     LockFileDiff::from_lock_files(&session.lock_file, &lock_file)
                         .print()
                         .map_err(AuditCommandError::PrintDiff)?;
                 }
             } else {
-                pixi_utils::atomic_write::replace_atomically(lock_file_path, &lock_file_contents)
-                    .map_err(|err| {
-                    miette::miette!(
-                        "failed to replace '{}', which is unchanged: {err}",
-                        lock_file_path.display()
-                    )
-                })?;
+                changes.apply()?;
             }
             eprintln!(
                 "{}{} {} with temporary constraints {}, resolving {}",
@@ -1053,7 +1337,7 @@ pub(super) async fn execute(session: Session, args: Args) -> miette::Result<Exit
                     console::style(console::Emoji("✘ ", "x ")).red(),
                 );
             }
-            print_not_fixed_hints(&not_fixed);
+            print_not_fixed_hints(&not_fixed, args.upgrade);
             if !args.dry_run {
                 eprintln!(
                     "{}Run `pixi install` to install the updated lock file. The constraints are not saved, so a later unconstrained solve can select an affected release again",
