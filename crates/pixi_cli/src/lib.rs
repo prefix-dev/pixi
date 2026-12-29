@@ -387,9 +387,14 @@ pub async fn execute_command(
         Command::Clean(cmd) => clean::execute(cmd).await.map(|()| ExitCode::SUCCESS),
         Command::Run(cmd) => run::execute(cmd).await,
         Command::Global(cmd) => global::execute(cmd).await.map(|()| ExitCode::SUCCESS),
-        Command::Auth(cmd) => rattler::cli::auth::execute(
-            cmd.with_default_oauth_audience("prefix.dev", "https://api.basilisk.prefix.dev"),
-        )
+        Command::Auth(cmd) => async {
+            rattler::cli::auth::execute_with_storage(
+                cmd.with_default_oauth_audience("prefix.dev", "https://api.basilisk.prefix.dev"),
+                pixi_auth::get_default_auth_store()?,
+                false,
+            )
+            .await
+        }
         .await
         .into_diagnostic()
         .map(|()| ExitCode::SUCCESS),
