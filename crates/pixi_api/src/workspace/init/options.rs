@@ -20,7 +20,7 @@ pub struct InitOptions {
     /// The manifest format to create. Defaults to [ManifestFormat::Pixi] or asks the user when a "pyproject.toml" file already exists.
     pub format: Option<ManifestFormat>,
 
-    /// Source Control Management used for this workspace.
+    /// Source Control Management used for this workspace. Defaults to [GitAttributes::Github] when `None`; use [GitAttributes::None] to skip VCS dotfiles.
     pub scm: Option<GitAttributes>,
 
     /// The conda-pypi mapping configuration.
@@ -40,21 +40,23 @@ pub enum GitAttributes {
     Github,
     Gitlab,
     Codeberg,
+    None,
 }
 
 impl GitAttributes {
-    pub(crate) fn template(&self) -> &'static str {
+    pub(crate) fn template(&self) -> Option<&'static str> {
         match self {
-            GitAttributes::Github | GitAttributes::Codeberg => {
+            GitAttributes::Github | GitAttributes::Codeberg => Some(
                 r#"# SCM syntax highlighting & preventing 3-way merges
 pixi.lock merge=binary linguist-language=YAML linguist-generated=true -diff
-"#
-            }
-            GitAttributes::Gitlab => {
+"#,
+            ),
+            GitAttributes::Gitlab => Some(
                 r#"# GitLab syntax highlighting & preventing 3-way merges
 pixi.lock merge=binary gitlab-language=yaml gitlab-generated=true -diff
-"#
-            }
+"#,
+            ),
+            GitAttributes::None => None,
         }
     }
 }

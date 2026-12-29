@@ -149,7 +149,9 @@ pub struct Args {
     #[arg(long, conflicts_with_all = ["ENVIRONMENT_FILE", "format"], alias = "pyproject", hide = true)]
     pub pyproject_toml: bool,
 
-    /// Source Control Management used for this workspace
+    /// Source Control Management used for this workspace.
+    ///
+    /// Use `none` to skip creating or updating `.gitignore` and `.gitattributes`.
     #[arg(long = "scm", ignore_case = true)]
     pub scm: Option<GitAttributes>,
 
@@ -223,6 +225,7 @@ pub enum GitAttributes {
     Github,
     Gitlab,
     Codeberg,
+    None,
 }
 
 impl From<Args> for InitOptions {
@@ -240,6 +243,7 @@ impl From<Args> for InitOptions {
             GitAttributes::Github => pixi_api::workspace::GitAttributes::Github,
             GitAttributes::Gitlab => pixi_api::workspace::GitAttributes::Gitlab,
             GitAttributes::Codeberg => pixi_api::workspace::GitAttributes::Codeberg,
+            GitAttributes::None => pixi_api::workspace::GitAttributes::None,
         });
 
         InitOptions {
@@ -466,6 +470,9 @@ mod tests {
             ("codeberg", GitAttributes::Codeberg),
             ("CoDeBeRg", GitAttributes::Codeberg),
             ("CODEBERG", GitAttributes::Codeberg),
+            ("none", GitAttributes::None),
+            ("NoNe", GitAttributes::None),
+            ("NONE", GitAttributes::None),
         ];
 
         for (input, expected) in test_cases {
