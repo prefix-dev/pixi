@@ -26,6 +26,9 @@ pixi tree [OPTIONS] [REGEX]
 :  Invert tree and show what depends on given package in the regex argument
 - <a id="arg---no-dedupe" href="#arg---no-dedupe">`--no-dedupe`</a>
 :  Show the packages that depend on a package every time it appears, instead of once followed by `(*)`
+- <a id="arg---depth" href="#arg---depth">`--depth (-d) <DEPTH>`</a>
+:  The most levels of dependents shown below a matching package
+<br>**default**: `255`
 - <a id="arg---json" href="#arg---json">`--json`</a>
 :  Output the dependency tree as JSON
 

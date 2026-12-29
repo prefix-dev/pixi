@@ -12,6 +12,7 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
     "requested_in": [],
     "via_extras": [],
     "is_deduplicated": false,
+    "is_truncated": false,
     "dependencies": [
       {
         "name": "boltons",
@@ -22,6 +23,7 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
         "requested_in": [],
         "via_extras": [],
         "is_deduplicated": false,
+        "is_truncated": false,
         "dependencies": []
       },
       {
@@ -35,6 +37,7 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
           "color"
         ],
         "is_deduplicated": false,
+        "is_truncated": false,
         "dependencies": [
           {
             "name": "markdown_it_py",
@@ -45,6 +48,7 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
             "requested_in": [],
             "via_extras": [],
             "is_deduplicated": false,
+            "is_truncated": false,
             "dependencies": [
               {
                 "name": "mdurl",
@@ -55,6 +59,7 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
                 "requested_in": [],
                 "via_extras": [],
                 "is_deduplicated": false,
+                "is_truncated": false,
                 "dependencies": []
               }
             ]
@@ -68,6 +73,7 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
             "requested_in": [],
             "via_extras": [],
             "is_deduplicated": false,
+            "is_truncated": false,
             "dependencies": []
           }
         ]
@@ -83,6 +89,7 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
           "cli"
         ],
         "is_deduplicated": false,
+        "is_truncated": false,
         "dependencies": []
       }
     ]

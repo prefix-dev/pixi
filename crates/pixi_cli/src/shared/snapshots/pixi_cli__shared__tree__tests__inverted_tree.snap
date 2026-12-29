@@ -37,6 +37,7 @@ c 1.0  (*)
     ],
     "via_extras": [],
     "is_deduplicated": false,
+    "is_truncated": false,
     "required_by": [
       {
         "name": "a",
@@ -52,6 +53,7 @@ c 1.0  (*)
         ],
         "via_extras": [],
         "is_deduplicated": false,
+        "is_truncated": false,
         "required_by": [
           {
             "name": "c",
@@ -76,6 +78,7 @@ c 1.0  (*)
             ],
             "via_extras": [],
             "is_deduplicated": false,
+            "is_truncated": false,
             "required_by": [
               {
                 "name": "a",
@@ -91,6 +94,7 @@ c 1.0  (*)
                 ],
                 "via_extras": [],
                 "is_deduplicated": true,
+                "is_truncated": false,
                 "required_by": []
               },
               {
@@ -111,6 +115,7 @@ c 1.0  (*)
                 ],
                 "via_extras": [],
                 "is_deduplicated": true,
+                "is_truncated": false,
                 "required_by": []
               },
               {
@@ -127,6 +132,7 @@ c 1.0  (*)
                 ],
                 "via_extras": [],
                 "is_deduplicated": false,
+                "is_truncated": false,
                 "required_by": []
               }
             ]
@@ -158,6 +164,7 @@ c 1.0  (*)
     ],
     "via_extras": [],
     "is_deduplicated": true,
+    "is_truncated": false,
     "required_by": []
   }
 ]

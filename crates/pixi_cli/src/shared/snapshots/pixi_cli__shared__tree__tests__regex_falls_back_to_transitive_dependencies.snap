@@ -33,6 +33,7 @@ expression: render(&tree)
     ],
     "via_extras": [],
     "is_deduplicated": false,
+    "is_truncated": false,
     "dependencies": [
       {
         "name": "a",
@@ -48,6 +49,7 @@ expression: render(&tree)
         ],
         "via_extras": [],
         "is_deduplicated": false,
+        "is_truncated": false,
         "dependencies": [
           {
             "name": "b",
@@ -67,6 +69,7 @@ expression: render(&tree)
             ],
             "via_extras": [],
             "is_deduplicated": false,
+            "is_truncated": false,
             "dependencies": [
               {
                 "name": "c",
@@ -91,6 +94,7 @@ expression: render(&tree)
                 ],
                 "via_extras": [],
                 "is_deduplicated": true,
+                "is_truncated": false,
                 "dependencies": []
               }
             ]
@@ -118,6 +122,7 @@ expression: render(&tree)
             ],
             "via_extras": [],
             "is_deduplicated": true,
+            "is_truncated": false,
             "dependencies": []
           },
           {
@@ -129,6 +134,7 @@ expression: render(&tree)
             "requested_in": [],
             "via_extras": [],
             "is_deduplicated": false,
+            "is_truncated": false,
             "dependencies": []
           }
         ]
