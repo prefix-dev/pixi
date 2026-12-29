@@ -513,7 +513,7 @@ impl Protocol for RattlerBuildBackend {
                 multichannels: vec![],
                 channel_priority: Default::default(),
                 solve_strategy: Default::default(),
-                timestamp: jiff::Timestamp::now(),
+                timestamp: resolve_build_timestamp(),
                 subpackages: BTreeMap::new(),
                 packaging_settings: PackagingSettings::from_args(
                     params
@@ -800,9 +800,57 @@ pub(crate) fn default_capabilities() -> BackendCapabilities {
     }
 }
 
+/// Parses `SOURCE_DATE_EPOCH` (Unix seconds) into a `jiff::Timestamp`.
+/// Returns `None` when unset, empty, or invalid.
+fn parse_source_date_epoch(raw: Option<&str>) -> Option<jiff::Timestamp> {
+    let raw = raw?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let secs = match raw.parse::<i64>() {
+        Ok(secs) => secs,
+        Err(err) => {
+            tracing::warn!(
+                "Ignoring malformed SOURCE_DATE_EPOCH={raw:?}: {err}; using current timestamp."
+            );
+            return None;
+        }
+    };
+    match jiff::Timestamp::from_second(secs) {
+        Ok(ts) => Some(ts),
+        Err(err) => {
+            tracing::warn!(
+                "Ignoring out-of-range SOURCE_DATE_EPOCH={raw:?}: {err}; using current timestamp."
+            );
+            None
+        }
+    }
+}
+
+fn resolve_build_timestamp() -> jiff::Timestamp {
+    parse_source_date_epoch(std::env::var("SOURCE_DATE_EPOCH").ok().as_deref())
+        .unwrap_or_else(jiff::Timestamp::now)
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
+
+    #[test]
+    fn test_parse_source_date_epoch() {
+        assert_eq!(
+            super::parse_source_date_epoch(Some("315532800")),
+            Some(jiff::Timestamp::from_second(315_532_800).unwrap())
+        );
+        assert_eq!(
+            super::parse_source_date_epoch(Some(" 0 \n")),
+            Some(jiff::Timestamp::from_second(0).unwrap())
+        );
+        assert_eq!(super::parse_source_date_epoch(None), None);
+        assert_eq!(super::parse_source_date_epoch(Some("")), None);
+        assert_eq!(super::parse_source_date_epoch(Some("   ")), None);
+        assert_eq!(super::parse_source_date_epoch(Some("not-a-number")), None);
+    }
 
     use fs_err as fs;
     use pixi_build_backend::utils::test::conda_outputs_snapshot;
