@@ -131,9 +131,11 @@ To install `pixi`, run:
         pixi add cowpy python
         ```
     3. **Create your script:**
+        <!-- fmt: off -->
         ```py title="hello.py"
-        --8 < --"docs/source_files/pixi_workspaces/introduction/deps_add/hello.py"
+        --8<-- "docs/source_files/pixi_workspaces/introduction/deps_add/hello.py"
         ```
+        <!-- fmt: on -->
     5. **Add a task:**
         ```
         pixi task add start python hello.py
