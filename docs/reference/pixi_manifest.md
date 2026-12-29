@@ -629,7 +629,7 @@ accept-even-if-fixed = [
 - `accept-even-if-fixed`: advisory ids or aliases, or tables with an `id` and/or `package`, that stay accepted after a fix is released.
 - Entries of both lists can be limited by `ecosystem` (`conda-forge` or `PyPI`), `version`, or `up-to-version`. `reason` documents a rule, and `expired-at` (`YYYY-MM-DD`) is the last day, in UTC, on which it applies.
 
-See [`pixi audit`](cli/pixi/audit/index.md).
+See [Auditing for vulnerabilities](../security.md#auditing-for-vulnerabilities).
 
 ### `dependencies` (optional)
 

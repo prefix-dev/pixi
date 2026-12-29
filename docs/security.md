@@ -10,12 +10,12 @@ Typical risks include:
 - known-vulnerable dependencies that stay in your environment because nothing forces an update;
 - poor visibility into what actually changed between one environment revision and the next.
 
-Pixi does not eliminate these risks, and it does not include a vulnerability scanner or advisory notification system for conda environments. What it does provide is a set of practical controls that help you reduce exposure, review changes more clearly, and respond faster when something goes wrong.
+Pixi does not eliminate these risks, and it does not include an advisory notification system. What it does provide is a set of practical controls that help you reduce exposure, review changes more clearly, and respond faster when something goes wrong, including an [audit of the lock file](#auditing-for-vulnerabilities) against vulnerability databases.
 
 These risks fall into two broad categories, each requiring a different response:
 
 - **A newly published package is malicious or broken.** The threat arrives with a future install. Steps like `exclude-newer` (step 2) and lock file review (step 1) help you avoid pulling it in.
-- **A package you already depend on is found to be vulnerable.** The threat is already in your environment. You can detect this by scanning your installed environment on a recurring schedule (step 5) and then respond by constraining or overriding dependencies (step 3). GitHub Dependabot already [supports conda as an ecosystem](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#supported-ecosystems-maintained-by-github), though lock file based update support is not yet available.
+- **A package you already depend on is found to be vulnerable.** The threat is already in your environment. You can detect this by [auditing the lock file](#auditing-for-vulnerabilities) or scanning your installed environment on a recurring schedule (step 5), and then respond by constraining or overriding dependencies (step 3). GitHub Dependabot already [supports conda as an ecosystem](https://docs.github.com/en/code-security/reference/supply-chain-security/supported-ecosystems-and-repositories#supported-ecosystems-maintained-by-github), though lock file based update support is not yet available.
 
 This is the security model we recommend, step by step:
 
@@ -273,6 +273,150 @@ One example of a channel that already uses package signing extensively is the [g
 !!! tip "Serving Sigstore Attestations in Conda Channels"
     This is part of the broader conda ecosystem work to standardize attestation and signing. The current attestation work is captured in [CEP 27](https://conda.org/learn/ceps/cep-0027/), and broader package signing and Sigstore-serving work is still evolving in the ecosystem. We are also working on a proposal for serving this information on prefix.dev in [conda/ceps#142](https://github.com/conda/ceps/pull/142).
 
+## Auditing For Vulnerabilities
+
+[`pixi audit`](reference/cli/pixi/audit/index.md) checks the packages in the workspace lock file against known vulnerabilities: conda-forge packages with [Basilisk](https://basilisk.prefix.dev) and PyPI packages with [OSV](https://osv.dev).
+It reads the existing `pixi.lock` and never solves or installs; without a lock file it fails.
+
+!!! warning "Only `pixi.lock` is audited"
+    `pixi audit` knows nothing about other package managers in the workspace.
+    Dependencies locked in `Cargo.lock`, `package-lock.json`, `uv.lock`, or similar files are not audited, nor is software vendored into a package.
+    Use the auditing tools of those ecosystems, such as `cargo audit`, alongside `pixi audit`.
+
+```shell
+pixi audit
+pixi audit --full
+pixi audit --environment prod --platform linux-64
+pixi audit --sarif > pixi-audit.sarif
+```
+
+The report goes to stdout: a preview of the most important vulnerabilities by default, every vulnerability with `--full`, JSON with `--json`, or SARIF for GitHub code scanning with `--sarif`.
+JSON and SARIF reports are always complete.
+Diagnostics and progress go to stderr; on GitHub Actions, findings are also printed there as workflow annotations.
+`pixi audit` exits with 1 when a vulnerability fails the policy, or when the audit is incomplete or cannot run.
+
+### Reading the report
+
+The report starts with the audited lock file and the policy, and ends with the suggested commands and the result.
+Each entry is one vulnerability: a CVE, or an advisory ID when no CVE exists.
+A CVE that affects several packages, environments, or platforms appears once, with its affected packages and their locked versions.
+Vulnerabilities that fail the policy are marked with `✘`.
+
+EPSS percentile
+:   The [EPSS](https://www.first.org/epss/) (Exploit Prediction Scoring System) percentile ranks the predicted probability that a CVE is exploited in the next 30 days among all CVEs that EPSS scores.
+    A percentile of 95 means the CVE is predicted more likely to be exploited than 95% of scored CVEs.
+    It is neither the impact or severity of the vulnerability nor the probability that your project is exploited, and a low percentile does not mean safe.
+    Unknown means EPSS has no score, for example for advisories without a CVE.
+
+Exploited in the wild
+:   The CVE is listed in CISA's [Known Exploited Vulnerabilities](https://www.cisa.gov/known-exploited-vulnerabilities-catalog) (KEV) catalog.
+
+Order and preview
+:   Known exploited vulnerabilities come first, then the highest percentile; Unknown comes last.
+    Every failing vulnerability is shown. Other vulnerabilities fill the preview up to ten, and long package lists are collapsed.
+    Hidden entries count toward the result like shown ones.
+
+Installed and Fix
+:   Each affected package is listed with its installed version from the lock file and the lowest fixed release newer than it, which is the fix on its own release branch.
+    Unknown: no newer fixed release is known in the package's own ecosystem; a fix may exist upstream or in another ecosystem, which pixi cannot install.
+    A reported fix does not mean the manifest allows the upgrade.
+
+### Coverage
+
+Only packages whose public identity is known are audited: conda packages from conda-forge on `conda.anaconda.org` or `prefix.dev`, and PyPI wheels from `files.pythonhosted.org`.
+Other channels, private mirrors and indexes, and Git or path dependencies are listed as not audited. They do not fail the audit, but they are not known to be safe either.
+
+Every vulnerability lookup must succeed, including fetching each referenced advisory; otherwise the audit fails instead of reporting a partial result. Withdrawn advisories are skipped. Offline, the vulnerability databases cannot be queried, so an audit of packages that need a lookup fails without contacting the network.
+For conda-forge, Pixi uses only Basilisk. A missing EPSS score is shown as `Unknown`, and a missing KEV entry means Basilisk does not report known exploitation.
+Only PyPI findings with a CVE trigger direct requests to FIRST for EPSS scores and to CISA for the KEV catalog.
+If the same CVE has different scores in the two sources, the report shows the higher percentile. Pixi checks the policy against each package's own source.
+If a required lookup fails, the report shows what is available, names the missing feed, and the audit fails as incomplete.
+A passing audit means the policy passes against the available advisory data, not that the packages are free of unknown vulnerabilities.
+
+### Policy
+
+The policy lives in `[workspace.audit]` of `pixi.toml`, or `[tool.pixi.workspace.audit]` of `pyproject.toml`:
+
+```toml
+[workspace.audit]
+fail-on-percentile = 95
+accept-until-fixed = [
+  { id = "CVE-2026-55200", package = "libssh2", ecosystem = "conda-forge", reason = "only used in the offline build environment" },
+]
+accept-even-if-fixed = [
+  { id = "CVE-2026-1234", package = "openssl", reason = "not reachable", expired-at = "2026-12-01" },
+  { package = "vendored-thing", reason = "only used for its data files" },
+]
+```
+
+- The audit fails for known exploited vulnerabilities, and for vulnerabilities at or above the EPSS percentile of `fail-on-percentile` or `--fail-on-percentile`. Vulnerabilities with an unknown percentile only warn. `--warn-only-ecosystem` reports an ecosystem without failing the audit.
+- The default of 90 is a choice favoring broader review, not a proven safety boundary.
+- `accept-until-fixed` entries must name an advisory id or alias. They stop applying as soon as a fixed release newer than the locked version is reported in the package's own ecosystem; a release only upstream, in another ecosystem, or on an older release branch does not end them.
+- `accept-even-if-fixed` entries name an advisory id or alias, a `package`, or both. They keep applying after a fix is released.
+- Both lists can be limited by `ecosystem` (`conda-forge` or `PyPI`), `version`, or `up-to-version`. `reason` documents a rule, and `expired-at` (`YYYY-MM-DD`) is the last day, in UTC, on which it applies. Expired rules and rules that match nothing produce warnings.
+- Accepted vulnerabilities remain visible in the report but no longer fail the audit.
+
+Review failing vulnerabilities without a known fix, and record the accepted risks, with [`pixi audit accept`](reference/cli/pixi/audit/accept.md).
+
+!!! warning "The result can change without changes to the workspace"
+    EPSS publishes new scores every day, and a percentile is relative to all other CVEs.
+    A vulnerability can therefore cross `fail-on-percentile`, and new advisories or KEV entries can appear, while `pixi.lock` stays the same.
+    An audit in CI can start to fail on an unchanged lock file; that is the point of running it on a schedule, but it means a failing audit is not necessarily caused by the latest commit.
+
+### Fixing vulnerabilities
+
+[`pixi audit fix`](reference/cli/pixi/audit/fix.md) updates the lock file to fixed releases where it can, then audits the result before writing anything.
+
+Unlike [`pixi update`](reference/cli/pixi/update.md), which moves packages to the newest versions the manifest allows without looking at vulnerabilities, `pixi audit fix` only moves the affected packages, and only out of the versions their advisories affect:
+
+- It derives temporary constraints that exclude the affected versions, starting at a fixed release newer than the locked version in the package's own ecosystem, and solves with them like [`pixi lock --with-constraint`](reference/cli/pixi/lock.md). Locked packages remain preferences, so unrelated packages only change when the solve requires it.
+- Fixes that cannot be solved are left out, and the others are still applied. When the solve fails, the fixes the solver names as unsatisfiable are dropped and the solve is retried with the rest, up to five times. Each fix left out is listed with the reason, for example a conflict with another requirement in a given environment.
+- If the fixed releases of a conda package are newer than the [`exclude-newer`](reference/pixi_manifest.md#exclude-newer-optional) cutoff, `pixi audit fix` prints the [`pixi workspace exclude-newer exempt`](reference/cli/pixi/workspace/exclude-newer/exempt.md) command that lets them through. Review the release before running it, then run `pixi audit fix` again. Exemptions are never added automatically.
+- By default it neither edits the manifest nor installs anything; run `pixi install` afterwards. If manifest requirements block a fix, `--upgrade` may change them, starting with the affected direct dependencies and then trying a broader upgrade. Add `--dry-run` (`-n`) to preview both files.
+- It attempts every available fix, also below the threshold and for unknown percentiles. `--min-percentile` limits it to percentiles of at least that value and known exploited vulnerabilities.
+- The updated lock file is written only when it is audited completely, resolves at least one vulnerability, keeps every package audited, adds no vulnerability that fails the policy, and leaves fewer vulnerabilities overall. An update may therefore trade several vulnerabilities for one below the threshold; the added ones are listed as warnings.
+- The constraints are not saved. A later unconstrained solve can select an affected release again, so add lasting `[constraints]` or `[pypi-constraints]` where needed.
+
+When no fix exists, mitigate the vulnerability, remove or replace the package, or accept the risk with `pixi audit accept`.
+`pixi audit fix` detects changes to the manifest or lock file made while it runs, but it cannot stop another process from writing between that check and the replacement.
+
+### Authentication and endpoints
+
+`pixi audit` authenticates with Basilisk through your saved prefix.dev login. If it reports that you are not authorized, log in with:
+
+```shell
+pixi auth login prefix.dev
+```
+
+This login needs a browser, so in CI set `PIXI_AUDIT_TOKEN` to a Basilisk token instead: a personal API token (`bsk_…`) or an organization service token (`bsks_…`).
+It takes priority over the saved login.
+Tokens saved with `pixi auth login prefix.dev --token` or `--workload-identity` are for prefix.dev channels, so `pixi audit` does not send them.
+
+Credentials are only sent to `https://api.basilisk.prefix.dev`. Redirects are not followed, and a custom `PIXI_AUDIT_BASILISK_URL`, OSV, and the threat feeds never receive them.
+
+| Variable | Default |
+| --- | --- |
+| `PIXI_AUDIT_TOKEN` | Unset |
+| `PIXI_AUDIT_BASILISK_URL` | `https://api.basilisk.prefix.dev` |
+| `PIXI_AUDIT_OSV_URL` | `https://api.osv.dev` |
+| `PIXI_AUDIT_EPSS_BASE_URL` | `https://api.first.org` |
+| `PIXI_AUDIT_KEV_URL` | `https://www.cisa.gov/sites/default/files/feeds/known_exploited_vulnerabilities.json` |
+
+EPSS and KEV responses are cached in the [`audit` cache](reference/pixi_configuration.md#cache-kinds).
+
+### Migrating from the `pixi-audit` extension
+
+`pixi audit` replaces the standalone `pixi-audit` extension. Remove the extension, for example with `pixi global uninstall pixi-audit`, and adjust the following:
+
+- Move `[tool.pixi-audit]` to `[workspace.audit]`. Unknown keys are rejected.
+- `ignore-unfixed` and `--ignore-unfixed` are gone. List each accepted advisory in `ignore-until-fixed` instead; package-only until-fixed rules are not supported.
+- Until-fixed rules now only end when a fixed release newer than the locked version is reported in the package's own ecosystem.
+- `pixi audit` audits the workspace lock file; it no longer accepts a lock file path. Select the workspace with `--manifest-path`.
+- `--fix` is now `pixi audit fix`. It edits the manifest only with `--upgrade`, and it does not accept `--environment` or `--platform`.
+- `ignore` and `ignore-until-fixed` are now `accept-even-if-fixed` and `accept-until-fixed`, and `fail-on` is replaced by `fail-on-percentile`.
+- `--format json` and `--format sarif` are now `--json` and `--sarif`.
+- Errors exit with 1 instead of 2, and the JSON and SARIF output changed shape.
+
 ## Current Gaps And Practical Recommendation
 
 Cross-ecosystem vulnerability matching for conda packages is still improving.
@@ -286,7 +430,7 @@ If you want a conservative default posture, we recommend:
 - commit and review `pixi.lock`;
 - use `exclude-newer` for public channels;
 - selectively bypass the delay only for trusted or urgent fixes;
-- update or override dependencies when advisories land;
+- run `pixi audit` in CI and update or override dependencies when advisories land;
 - scan the installed environment with Syft and your vulnerability scanner;
 - generate attestations for packages you publish;
 - use `layout pixi` if you activate environments automatically with `direnv`.

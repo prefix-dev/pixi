@@ -560,7 +560,7 @@ The fields under `[cache]` map one-to-one to the caches pixi maintains:
 | `pypi-mapping` | conda↔PyPI name mapping | Redirect to node-local |
 | `exec-environments` | Cached `pixi exec` envs | Redirect to node-local |
 | `virtual-package-detectors` | Environments and cached reports of [virtual package detectors](../workspace/multi_platform_configuration.md#virtual-package-detectors) | Redirect to node-local |
-| `audit` | EPSS and KEV responses of [`pixi audit`](cli/pixi/audit/index.md) | Redirect to node-local |
+| `audit` | EPSS and KEV responses of [`pixi audit`](../security.md#auditing-for-vulnerabilities) | Redirect to node-local |
 | `build-tool-environments` | Cached build-tool envs | Redirect to node-local |
 | `detached-environments` | Workspace envs when [`detached-environments`](#detached-environments) is `true` | Redirect to node-local |
 
