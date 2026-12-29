@@ -19,10 +19,10 @@ pixi tree [OPTIONS] [REGEX]
 
 ## Options
 - <a id="arg---platform" href="#arg---platform">`--platform (-p) <PLATFORM>`</a>
-:  The platform to list packages for. Defaults to the platform best matching this machine. Accepts a workspace platform name; a bare conda subdir (e.g. `linux-64`) is also accepted. Pass it more than once to show the tree on each platform, printing identical trees once
+:  The platform to list packages for. Defaults to the platform best matching this machine, or to every locked platform with `--all`. Accepts a workspace platform name; a bare conda subdir (e.g. `linux-64`) is also accepted. Pass it more than once to show the tree on each platform, printing identical trees once
 <br>May be provided more than once.
 - <a id="arg---environment" href="#arg---environment">`--environment (-e) <ENVIRONMENT>`</a>
-:  The environment to list packages for. Defaults to the default environment. Pass it more than once to show the tree of each environment, printing identical trees once
+:  The environment to list packages for. Defaults to the default environment, or to every environment with `--all`. Pass it more than once to show the tree of each environment, printing identical trees once
 <br>May be provided more than once.
 - <a id="arg---invert" href="#arg---invert">`--invert (-i)`</a>
 :  Invert tree and show what depends on given package in the regex argument
@@ -31,6 +31,8 @@ pixi tree [OPTIONS] [REGEX]
 - <a id="arg---depth" href="#arg---depth">`--depth (-d) <DEPTH>`</a>
 :  The most levels of dependents shown below a matching package
 <br>**default**: `255`
+- <a id="arg---all" href="#arg---all">`--all (-a)`</a>
+:  Show the tree for every environment on each of its locked platforms, printing identical trees once. `--environment` and `--platform` limit it to the environments and platforms passed
 - <a id="arg---json" href="#arg---json">`--json`</a>
 :  Output the dependency tree as JSON
 

@@ -20,7 +20,9 @@ use pixi_core::lock_file::{
     resolve_lock_platform_for,
 };
 use pixi_core::workspace::Environment;
-use pixi_core::workspace::platform_selection::{PrefixPolicy, resolve_operational_platform};
+use pixi_core::workspace::platform_selection::{
+    PrefixPolicy, explicit_platform, resolve_operational_platform,
+};
 use pixi_manifest::{
     FeaturesExt, HasFeaturesIter, HasWorkspaceManifest, PixiPlatform, PixiPlatformName, SpecType,
 };
@@ -55,9 +57,10 @@ pub struct Args {
     pub regex: Option<String>,
 
     /// The platform to list packages for. Defaults to the platform best
-    /// matching this machine. Accepts a workspace platform name; a bare
-    /// conda subdir (e.g. `linux-64`) is also accepted. Pass it more than
-    /// once to show the tree on each platform, printing identical trees once
+    /// matching this machine, or to every locked platform with `--all`.
+    /// Accepts a workspace platform name; a bare conda subdir (e.g.
+    /// `linux-64`) is also accepted. Pass it more than once to show the tree
+    /// on each platform, printing identical trees once
     #[arg(long, short)]
     pub platform: Vec<PixiPlatformName>,
 
@@ -65,8 +68,9 @@ pub struct Args {
     pub workspace_config: ScriptWorkspaceConfig,
 
     /// The environment to list packages for. Defaults to the default
-    /// environment. Pass it more than once to show the tree of each
-    /// environment, printing identical trees once
+    /// environment, or to every environment with `--all`. Pass it more than
+    /// once to show the tree of each environment, printing identical trees
+    /// once
     #[arg(short, long)]
     pub environment: Option<Vec<String>>,
 
@@ -82,6 +86,12 @@ pub struct Args {
 
     #[clap(flatten)]
     pub invert_options: InvertArgs,
+
+    /// Show the tree for every environment on each of its locked platforms,
+    /// printing identical trees once. `--environment` and `--platform` limit
+    /// it to the environments and platforms passed
+    #[arg(short, long)]
+    pub all: bool,
 
     /// Output the dependency tree as JSON
     #[arg(long)]
@@ -129,20 +139,23 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         .map(|names| names.into_iter().unique().collect_vec())
         .unwrap_or_default();
     let platforms = args.platform.into_iter().unique().collect_vec();
-    let environments = if names.is_empty() {
-        vec![workspace.environment_from_name_or_env_var(None)?]
-    } else {
+    let environments = if !names.is_empty() {
         names
             .into_iter()
             .map(|name| workspace.environment_from_name_or_env_var(Some(name)))
             .collect::<Result<_, _>>()?
+    } else if args.all {
+        workspace.environments()
+    } else {
+        vec![workspace.environment_from_name_or_env_var(None)?]
     };
-    let selection =
-        if let ([environment], [] | [_]) = (environments.as_slice(), platforms.as_slice()) {
-            EnvironmentSelection::One(environment.clone(), platforms.first().cloned())
-        } else {
-            EnvironmentSelection::Several(environments)
-        };
+    let selection = if args.all {
+        EnvironmentSelection::All(environments)
+    } else if let ([environment], [] | [_]) = (environments.as_slice(), platforms.as_slice()) {
+        EnvironmentSelection::One(environment.clone(), platforms.first().cloned())
+    } else {
+        EnvironmentSelection::Several(environments)
+    };
 
     let lock_file_usage = script_lock_file_usage(
         args.lock_file_update_config.lock_file_usage()?,
@@ -230,6 +243,15 @@ pub async fn execute(args: Args) -> miette::Result<()> {
             }
             targets
         }
+        EnvironmentSelection::All(environments) => environments
+            .into_iter()
+            .flat_map(|environment| {
+                locked_platforms(&environment, &lock_file, &platforms)
+                    .into_iter()
+                    .map(move |platform| (environment.clone(), platform))
+                    .collect_vec()
+            })
+            .collect(),
     };
     let trees = build_trees(
         &targets,
@@ -282,6 +304,9 @@ enum EnvironmentSelection<'a> {
     /// Several environments or platforms: each environment on each of the
     /// given platforms, or on the platform it runs on.
     Several(Vec<Environment<'a>>),
+    /// With `--all`: the given environments or every environment, each on the
+    /// given platforms or on each of its locked platforms.
+    All(Vec<Environment<'a>>),
 }
 
 /// The platform `environment` runs on, or `platform` if given, which must be
@@ -300,6 +325,40 @@ async fn operational_platform(
     let selection =
         resolve_operational_platform(environment, lock_file, platform, PrefixPolicy::Reuse)?;
     Ok(selection.platform().clone())
+}
+
+/// The platforms `environment` is locked for, in workspace order, or only
+/// those of them in `selected`, in that order, if it isn't empty.
+fn locked_platforms<'p>(
+    environment: &Environment<'p>,
+    lock_file: &LockFile,
+    selected: &[PixiPlatformName],
+) -> Vec<PixiPlatform> {
+    let locked = lock_file.environment(environment.name().as_str());
+    let is_locked = |platform: &&PixiPlatform| {
+        locked.is_some_and(|env| {
+            resolve_lock_platform_for(lock_file, platform)
+                .is_some_and(|p| env.packages(p).is_some())
+        })
+    };
+    let candidates: Vec<&'p PixiPlatform> = if selected.is_empty() {
+        let platforms = environment.platforms();
+        environment
+            .workspace_manifest()
+            .workspace
+            .platforms
+            .iter()
+            .filter(|platform| platforms.contains(platform.name()))
+            .collect()
+    } else {
+        // A platform can be selected by its name and by its subdir.
+        selected
+            .iter()
+            .filter_map(|name| explicit_platform(environment, name).ok())
+            .unique_by(|platform| platform.name())
+            .collect()
+    };
+    candidates.into_iter().filter(is_locked).cloned().collect()
 }
 
 /// Builds the tree of each environment in `targets` on its platform, or
