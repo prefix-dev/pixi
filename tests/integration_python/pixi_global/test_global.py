@@ -2643,6 +2643,32 @@ def test_tree_with_filter(pixi: Path, tmp_path: Path, dummy_channel_1: str) -> N
         stdout_excludes=["dummy-a"],
     )
 
+    # JSON wraps the tree with its environment, without a platform
+    output = verify_cli_command(
+        [pixi, "global", "tree", "--environment", "dummy", "--json", "dummy-b"],
+        env=env,
+    )
+    assert json.loads(output.stdout) == snapshot(
+        [
+            {
+                "environment": "dummy",
+                "tree": [
+                    {
+                        "name": "dummy-b",
+                        "version": "0.1.0",
+                        "kind": "conda",
+                        "is_explicit": True,
+                        "dev_sources": [],
+                        "via_extras": [],
+                        "is_deduplicated": False,
+                        "is_truncated": False,
+                        "dependencies": [],
+                    }
+                ],
+            }
+        ]
+    )
+
 
 def test_tree_nonexistent_environment(pixi: Path, tmp_path: Path) -> None:
     env = {"PIXI_HOME": str(tmp_path)}

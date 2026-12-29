@@ -4,44 +4,23 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
 ---
 [
   {
-    "name": "package_with_extras",
-    "version": null,
-    "kind": "pypi",
-    "is_explicit": true,
-    "dev_sources": [],
-    "requested_in": [],
-    "via_extras": [],
-    "is_deduplicated": false,
-    "is_truncated": false,
-    "dependencies": [
+    "environment": "default",
+    "platform": "linux-64",
+    "tree": [
       {
-        "name": "boltons",
-        "version": "24.0.0",
+        "name": "package_with_extras",
+        "version": null,
         "kind": "pypi",
-        "is_explicit": false,
+        "is_explicit": true,
         "dev_sources": [],
         "requested_in": [],
         "via_extras": [],
         "is_deduplicated": false,
         "is_truncated": false,
-        "dependencies": []
-      },
-      {
-        "name": "rich",
-        "version": "13.7.1",
-        "kind": "pypi",
-        "is_explicit": false,
-        "dev_sources": [],
-        "requested_in": [],
-        "via_extras": [
-          "color"
-        ],
-        "is_deduplicated": false,
-        "is_truncated": false,
         "dependencies": [
           {
-            "name": "markdown_it_py",
-            "version": "3.0.0",
+            "name": "boltons",
+            "version": "24.0.0",
             "kind": "pypi",
             "is_explicit": false,
             "dev_sources": [],
@@ -49,10 +28,49 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
             "via_extras": [],
             "is_deduplicated": false,
             "is_truncated": false,
+            "dependencies": []
+          },
+          {
+            "name": "rich",
+            "version": "13.7.1",
+            "kind": "pypi",
+            "is_explicit": false,
+            "dev_sources": [],
+            "requested_in": [],
+            "via_extras": [
+              "color"
+            ],
+            "is_deduplicated": false,
+            "is_truncated": false,
             "dependencies": [
               {
-                "name": "mdurl",
-                "version": "0.1.2",
+                "name": "markdown_it_py",
+                "version": "3.0.0",
+                "kind": "pypi",
+                "is_explicit": false,
+                "dev_sources": [],
+                "requested_in": [],
+                "via_extras": [],
+                "is_deduplicated": false,
+                "is_truncated": false,
+                "dependencies": [
+                  {
+                    "name": "mdurl",
+                    "version": "0.1.2",
+                    "kind": "pypi",
+                    "is_explicit": false,
+                    "dev_sources": [],
+                    "requested_in": [],
+                    "via_extras": [],
+                    "is_deduplicated": false,
+                    "is_truncated": false,
+                    "dependencies": []
+                  }
+                ]
+              },
+              {
+                "name": "pygments",
+                "version": "2.18.0",
                 "kind": "pypi",
                 "is_explicit": false,
                 "dev_sources": [],
@@ -65,32 +83,20 @@ expression: "render_pypi_tree_json(&manifest, Subdir::Linux64)"
             ]
           },
           {
-            "name": "pygments",
-            "version": "2.18.0",
+            "name": "click",
+            "version": "8.1.7",
             "kind": "pypi",
             "is_explicit": false,
             "dev_sources": [],
             "requested_in": [],
-            "via_extras": [],
+            "via_extras": [
+              "cli"
+            ],
             "is_deduplicated": false,
             "is_truncated": false,
             "dependencies": []
           }
         ]
-      },
-      {
-        "name": "click",
-        "version": "8.1.7",
-        "kind": "pypi",
-        "is_explicit": false,
-        "dev_sources": [],
-        "requested_in": [],
-        "via_extras": [
-          "cli"
-        ],
-        "is_deduplicated": false,
-        "is_truncated": false,
-        "dependencies": []
       }
     ]
   }

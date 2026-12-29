@@ -20,27 +20,11 @@ c 1.0  (*)
 
 [
   {
-    "name": "b",
-    "version": "1.0",
-    "kind": "conda",
-    "is_explicit": true,
-    "dev_sources": [],
-    "requested_in": [
+    "environment": "default",
+    "platform": "linux-64",
+    "tree": [
       {
-        "feature": "default",
-        "dependency_type": "conda"
-      },
-      {
-        "feature": "test",
-        "dependency_type": "conda"
-      }
-    ],
-    "via_extras": [],
-    "is_deduplicated": false,
-    "is_truncated": false,
-    "required_by": [
-      {
-        "name": "a",
+        "name": "b",
         "version": "1.0",
         "kind": "conda",
         "is_explicit": true,
@@ -49,6 +33,10 @@ c 1.0  (*)
           {
             "feature": "default",
             "dependency_type": "conda"
+          },
+          {
+            "feature": "test",
+            "dependency_type": "conda"
           }
         ],
         "via_extras": [],
@@ -56,24 +44,15 @@ c 1.0  (*)
         "is_truncated": false,
         "required_by": [
           {
-            "name": "c",
+            "name": "a",
             "version": "1.0",
             "kind": "conda",
-            "is_explicit": false,
-            "dev_sources": [
-              "mypkg",
-              "otherpkg"
-            ],
+            "is_explicit": true,
+            "dev_sources": [],
             "requested_in": [
               {
                 "feature": "default",
-                "dependency_type": "dev",
-                "source": "mypkg"
-              },
-              {
-                "feature": "default",
-                "dependency_type": "dev",
-                "source": "otherpkg"
+                "dependency_type": "conda"
               }
             ],
             "via_extras": [],
@@ -81,90 +60,117 @@ c 1.0  (*)
             "is_truncated": false,
             "required_by": [
               {
-                "name": "a",
+                "name": "c",
                 "version": "1.0",
                 "kind": "conda",
-                "is_explicit": true,
-                "dev_sources": [],
-                "requested_in": [
-                  {
-                    "feature": "default",
-                    "dependency_type": "conda"
-                  }
+                "is_explicit": false,
+                "dev_sources": [
+                  "mypkg",
+                  "otherpkg"
                 ],
-                "via_extras": [],
-                "is_deduplicated": true,
-                "is_truncated": false,
-                "required_by": []
-              },
-              {
-                "name": "b",
-                "version": "1.0",
-                "kind": "conda",
-                "is_explicit": true,
-                "dev_sources": [],
                 "requested_in": [
                   {
                     "feature": "default",
-                    "dependency_type": "conda"
+                    "dependency_type": "dev",
+                    "source": "mypkg"
                   },
                   {
-                    "feature": "test",
-                    "dependency_type": "conda"
-                  }
-                ],
-                "via_extras": [],
-                "is_deduplicated": true,
-                "is_truncated": false,
-                "required_by": []
-              },
-              {
-                "name": "d",
-                "version": "1.0",
-                "kind": "pypi",
-                "is_explicit": true,
-                "dev_sources": [],
-                "requested_in": [
-                  {
                     "feature": "default",
-                    "dependency_type": "pypi"
+                    "dependency_type": "dev",
+                    "source": "otherpkg"
                   }
                 ],
                 "via_extras": [],
                 "is_deduplicated": false,
                 "is_truncated": false,
-                "required_by": []
+                "required_by": [
+                  {
+                    "name": "a",
+                    "version": "1.0",
+                    "kind": "conda",
+                    "is_explicit": true,
+                    "dev_sources": [],
+                    "requested_in": [
+                      {
+                        "feature": "default",
+                        "dependency_type": "conda"
+                      }
+                    ],
+                    "via_extras": [],
+                    "is_deduplicated": true,
+                    "is_truncated": false,
+                    "required_by": []
+                  },
+                  {
+                    "name": "b",
+                    "version": "1.0",
+                    "kind": "conda",
+                    "is_explicit": true,
+                    "dev_sources": [],
+                    "requested_in": [
+                      {
+                        "feature": "default",
+                        "dependency_type": "conda"
+                      },
+                      {
+                        "feature": "test",
+                        "dependency_type": "conda"
+                      }
+                    ],
+                    "via_extras": [],
+                    "is_deduplicated": true,
+                    "is_truncated": false,
+                    "required_by": []
+                  },
+                  {
+                    "name": "d",
+                    "version": "1.0",
+                    "kind": "pypi",
+                    "is_explicit": true,
+                    "dev_sources": [],
+                    "requested_in": [
+                      {
+                        "feature": "default",
+                        "dependency_type": "pypi"
+                      }
+                    ],
+                    "via_extras": [],
+                    "is_deduplicated": false,
+                    "is_truncated": false,
+                    "required_by": []
+                  }
+                ]
               }
             ]
           }
         ]
-      }
-    ]
-  },
-  {
-    "name": "c",
-    "version": "1.0",
-    "kind": "conda",
-    "is_explicit": false,
-    "dev_sources": [
-      "mypkg",
-      "otherpkg"
-    ],
-    "requested_in": [
-      {
-        "feature": "default",
-        "dependency_type": "dev",
-        "source": "mypkg"
       },
       {
-        "feature": "default",
-        "dependency_type": "dev",
-        "source": "otherpkg"
+        "name": "c",
+        "version": "1.0",
+        "kind": "conda",
+        "is_explicit": false,
+        "dev_sources": [
+          "mypkg",
+          "otherpkg"
+        ],
+        "requested_in": [
+          {
+            "feature": "default",
+            "dependency_type": "dev",
+            "source": "mypkg"
+          },
+          {
+            "feature": "default",
+            "dependency_type": "dev",
+            "source": "otherpkg"
+          }
+        ],
+        "via_extras": [],
+        "is_deduplicated": true,
+        "is_truncated": false,
+        "required_by": []
       }
-    ],
-    "via_extras": [],
-    "is_deduplicated": true,
-    "is_truncated": false,
-    "required_by": []
+    ]
   }
 ]

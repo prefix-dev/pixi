@@ -172,6 +172,17 @@ impl Tree {
             Tree::Dependencies { roots, .. } | Tree::Inverted { roots, .. } => roots,
         }
     }
+
+    /// Whether the tree stops after [`MAX_PATHS`] paths.
+    pub fn is_cut_short(&self) -> bool {
+        matches!(
+            self,
+            Tree::Inverted {
+                is_cut_short: true,
+                ..
+            }
+        )
+    }
 }
 
 /// The most paths an inverted tree shows. Without deduplication, a low-level
@@ -224,43 +235,72 @@ static UTF8_SYMBOLS: Symbols = Symbols {
     empty: "   ",
 };
 
-/// Builds the tree requested on the command line and prints it as text or JSON.
+/// How [`print_requested_tree`] prints a tree.
+pub enum TreeOutput<'a> {
+    Text(FeatureLabels),
+    /// A JSON array with the tree of `environment` as its only
+    /// [`EnvironmentTree`].
+    Json {
+        environment: &'a str,
+        platform: Option<&'a str>,
+    },
+}
+
+/// Builds the tree requested on the command line and prints it.
 pub fn print_requested_tree(
     dep_map: &HashMap<PackageId, Package>,
     direct_deps: &HashSet<PackageId>,
     regex: Option<&str>,
     invert: Option<&InvertOptions>,
-    json: bool,
-    feature_labels: FeatureLabels,
+    output: TreeOutput<'_>,
 ) -> Result<(), TreeError> {
-    let tree = match (regex, invert) {
-        // clap only accepts `--invert` together with a regex.
+    let tree = build_requested_tree(dep_map, direct_deps, regex, invert)?;
+
+    let mut handle = std::io::stdout().lock();
+    match output {
+        TreeOutput::Text(feature_labels) => print_tree(&mut handle, &tree, feature_labels),
+        TreeOutput::Json {
+            environment,
+            platform,
+        } => print_trees_json(
+            &mut handle,
+            &[EnvironmentTree {
+                environment,
+                platform,
+                tree: tree.roots(),
+            }],
+        ),
+    }
+    .map_err(TreeError::Write)?;
+
+    if tree.is_cut_short() {
+        warn_cut_short();
+    }
+    Ok(())
+}
+
+/// Builds the tree requested on the command line: inverted with `invert`,
+/// which clap only accepts together with a regex.
+pub fn build_requested_tree(
+    dep_map: &HashMap<PackageId, Package>,
+    direct_deps: &HashSet<PackageId>,
+    regex: Option<&str>,
+    invert: Option<&InvertOptions>,
+) -> Result<Tree, TreeError> {
+    match (regex, invert) {
         (Some(regex), Some(options)) => build_inverted_dependency_tree(
             &build_reverse_dependency_map(dep_map),
             direct_deps,
             regex,
             options,
-        )?,
-        _ => build_dependency_tree(dep_map, direct_deps, regex)?,
-    };
-
-    let mut handle = std::io::stdout().lock();
-    if json {
-        print_tree_json(&mut handle, &tree)
-    } else {
-        print_tree(&mut handle, &tree, feature_labels)
+        ),
+        _ => build_dependency_tree(dep_map, direct_deps, regex),
     }
-    .map_err(TreeError::Write)?;
+}
 
-    if let Tree::Inverted {
-        is_cut_short: true, ..
-    } = tree
-    {
-        tracing::warn!(
-            "stopped after {MAX_PATHS} paths, use a lower `--depth` to see more packages"
-        );
-    }
-    Ok(())
+/// Warns that an inverted tree stops after [`MAX_PATHS`] paths.
+pub fn warn_cut_short() {
+    tracing::warn!("stopped after {MAX_PATHS} paths, use a lower `--depth` to see more packages");
 }
 
 /// Builds a tree with the direct dependencies as roots and their transitive
@@ -699,15 +739,30 @@ fn print_node(
     ))
 }
 
-/// Prints the roots of the tree as a JSON array.
-pub fn print_tree_json(handle: &mut impl Write, tree: &Tree) -> std::io::Result<()> {
-    let json = serde_json::to_string_pretty(tree.roots())
-        .expect("a tree only contains strings and booleans");
+/// The tree of one environment on one platform, as an element of the JSON
+/// array that `--json` prints.
+#[derive(Debug, Serialize)]
+pub struct EnvironmentTree<'a> {
+    pub environment: &'a str,
+    /// The workspace platform name, left out for global environments.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<&'a str>,
+    /// The roots of the tree, empty if no package matches the regex.
+    pub tree: &'a [TreeNode],
+}
+
+/// Prints the trees as a JSON array.
+pub fn print_trees_json(
+    handle: &mut impl Write,
+    trees: &[EnvironmentTree<'_>],
+) -> std::io::Result<()> {
+    let json =
+        serde_json::to_string_pretty(trees).expect("a tree only contains strings and booleans");
     write_or_exit(writeln!(handle, "{json}"))
 }
 
 /// Exits gracefully if the reader closed the pipe, e.g. `pixi tree | head`.
-fn write_or_exit(result: std::io::Result<()>) -> std::io::Result<()> {
+pub fn write_or_exit(result: std::io::Result<()>) -> std::io::Result<()> {
     if let Err(e) = &result
         && e.kind() == std::io::ErrorKind::BrokenPipe
     {
@@ -850,16 +905,30 @@ mod tests {
             .join("\n")
     }
 
+    /// Renders `tree` as `--json` prints it, for the default environment on
+    /// `platform`.
+    fn render_json(tree: &Tree, platform: Option<&str>) -> String {
+        let mut json = Vec::new();
+        print_trees_json(
+            &mut json,
+            &[EnvironmentTree {
+                environment: "default",
+                platform,
+                tree: tree.roots(),
+            }],
+        )
+        .unwrap();
+        String::from_utf8(json).unwrap()
+    }
+
     fn render(tree: &Tree) -> String {
         console::set_colors_enabled(false);
         let mut text = Vec::new();
         print_tree(&mut text, tree, FeatureLabels::Show).unwrap();
-        let mut json = Vec::new();
-        print_tree_json(&mut json, tree).unwrap();
         format!(
             "{}\n{}",
             String::from_utf8(text).unwrap(),
-            String::from_utf8(json).unwrap()
+            render_json(tree, Some("linux-64"))
         )
     }
 
@@ -955,9 +1024,7 @@ mod tests {
             package.requested_in = None;
         }
         let tree = build_dependency_tree(&dep_map, &direct_deps, None).unwrap();
-        let mut json = Vec::new();
-        print_tree_json(&mut json, &tree).unwrap();
-        assert!(!String::from_utf8(json).unwrap().contains("requested_in"));
+        assert!(!render_json(&tree, None).contains("requested_in"));
     }
 
     /// Without deduplication, `a` is expanded below both `c` and `b`, and only

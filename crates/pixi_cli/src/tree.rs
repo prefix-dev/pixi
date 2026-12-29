@@ -2,15 +2,19 @@ use crate::cli_config::{
     LockFileUpdateConfig, NoInstallConfig, ScriptWorkspaceConfig, script_lock_file_usage,
 };
 use crate::shared::tree::{
-    Dependency, DependencyType, DirectRequirement, FeatureLabels, InvertOptions, Package,
-    PackageId, PackageSource, print_requested_tree,
+    Dependency, DependencyType, DirectRequirement, EnvironmentTree, FeatureLabels, InvertOptions,
+    Package, PackageId, PackageSource, Tree, TreeError, TreeOutput, build_requested_tree,
+    print_requested_tree, print_tree, print_trees_json, warn_cut_short, write_or_exit,
 };
 use ahash::HashSet;
 use clap::Parser;
 use console::Color;
 use fancy_display::FancyDisplay;
+use indexmap::IndexMap;
+use itertools::Itertools;
 use pep508_rs::{ExtraName, MarkerEnvironment, Requirement};
 use pixi_command_dispatcher::CommandDispatcher;
+use pixi_core::Workspace;
 use pixi_core::lock_file::{
     PypiPackageIdentifier, UpdateLockFileOptions, resolve_environment_dev_dependencies,
     resolve_lock_platform_for,
@@ -24,8 +28,10 @@ use pixi_pypi_spec::PixiPypiSpec;
 use pixi_uv_conversions::to_marker_environment;
 use pypi_modifiers::pypi_marker_env::determine_marker_environment;
 use rattler_conda_types::PackageName;
+use rattler_lock::LockFile;
 use rattler_lock::{LockedPackage, PypiPackageData};
 use std::collections::HashMap;
+use std::io::Write;
 
 /// Show a tree of workspace dependencies
 #[derive(Debug, Parser)]
@@ -50,17 +56,19 @@ pub struct Args {
 
     /// The platform to list packages for. Defaults to the platform best
     /// matching this machine. Accepts a workspace platform name; a bare
-    /// conda subdir (e.g. `linux-64`) is also accepted.
+    /// conda subdir (e.g. `linux-64`) is also accepted. Pass it more than
+    /// once to show the tree on each platform, printing identical trees once
     #[arg(long, short)]
-    pub platform: Option<PixiPlatformName>,
+    pub platform: Vec<PixiPlatformName>,
 
     #[clap(flatten)]
     pub workspace_config: ScriptWorkspaceConfig,
 
     /// The environment to list packages for. Defaults to the default
-    /// environment.
+    /// environment. Pass it more than once to show the tree of each
+    /// environment, printing identical trees once
     #[arg(short, long)]
-    pub environment: Option<String>,
+    pub environment: Option<Vec<String>>,
 
     #[clap(flatten)]
     pub lock_file_update_config: LockFileUpdateConfig,
@@ -116,7 +124,25 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         .locate()
         .await?;
 
-    let environment = workspace.environment_from_name_or_env_var(args.environment)?;
+    let names = args
+        .environment
+        .map(|names| names.into_iter().unique().collect_vec())
+        .unwrap_or_default();
+    let platforms = args.platform.into_iter().unique().collect_vec();
+    let environments = if names.is_empty() {
+        vec![workspace.environment_from_name_or_env_var(None)?]
+    } else {
+        names
+            .into_iter()
+            .map(|name| workspace.environment_from_name_or_env_var(Some(name)))
+            .collect::<Result<_, _>>()?
+    };
+    let selection =
+        if let ([environment], [] | [_]) = (environments.as_slice(), platforms.as_slice()) {
+            EnvironmentSelection::One(environment.clone(), platforms.first().cloned())
+        } else {
+            EnvironmentSelection::Several(environments)
+        };
 
     let lock_file_usage = script_lock_file_usage(
         args.lock_file_update_config.lock_file_usage()?,
@@ -144,55 +170,227 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let lock_file = lock_file_data.into_lock_file();
     drop(clear_progress);
 
-    // An explicit platform must be one of the environment's platforms.
-    if args.platform.is_none() && environment.installed_resolved_platform().is_none() {
-        workspace
-            .refresh_locked_environment_host(&environment, &lock_file)
-            .await?;
-    }
-    let selection = resolve_operational_platform(
-        &environment,
-        &lock_file,
-        args.platform.as_ref(),
-        PrefixPolicy::Reuse,
-    )?;
-    let platform = selection.platform();
-    let locked_deps = lock_file
-        .environment(environment.name().as_str())
-        .and_then(|env| {
-            let p = resolve_lock_platform_for(&lock_file, platform)?;
-            env.packages(p).map(Vec::from_iter)
-        })
-        .unwrap_or_default();
-
-    let builder = DependencyMapBuilder::new(&environment, platform, &locked_deps);
-    let mut dep_map = builder.build();
-    let direct_deps = builder.direct_dependencies(&environment, platform, &dep_map);
-    builder.add_requested_in(&environment, platform, &mut dep_map);
-    add_dev_sources(&environment, platform, &command_dispatcher, &mut dep_map).await;
-
-    if !environment.is_default() {
-        eprintln!("Environment: {}", environment.name().fancy_display());
-    }
-    if let Some(platform) = crate::shared::platform_note::installed_platform_note(&environment) {
-        eprintln!("Installed for: {platform}");
-    }
-
     // With only the default feature, naming it says nothing.
     let feature_labels = if (&workspace).workspace_manifest().features().len() == 1 {
         FeatureLabels::Hide
     } else {
         FeatureLabels::Show
     };
-    print_requested_tree(
-        &dep_map,
-        &direct_deps,
+    let invert = args.invert.then(|| args.invert_options.options());
+    let targets = match selection {
+        EnvironmentSelection::One(environment, platform) => {
+            let platform =
+                operational_platform(&workspace, &environment, &lock_file, platform.as_ref())
+                    .await?;
+            let (dep_map, direct_deps) =
+                dependency_map(&environment, &platform, &lock_file, &command_dispatcher).await;
+
+            if !environment.is_default() {
+                eprintln!("Environment: {}", environment.name().fancy_display());
+            }
+            if let Some(platform) =
+                crate::shared::platform_note::installed_platform_note(&environment)
+            {
+                eprintln!("Installed for: {platform}");
+            }
+
+            let output = if args.json {
+                TreeOutput::Json {
+                    environment: environment.name().as_str(),
+                    platform: Some(platform.name().as_str()),
+                }
+            } else {
+                TreeOutput::Text(feature_labels)
+            };
+            return print_requested_tree(
+                &dep_map,
+                &direct_deps,
+                args.regex.as_deref(),
+                invert.as_ref(),
+                output,
+            )
+            .map_err(miette::Report::new);
+        }
+        EnvironmentSelection::Several(environments) => {
+            // Without `--platform`, each environment is shown on the platform
+            // it runs on.
+            let requested = if platforms.is_empty() {
+                vec![None]
+            } else {
+                platforms.iter().map(Some).collect()
+            };
+            let mut targets = Vec::new();
+            for environment in environments {
+                for &platform in &requested {
+                    let platform =
+                        operational_platform(&workspace, &environment, &lock_file, platform)
+                            .await?;
+                    targets.push((environment.clone(), platform));
+                }
+            }
+            targets
+        }
+    };
+    let trees = build_trees(
+        &targets,
+        &lock_file,
+        &command_dispatcher,
         args.regex.as_deref(),
-        args.invert.then(|| args.invert_options.options()).as_ref(),
-        args.json,
-        feature_labels,
+        invert.as_ref(),
     )
-    .map_err(miette::Report::new)
+    .await?;
+    if args.json {
+        print_environments_json(&targets, &trees)?;
+    } else {
+        print_environments(&targets, &trees, feature_labels)?;
+    }
+    if trees.iter().flatten().any(Tree::is_cut_short) {
+        warn_cut_short();
+    }
+    Ok(())
+}
+
+/// Builds the dependency map and the direct dependencies of `environment` on
+/// `platform` from the lock file.
+async fn dependency_map(
+    environment: &Environment<'_>,
+    platform: &PixiPlatform,
+    lock_file: &LockFile,
+    command_dispatcher: &CommandDispatcher,
+) -> (HashMap<PackageId, Package>, HashSet<PackageId>) {
+    let locked_deps = lock_file
+        .environment(environment.name().as_str())
+        .and_then(|env| {
+            let p = resolve_lock_platform_for(lock_file, platform)?;
+            env.packages(p).map(Vec::from_iter)
+        })
+        .unwrap_or_default();
+
+    let builder = DependencyMapBuilder::new(environment, platform, &locked_deps);
+    let mut dep_map = builder.build();
+    let direct_deps = builder.direct_dependencies(environment, platform, &dep_map);
+    builder.add_requested_in(environment, platform, &mut dep_map);
+    add_dev_sources(environment, platform, command_dispatcher, &mut dep_map).await;
+    (dep_map, direct_deps)
+}
+
+/// The environments whose tree `pixi tree` shows.
+enum EnvironmentSelection<'a> {
+    /// One environment on the given platform or the platform it runs on,
+    /// which may be printed as JSON.
+    One(Environment<'a>, Option<PixiPlatformName>),
+    /// Several environments or platforms: each environment on each of the
+    /// given platforms, or on the platform it runs on.
+    Several(Vec<Environment<'a>>),
+}
+
+/// The platform `environment` runs on, or `platform` if given, which must be
+/// one of the environment's platforms.
+async fn operational_platform(
+    workspace: &Workspace,
+    environment: &Environment<'_>,
+    lock_file: &LockFile,
+    platform: Option<&PixiPlatformName>,
+) -> miette::Result<PixiPlatform> {
+    if platform.is_none() && environment.installed_resolved_platform().is_none() {
+        workspace
+            .refresh_locked_environment_host(environment, lock_file)
+            .await?;
+    }
+    let selection =
+        resolve_operational_platform(environment, lock_file, platform, PrefixPolicy::Reuse)?;
+    Ok(selection.platform().clone())
+}
+
+/// Builds the tree of each environment in `targets` on its platform, or
+/// `None` where no package matches `regex`. Fails if no package matches in any
+/// of them.
+async fn build_trees(
+    targets: &[(Environment<'_>, PixiPlatform)],
+    lock_file: &LockFile,
+    command_dispatcher: &CommandDispatcher,
+    regex: Option<&str>,
+    invert: Option<&InvertOptions>,
+) -> Result<Vec<Option<Tree>>, TreeError> {
+    let mut trees = Vec::with_capacity(targets.len());
+    for (environment, platform) in targets {
+        let (dep_map, direct_deps) =
+            dependency_map(environment, platform, lock_file, command_dispatcher).await;
+        trees.push(
+            match build_requested_tree(&dep_map, &direct_deps, regex, invert) {
+                Ok(tree) => Some(tree),
+                Err(TreeError::NoMatch(_)) => None,
+                Err(err) => return Err(err),
+            },
+        );
+    }
+    if trees.iter().all(Option::is_none)
+        && let Some(regex) = regex
+    {
+        return Err(TreeError::NoMatch(regex.to_string()));
+    }
+    Ok(trees)
+}
+
+/// Prints `trees`, built by [`build_trees`] from `targets`. Identical trees
+/// are printed once, below a header that lists the environments and platforms
+/// they belong to. Environments without a package matching the regex are left
+/// out.
+fn print_environments(
+    targets: &[(Environment<'_>, PixiPlatform)],
+    trees: &[Option<Tree>],
+    feature_labels: FeatureLabels,
+) -> Result<(), TreeError> {
+    // The rendered trees, each with the environments and platforms it
+    // belongs to, in the order of `targets`.
+    let mut groups: IndexMap<Vec<u8>, IndexMap<&str, Vec<&str>>> = IndexMap::new();
+    for ((environment, platform), tree) in targets.iter().zip(trees) {
+        let Some(tree) = tree else { continue };
+        let mut text = Vec::new();
+        print_tree(&mut text, tree, feature_labels).map_err(TreeError::Write)?;
+        groups
+            .entry(text)
+            .or_default()
+            .entry(environment.name().as_str())
+            .or_default()
+            .push(platform.name().as_str());
+    }
+
+    let mut handle = std::io::stdout().lock();
+    for (index, (text, environments)) in groups.iter().enumerate() {
+        let header = environments
+            .iter()
+            .map(|(environment, platforms)| format!("{environment} ({})", platforms.join(", ")))
+            .join(", ");
+        let separator = if index == 0 { "" } else { "\n" };
+        write_or_exit(writeln!(
+            handle,
+            "{separator}{}",
+            console::style(format!("Environments: {header}")).bold()
+        ))
+        .and_then(|()| write_or_exit(handle.write_all(text)))
+        .map_err(TreeError::Write)?;
+    }
+    Ok(())
+}
+
+/// Prints `trees`, built by [`build_trees`] from `targets`, as a JSON array
+/// with an element for each environment and platform, whose tree is empty if
+/// no package matches the regex.
+fn print_environments_json(
+    targets: &[(Environment<'_>, PixiPlatform)],
+    trees: &[Option<Tree>],
+) -> Result<(), TreeError> {
+    let trees = targets
+        .iter()
+        .zip(trees)
+        .map(|((environment, platform), tree)| EnvironmentTree {
+            environment: environment.name().as_str(),
+            platform: Some(platform.name().as_str()),
+            tree: tree.as_ref().map_or(&[], Tree::roots),
+        })
+        .collect_vec();
+    print_trees_json(&mut std::io::stdout().lock(), &trees).map_err(TreeError::Write)
 }
 
 /// Per-package activated PyPI extras, propagated transitively from the
@@ -699,11 +897,9 @@ mod tests {
     use super::*;
     use crate::shared::tree::{
         Tree, build_dependency_tree, build_inverted_dependency_tree, build_reverse_dependency_map,
-        print_tree, print_tree_json,
+        print_tree,
     };
-    use pixi_core::Workspace;
     use rattler_conda_types::Subdir;
-    use rattler_lock::LockFile;
 
     /// Build the tree of the PyPI subset of an example workspace.
     fn build_pypi_tree(manifest: &std::path::Path, platform: Subdir) -> Tree {
@@ -750,9 +946,18 @@ mod tests {
     }
 
     fn render_pypi_tree_json(manifest: &std::path::Path, platform: Subdir) -> String {
-        let mut buf: Vec<u8> = Vec::new();
-        print_tree_json(&mut buf, &build_pypi_tree(manifest, platform)).unwrap();
-        String::from_utf8(buf).unwrap()
+        let tree = build_pypi_tree(manifest, platform);
+        let mut json = Vec::new();
+        print_trees_json(
+            &mut json,
+            &[EnvironmentTree {
+                environment: "default",
+                platform: Some(platform.as_str()),
+                tree: tree.roots(),
+            }],
+        )
+        .unwrap();
+        String::from_utf8(json).unwrap()
     }
 
     #[test]
