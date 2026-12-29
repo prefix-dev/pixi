@@ -145,6 +145,11 @@ pub struct PythonBackendConfig {
     /// Defaults to `uv`.
     #[serde(default)]
     pub installer: Option<Installer>,
+    /// Run the build with the python from the host environment instead of the
+    /// one from the build environment. Defaults to `true`, but must be `false` to
+    /// cross-compile.
+    #[serde(default)]
+    pub build_with_host_python: Option<bool>,
 }
 
 impl PythonBackendConfig {
@@ -157,6 +162,13 @@ impl PythonBackendConfig {
     /// Defaults to `true` (mapping disabled).
     pub fn ignore_pypi_mapping(&self) -> bool {
         self.ignore_pypi_mapping.unwrap_or(true)
+    }
+
+    /// Whether to run the build with the python from the host environment
+    /// instead of the build environment.
+    /// Defaults to `true`.
+    pub fn build_with_host_python(&self) -> bool {
+        self.build_with_host_python.unwrap_or(true)
     }
 
     /// Creates a new [`PythonBackendConfig`] with default values and
@@ -229,6 +241,9 @@ impl BackendConfig for PythonBackendConfig {
                 .installer
                 .clone()
                 .or_else(|| self.installer.clone()),
+            build_with_host_python: target_config
+                .build_with_host_python
+                .or(self.build_with_host_python),
         })
     }
 }
@@ -353,6 +368,7 @@ mod tests {
             abi3: Some(true),
             skip_pyc_compilation: SkipPycCompilation::All(true),
             installer: Some(Installer::Uv),
+            build_with_host_python: Some(true),
         };
 
         let mut target_env = indexmap::IndexMap::new();
@@ -372,6 +388,7 @@ mod tests {
             abi3: Some(false),
             skip_pyc_compilation: SkipPycCompilation::Globs(vec!["tests/**".to_string()]),
             installer: Some(Installer::Pip),
+            build_with_host_python: Some(false),
         };
 
         let merged = base_config
@@ -416,6 +433,8 @@ mod tests {
         );
         // installer should use target value
         assert_eq!(merged.installer, Some(Installer::Pip));
+        // build_with_host_python should use target value
+        assert_eq!(merged.build_with_host_python, Some(false));
     }
 
     #[test]
@@ -436,6 +455,7 @@ mod tests {
             abi3: None,
             skip_pyc_compilation: SkipPycCompilation::All(true),
             installer: Some(Installer::Pip),
+            build_with_host_python: Some(true),
         };
 
         let empty_target_config = PythonBackendConfig::default();
@@ -453,6 +473,7 @@ mod tests {
         assert_eq!(merged.ignore_pyproject_manifest, Some(true));
         assert_eq!(merged.ignore_pypi_mapping, Some(true));
         assert_eq!(merged.installer, Some(Installer::Pip));
+        assert_eq!(merged.build_with_host_python, Some(true));
     }
 
     #[test]

@@ -20,7 +20,8 @@ use pixi_build_backend::{
 };
 use pyproject_toml::PyProjectToml;
 use rattler_build_recipe::stage0::{
-    ConditionalList, Item, PythonBuild, Script, SerializableMatchSpec, SingleOutputRecipe, Value,
+    ConditionalList, Item, JinjaTemplate, PythonBuild, Requirements, Script, SerializableMatchSpec,
+    SingleOutputRecipe, Value,
 };
 use rattler_conda_types::ParseStrictness;
 use rattler_conda_types::{
@@ -130,6 +131,21 @@ fn matchspec_item(
     Ok(Item::Value(Value::new_concrete(spec.parse()?, None)))
 }
 
+/// The requirements for tools that the python running the build needs.
+///
+/// That is the python from `host` if `build_with_host_python` is set, and the one
+/// from `build` otherwise.
+fn python_build_tools(
+    requirements: &mut Requirements,
+    build_with_host_python: bool,
+) -> &mut ConditionalList<SerializableMatchSpec> {
+    if build_with_host_python {
+        &mut requirements.host
+    } else {
+        &mut requirements.build
+    }
+}
+
 #[derive(Default, Clone)]
 pub struct PythonGenerator {
     /// The `UV_CACHE_DIR` of the backend process, see [`uv_cache_dir`].
@@ -233,6 +249,17 @@ impl GenerateRecipe for PythonGenerator {
     ) -> miette::Result<GeneratedRecipe> {
         let params = python_params.unwrap_or_default();
 
+        // The python from `host` may not be executable when cross-compiling.
+        let build_with_host_python = config.build_with_host_python();
+        if params.cross_compiling && build_with_host_python {
+            miette::bail!(
+                help = "set `build-with-host-python = false` in `[package.build.config]`, and declare \
+                        the tools that run during the build, such as the Python build backend, in \
+                        `build-dependencies`",
+                "cross-compiling requires `build-with-host-python` to be disabled"
+            );
+        }
+
         // Determine the manifest root, because `manifest_path` can be
         // either a direct file path or a directory path.
         let manifest_root = if manifest_path.is_file() {
@@ -265,14 +292,27 @@ impl GenerateRecipe for PythonGenerator {
 
         let requirements = &mut generated_recipe.recipe.requirements;
 
-        // Ensure the python build tools are added to the `host` requirements.
+        if !build_with_host_python {
+            // The python that runs the build must match the one in `host`, so the
+            // user's requirement in `build` applies to both.
+            let python_specs: Vec<_> = requirements
+                .build
+                .iter()
+                .filter(|item| requirement_item_contains_package(item, "python"))
+                .cloned()
+                .collect();
+            for spec in python_specs {
+                requirements.host.push(spec);
+            }
+        }
+
+        // Ensure the python build tools are added to the requirements.
         // Please note: this is a subtle difference for python, where the build tools
-        // are added to the `host` requirements, while for cmake/rust they are
-        // added to the `build` requirements.
+        // are added to the `host` requirements by default, while for cmake/rust
+        // they are always added to the `build` requirements.
         let installer = config.installer.clone().unwrap_or_default();
         let installer_pkg = installer.package_name();
-        requirements
-            .host
+        python_build_tools(requirements, build_with_host_python)
             .push(matchspec_item(installer_pkg.as_ref()).into_diagnostic()?);
 
         // Get Python requirement spec
@@ -281,9 +321,14 @@ impl GenerateRecipe for PythonGenerator {
             _ => "python".to_string(),
         };
 
-        // Add python to host and run requirements. A user-provided python spec
-        // intersects with this one in the solver, so duplicates are harmless.
+        // Add python to host and run requirements, and to build if that python runs
+        // the build. A user-provided python spec intersects with this one in the
+        // solver, so duplicates are harmless.
         let python_requirement = matchspec_item(&python_requirement_str).into_diagnostic()?;
+        if !build_with_host_python {
+            // `build` is solved before `host`, so it must respect `requires-python` too.
+            requirements.build.push(python_requirement.clone());
+        }
         requirements.host.push(python_requirement.clone());
         requirements.run.push(python_requirement);
 
@@ -354,6 +399,32 @@ impl GenerateRecipe for PythonGenerator {
             }
         }
 
+        if !build_with_host_python {
+            // The build python installs into `host`. Until `uv`/`pip` support
+            // PEP 739, that requires both to have the same minor version and ABI.
+            // ref. https://github.com/astral-sh/uv/issues/7957#issuecomment-7780884899
+            //
+            // `build` is solved first, so pin the ABI in `host` to the result.
+            // `python-abi3` only allows a single python version, so `build` needs it too.
+            let abi3_specs: Vec<_> = requirements
+                .host
+                .iter()
+                .filter(|item| requirement_item_contains_package(item, "python-abi3"))
+                .cloned()
+                .collect();
+            for spec in abi3_specs {
+                requirements.build.push(spec);
+            }
+            requirements
+                .build
+                .push(matchspec_item("python_abi").into_diagnostic()?);
+            requirements.host.push(Item::Value(Value::new_template(
+                JinjaTemplate::new("${{ pin_compatible('python_abi', exact=True) }}".to_string())
+                    .expect("valid jinja template"),
+                None,
+            )));
+        }
+
         // Use NoArch platform for mapping if this is a noarch package
         let mapping_platform = if is_noarch {
             Subdir::NoArch
@@ -389,7 +460,8 @@ impl GenerateRecipe for PythonGenerator {
                 }
             }
 
-            // Map build-system.requires from pyproject.toml to conda host dependencies
+            // Map build-system.requires from pyproject.toml to conda host dependencies,
+            // or build dependencies when the build python is used
             if let Some(build_system_deps) = pyproject_metadata_provider.build_system_requires()? {
                 let mapped_deps = map_requirements_with_channels(
                     build_system_deps,
@@ -402,8 +474,7 @@ impl GenerateRecipe for PythonGenerator {
                 .await;
 
                 for dep in &mapped_deps {
-                    requirements
-                        .host
+                    python_build_tools(requirements, build_with_host_python)
                         .push(matchspec_item(&dep.to_match_spec().to_string()).into_diagnostic()?);
                 }
             }
@@ -430,6 +501,7 @@ impl GenerateRecipe for PythonGenerator {
             } else {
                 BuildPlatform::Unix
             },
+            build_with_host_python,
             editable,
             extra_args: config.extra_args.clone(),
             manifest_root: manifest_root.clone(),
@@ -943,6 +1015,131 @@ version = "0.1.0"
         run:
           - python
         "###);
+    }
+
+    /// The python of the build environment runs the build, so it needs the
+    /// installer, and the host environment needs the same python.
+    #[tokio::test]
+    async fn test_build_python_is_added_to_host() {
+        let project_model = project_fixture!({
+            "name": "foobar",
+            "version": "0.1.0",
+            "targets": {
+                "defaultTarget": {
+                    "buildDependencies": {
+                        "hatchling": {
+                            "binary": {
+                                "version": "*"
+                            }
+                        },
+                        "python": {
+                            "binary": {
+                                "version": "3.14.*"
+                            }
+                        }
+                    }
+                },
+            }
+        });
+
+        let generated_recipe = PythonGenerator::default()
+            .generate_recipe(
+                &project_model,
+                &PythonBackendConfig {
+                    build_with_host_python: Some(false),
+                    ..PythonBackendConfig::default_with_ignore_pyproject_manifest()
+                },
+                PathBuf::from("."),
+                Subdir::Linux64,
+                None,
+                &HashSet::new(),
+                vec![],
+                None,
+                None,
+                None,
+                None,
+            )
+            .await
+            .expect("Failed to generate recipe");
+
+        insta::assert_yaml_snapshot!(generated_recipe.recipe.requirements, @r#"
+        build:
+          - hatchling
+          - python 3.14.*
+          - uv
+          - python
+          - python_abi
+        host:
+          - python 3.14.*
+          - python
+          - "${{ pin_compatible('python_abi', exact=True) }}"
+        run:
+          - python
+        "#);
+    }
+
+    /// Without a user-provided python, it is added to `build` like it is to `host`.
+    #[tokio::test]
+    async fn test_build_python_is_implicit() {
+        let generated_recipe = generate_test_recipe(&PythonBackendConfig {
+            build_with_host_python: Some(false),
+            ..PythonBackendConfig::default_with_ignore_pyproject_manifest()
+        })
+        .await
+        .expect("Failed to generate recipe");
+
+        insta::assert_yaml_snapshot!(generated_recipe.recipe.requirements, @r#"
+        build:
+          - uv
+          - python
+          - python_abi
+        host:
+          - python
+          - "${{ pin_compatible('python_abi', exact=True) }}"
+        run:
+          - python
+        "#);
+    }
+
+    /// The python of the host environment may not be executable in cross builds.
+    #[tokio::test]
+    async fn test_cross_compiling_rejects_build_with_host_python() {
+        for build_with_host_python in [None, Some(true)] {
+            let result = PythonGenerator::default()
+                .generate_recipe(
+                    &minimal_project(),
+                    &PythonBackendConfig {
+                        build_with_host_python,
+                        ..PythonBackendConfig::default_with_ignore_pyproject_manifest()
+                    },
+                    PathBuf::from("."),
+                    Subdir::Linux64,
+                    Some(PythonParams {
+                        editable: false,
+                        cross_compiling: true,
+                    }),
+                    &HashSet::new(),
+                    vec![],
+                    None,
+                    None,
+                    None,
+                    None,
+                )
+                .await;
+            let Err(error) = result else {
+                panic!("cross-compiling with the host python should fail");
+            };
+
+            insta::allow_duplicates! {
+                insta::assert_snapshot!(
+                    format!("{error}\nhelp: {}", error.help().expect("has help")),
+                    @"
+                cross-compiling requires `build-with-host-python` to be disabled
+                help: set `build-with-host-python = false` in `[package.build.config]`, and declare the tools that run during the build, such as the Python build backend, in `build-dependencies`
+                "
+                );
+            }
+        }
     }
 
     #[tokio::test]
