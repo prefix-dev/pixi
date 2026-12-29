@@ -595,8 +595,12 @@ impl RequiredPackages {
     /// Convert to RequiredDists for the new install planner API
     /// Uses the default lock file directory from the test setup
     pub fn to_required_dists(&self) -> super::super::RequiredDists {
-        super::super::RequiredDists::from_packages(self.required.values(), default_lock_file_dir())
-            .expect("Failed to create RequiredDists in test")
+        super::super::RequiredDists::from_packages(
+            self.required.values(),
+            default_lock_file_dir(),
+            &Default::default(),
+        )
+        .expect("Failed to create RequiredDists in test")
     }
 
     /// Convert to RequiredDists with a specific lock file directory
@@ -604,8 +608,12 @@ impl RequiredPackages {
         &self,
         lock_dir: impl AsRef<Path>,
     ) -> super::super::RequiredDists {
-        super::super::RequiredDists::from_packages(self.required.values(), lock_dir)
-            .expect("Failed to create RequiredDists in test")
+        super::super::RequiredDists::from_packages(
+            self.required.values(),
+            lock_dir,
+            &Default::default(),
+        )
+        .expect("Failed to create RequiredDists in test")
     }
 }
 

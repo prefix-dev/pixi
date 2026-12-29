@@ -6,7 +6,9 @@ use pixi_config::{self, CacheDirError, CacheKind, Config};
 use pixi_utils::reqwest::{
     LazyReqwestClient, ReqwestClientError, should_use_system_certs_for_uv, uv_middlewares,
 };
-use pixi_uv_conversions::{ConversionError, to_uv_trusted_host};
+use pixi_uv_conversions::{
+    ConversionError, ProxyIndexError, UvProxyIndex, to_uv_proxy_indexes, to_uv_trusted_host,
+};
 use uv_cache::Cache;
 use uv_client::{
     BaseClientBuilder, ClientBuildError, Connectivity, ExtraMiddleware, RegistryClient,
@@ -19,7 +21,7 @@ use uv_distribution_types::{
     PackageConfigSettings,
 };
 use uv_pep508::MarkerEnvironment;
-use uv_preview::Preview;
+use uv_preview::{MaybePreviewFeature, Preview, PreviewFeature};
 use uv_types::InFlight;
 use uv_workspace::WorkspaceCache;
 
@@ -35,6 +37,16 @@ pub enum UvResolutionContextError {
 
     #[error("failed to parse trusted host")]
     TrustedHost(#[source] ConversionError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    ProxyIndex(#[from] ProxyIndexError),
+
+    #[error("pypi proxies require the experimental.pypi-proxy setting")]
+    #[diagnostic(help(
+        "enable it with `pixi config set experimental.pypi-proxy true --global` or `--local`"
+    ))]
+    ProxyIndexPreviewDisabled,
 
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -59,6 +71,8 @@ pub struct UvResolutionContext {
     pub shared_state: UniversalState,
     pub extra_middleware: ExtraMiddleware,
     pub proxies: Vec<reqwest::Proxy>,
+    /// Runtime mirrors to match against each environment's selected indexes.
+    pub proxy_indexes: Vec<UvProxyIndex>,
     pub tls_no_verify: bool,
     /// The shared reqwest client passed to uv via
     /// [`uv_client::BaseClientBuilder::custom_client`] when
@@ -185,6 +199,11 @@ impl UvResolutionContext {
         config: &Config,
         client: LazyReqwestClient,
     ) -> Result<Self, UvResolutionContextError> {
+        // Require an explicit opt-in before initializing any proxy routes or clients.
+        if !config.pypi_config.proxy_index.is_empty() && !config.experimental_pypi_proxy() {
+            return Err(UvResolutionContextError::ProxyIndexPreviewDisabled);
+        }
+
         let uv_cache = config.cache_dir_for(CacheKind::PypiWheels)?;
         if !uv_cache.exists() {
             create_dir_all(&uv_cache).map_err(UvResolutionContextError::CreateCacheDir)?;
@@ -220,12 +239,14 @@ impl UvResolutionContext {
         let http_retries = read_http_retries_from_env();
         let concurrency = build_concurrency(config);
 
-        let preview = Preview::default();
-        // uv crates read a global `PREVIEW` static (`uv_preview::get` /
-        // `uv_preview::is_enabled`) from feature-flag-gated code paths, and
-        // panic if it has not been initialized. Pixi never opts in to any
-        // preview flags but must still register the value so those reads
-        // don't crash while, for instance, building a local source dist.
+        // Forward the opt-in to uv without enabling unrelated preview features.
+        let preview = if config.experimental_pypi_proxy() {
+            Preview::from_feature_names(&[MaybePreviewFeature::Known(PreviewFeature::ProxyIndex)])
+        } else {
+            Preview::default()
+        };
+
+        // uv's feature-gated paths read this global state and require initialization.
         let _ = uv_preview::set(preview);
 
         Ok(Self {
@@ -239,6 +260,7 @@ impl UvResolutionContext {
             shared_state: UniversalState::default(),
             extra_middleware: ExtraMiddleware(uv_middlewares(config, client.clone())?),
             proxies: config.get_proxies().map_err(ReqwestClientError::Proxy)?,
+            proxy_indexes: to_uv_proxy_indexes(config)?,
             tls_no_verify: config.tls_no_verify(),
             client: client.into_client(),
             use_system_certs: should_use_system_certs_for_uv(config),

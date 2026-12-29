@@ -19,6 +19,44 @@ use url::Url;
 pub use name::PypiPackageName;
 pub use version_or_star::VersionOrStar;
 
+/// A primary or package-specific Simple API index and its canonical file prefix.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PypiIndex {
+    pub url: Url,
+    pub artifact_url: Option<Box<Url>>,
+}
+
+impl PypiIndex {
+    /// Borrow the index and file prefix for proxy routing.
+    pub fn route(&self) -> (&str, Option<&Url>) {
+        (self.url.as_str(), self.artifact_url.as_deref())
+    }
+}
+
+impl From<Url> for PypiIndex {
+    fn from(url: Url) -> Self {
+        Self {
+            url,
+            artifact_url: None,
+        }
+    }
+}
+
+impl Serialize for PypiIndex {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let Some(base) = &self.artifact_url else {
+            return self.url.serialize(serializer);
+        };
+
+        // Keep the shorthand for indexes without a file prefix.
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(2))?;
+        map.serialize_entry("url", &self.url)?;
+        map.serialize_entry("artifact-url", base)?;
+        map.end()
+    }
+}
+
 /// The source of a PyPI package - where/how to obtain it.
 ///
 /// This enum represents the different ways a package can be sourced:
@@ -34,7 +72,7 @@ pub enum PixiPypiSource {
     Registry {
         version: VersionOrStar,
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        index: Option<Url>,
+        index: Option<PypiIndex>,
     },
     /// From a git repository.
     Git {
@@ -99,7 +137,7 @@ impl PixiPypiSource {
     /// Returns the custom index URL if this is a Registry source.
     pub fn index(&self) -> Option<&Url> {
         match self {
-            PixiPypiSource::Registry { index, .. } => index.as_ref(),
+            PixiPypiSource::Registry { index, .. } => index.as_ref().map(|index| &index.url),
             _ => None,
         }
     }
@@ -290,6 +328,14 @@ impl PixiPypiSpec {
         self.source.editable()
     }
 
+    /// Include file routing metadata for package-specific indexes.
+    pub fn registry_index(&self) -> Option<&PypiIndex> {
+        match &self.source {
+            PixiPypiSource::Registry { index, .. } => index.as_ref(),
+            _ => None,
+        }
+    }
+
     /// Returns the custom index URL if specified.
     pub fn index(&self) -> Option<&Url> {
         self.source.index()
@@ -463,7 +509,7 @@ mod tests {
     fn test_as_version_for_registry() {
         let spec = PixiPypiSpec::new(PixiPypiSource::Registry {
             version: VersionOrStar::Star,
-            index: Some(Url::parse("https://pypi.example.com").unwrap()),
+            index: Some(Url::parse("https://pypi.example.com").unwrap().into()),
         });
         assert!(spec.as_version().is_some());
         assert_eq!(spec.as_version().unwrap(), &VersionOrStar::Star);
@@ -486,7 +532,7 @@ mod tests {
         let index_url = Url::parse("https://pypi.example.com").unwrap();
         let spec = PixiPypiSpec::new(PixiPypiSource::Registry {
             version: VersionOrStar::Star,
-            index: Some(index_url.clone()),
+            index: Some(index_url.clone().into()),
         });
         assert_eq!(spec.index(), Some(&index_url));
 

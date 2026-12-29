@@ -370,9 +370,10 @@ pub struct PyPIBuildConfig<'a> {
     pub no_build: &'a NoBuild,
     pub no_binary: &'a NoBinary,
     pub index_strategy: Option<&'a pixi_manifest::pypi::pypi_options::IndexStrategy>,
-    /// The extra indexes of the manifest, which carry the per-index
-    /// `exclude-newer` overrides that the lock file doesn't store.
-    pub extra_index_urls: &'a [pixi_manifest::pypi::pypi_options::PypiExtraIndex],
+    /// Package-specific indexes from the solve group.
+    pub pinned_indexes: Vec<&'a pixi_manifest::pypi::pypi_options::PypiIndex>,
+    /// Solve-group indexes and per-index overrides missing from the lock file.
+    pub group_options: &'a pixi_manifest::pypi::pypi_options::PypiOptions,
     pub exclude_newer: &'a ResolvedPypiExcludeNewer,
     pub skip_wheel_filename_check: Option<bool>,
     /// The link mode to use when installing packages.
@@ -559,7 +560,7 @@ impl<'a> PyPIEnvironmentUpdater<'a> {
     ) -> Result<(), PyPIUpdateError> {
         // Cheap planning setup (no network I/O)
         let planner_config = self
-            .setup_planner_config(pixi_records, &python_info.path)
+            .setup_planner_config(pixi_records, pypi_records, &python_info.path)
             .await?;
 
         // Lock before any operations that read or modify site-packages
@@ -571,9 +572,12 @@ impl<'a> PyPIEnvironmentUpdater<'a> {
 
         // Convert the locked records into uv distributions once.
         // Both the install planner and the hash verification policy derive from them.
-        let required_dists =
-            RequiredDists::from_packages(pypi_records.iter(), self.config.lock_file_dir)
-                .map_err(PyPIUpdateError::RequiredDistributions)?;
+        let required_dists = RequiredDists::from_packages(
+            pypi_records.iter(),
+            self.config.lock_file_dir,
+            &planner_config.index_locations,
+        )
+        .map_err(PyPIUpdateError::RequiredDistributions)?;
         let hash_strategy =
             LockedDistHashes::from_required_dists(&required_dists).into_verify_strategy();
 
@@ -602,6 +606,7 @@ impl<'a> PyPIEnvironmentUpdater<'a> {
     async fn setup_planner_config(
         &self,
         pixi_records: &[PixiRecord],
+        pypi_records: &[InstallablePypiRecord],
         python_interpreter_path: &Path,
     ) -> Result<UvInstallerPlannerConfig, PyPIUpdateError> {
         let python_record = pixi_records
@@ -612,17 +617,44 @@ impl<'a> PyPIEnvironmentUpdater<'a> {
 
         let tags = get_pypi_tags(self.config.platform, python_record.package_record())?;
 
-        let index_locations = self
-            .context_config
-            .pypi_indexes
-            .map(|indexes| {
-                locked_indexes_to_index_locations(
-                    indexes,
-                    self.build_config.extra_index_urls,
-                    self.config.lock_file_dir,
-                )
+        // Only activate pins present in the locked wheel records.
+        let proxies = &self.context_config.uv_context.proxy_indexes;
+        let mut locked = HashSet::new();
+        if !proxies.is_empty() {
+            locked.extend(
+                pypi_records
+                    .iter()
+                    .filter_map(|record| record.index_url.as_ref())
+                    .map(|url| url.as_str().trim_end_matches('/')),
+            );
+        }
+
+        // Use the manifest for file prefixes, including pins from solve-group peers.
+        let pins = self
+            .build_config
+            .pinned_indexes
+            .iter()
+            .filter(|index| locked.contains(index.url.as_str().trim_end_matches('/')))
+            .map(|index| index.route());
+        let index_locations = locked_indexes_to_index_locations(
+            self.context_config.pypi_indexes,
+            self.build_config.group_options,
+            self.config.lock_file_dir,
+            proxies,
+            locked.iter().copied().map(|url| (url, None)).chain(pins),
+        )?;
+
+        // Warn once per plan; direct URLs and local dependencies do not need an index.
+        if index_locations.proxy_routes().next().is_some()
+            && pypi_records.iter().any(|record| {
+                record.index_url.is_none()
+                    && matches!(&record.location, UrlOrPath::Url(url) if !utils::is_direct_url(url.scheme()))
             })
-            .unwrap_or_else(|| Ok(IndexLocations::default()))?;
+        {
+            tracing::warn!(
+                "locked registry packages without index information will be downloaded directly without a PyPI proxy; run `pixi lock` to update the lock file"
+            );
+        }
 
         let build_options =
             pypi_options_to_build_options(self.build_config.no_build, self.build_config.no_binary)?;
@@ -1062,8 +1094,13 @@ impl<'a> PyPIEnvironmentUpdater<'a> {
                 .clone(),
         );
 
-        // Make index credentials available before sending network requests.
-        for url in setup.index_locations.indexes().map(|index| index.url()) {
+        // uv caches the proxy's own credentials when building the registry client.
+        for url in setup
+            .index_locations
+            .indexes()
+            .map(|index| index.url())
+            .filter(|url| setup.index_locations.proxy_route_for(url).is_none())
+        {
             match setup
                 .registry_client
                 .credentials_cache()

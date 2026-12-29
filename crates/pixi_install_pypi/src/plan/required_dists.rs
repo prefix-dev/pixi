@@ -7,7 +7,7 @@ use std::path::Path;
 use std::str::FromStr;
 use std::{collections::HashMap, ops::Deref};
 
-use uv_distribution_types::Dist;
+use uv_distribution_types::{Dist, IndexLocations};
 use uv_normalize::PackageName;
 
 use crate::InstallablePypiRecord;
@@ -30,19 +30,21 @@ impl RequiredDists {
     /// # Arguments
     /// * `packages` - The PyPI package data to convert
     /// * `lock_file_dir` - Directory containing the lock file for resolving relative paths
+    /// * `indexes` - Active proxy routes; records without a stored index bypass them
     ///
     /// # Returns
     /// A RequiredDists instance or an error if conversion fails
     pub fn from_packages<'a>(
         packages: impl Iterator<Item = &'a InstallablePypiRecord>,
         lock_file_dir: impl AsRef<Path>,
+        indexes: &IndexLocations,
     ) -> Result<Self, ConvertToUvDistError> {
         let mut dists = HashMap::new();
 
         for p in packages {
             let uv_name = PackageName::from_str(p.name.as_ref())
                 .map_err(|_| ConvertToUvDistError::InvalidPackageName(p.name.to_string()))?;
-            let dist = convert_to_dist(p, lock_file_dir.as_ref())?;
+            let dist = convert_to_dist(p, lock_file_dir.as_ref(), indexes)?;
             dists.insert(
                 uv_name,
                 RequiredDistData {

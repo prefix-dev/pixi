@@ -441,15 +441,86 @@ To setup a certain number of defaults for the usage of PyPI registries. You can 
 - `keyring-provider`: Allows the use of the [keyring](https://pypi.org/project/keyring/) python package to store and
   retrieve credentials.
 - `allow-insecure-host`: A list of host names (without protocol or port) for which TLS certificate verification should be disabled when accessing PyPI registries. This is useful when working with internal PyPI mirrors that use self-signed certificates. For disabling TLS verification globally for all connections, use [`tls-no-verify`](#tls-no-verify) instead.
+- `proxy-index` routes requests for an existing index through a [runtime mirror](#pypi-proxies).
+
 
 ```toml title="config.toml"
 --8<-- "docs/source_files/pixi_config_tomls/main_config.toml:pypi-config"
 ```
 
-!!! Note "`index-url` and `extra-index-urls` are *not* globals"
-    Unlike pip, these settings, with the exception of `keyring-provider` will only modify the `pixi.toml`/`pyproject.toml`
-    file and are not globally interpreted when not present in the manifest.
-    This is because we want to keep the manifest file as complete and reproducible as possible.
+!!! note "Index defaults for new projects"
+    `pixi init` copies `index-url` and `extra-index-urls` into the manifest.
+    Unlike pip, these settings, with the exception of `keyring-provider` will only modify the `pixi.toml`/`pyproject.toml` file and are not globally interpreted when not present in the manifest.
+    This is because we want to keep the manifest file as complete and reproducible as possible. So existing projects keep their own index selection.
+
+#### PyPI proxies
+
+!!! warning "Experimental feature"
+    PyPI proxies are disabled by default and their configuration may change.
+    Enable them with `pixi config set experimental.pypi-proxy true --global` for all workspaces,
+    or use `--local` for the current workspace's `.pixi/config.toml`.
+
+Add `[[pypi-config.proxy-index]]` to `config.toml` to configure the PyPI mirror; Pixi will use this proxy to resolve dependencies and install existing lock files.
+The manifest file and `pixi.lock` will continue to retain the upstream URLs (as if this had not been added), so contributors can either install from the correct addresses or use their own mirrors.
+
+```toml title="config.toml"
+[experimental]
+pypi-proxy = true
+
+[[pypi-config.proxy-index]]
+name = "anything"
+proxy-for = "https://pypi.org/simple/"
+url = "https://mirrors.example.com/pypi/web/simple/"
+artifact-url = "https://mirrors.example.com/pypi/web/packages/"
+```
+
+Set `proxy-for` to the URL of the upstream Simple API.
+The optional `name` parameter is used to identify the proxy for credential lookups; if provided, its value must be unique.
+Set `url` to the Simple API of the mirror, and set `artifact-url` to the prefix of the file links returned by that API, the mirror must preserve the path under the file prefix.
+For PyPI, uv knows that the upstream prefix is `https://files.pythonhosted.org/packages/`.
+
+For other indexes, declare the upstream file prefix in the [project manifest](pixi_manifest.md#alternative-registries)
+or set `upstream-artifact-url` on the proxy in your global `config.toml`.
+The manifest takes precedence. A global fallback lets projects keep plain URL strings, including package-specific `index` values.
+The index and its files can be hosted on different domains.
+
+```toml title="pixi.toml"
+[pypi-options]
+extra-index-urls = [
+    { url = "https://pypi.example.com/simple/", artifact-url = "https://cdn.example.com/packages/" },
+]
+```
+
+```toml title="config.toml"
+[[pypi-config.proxy-index]]
+name = "corp-mirror"
+proxy-for = "https://pypi.example.com/simple/"
+# Optional fallback for projects that omit the upstream file prefix.
+upstream-artifact-url = "https://cdn.example.com/packages/"
+url = "https://mirror.example.com/simple/"
+artifact-url = "https://mirror.example.com/packages/"
+authenticate = "always"
+cache-control = { api = "max-age=600", files = "max-age=86400" }
+```
+
+You can configure multiple proxies in the same `config.toml`.
+- Pixi only activates proxies for indexes used by the project, including the implicit PyPI index.
+- Within the same configuration file, the first proxy for each upstream takes effects.
+- Project-level proxies override global proxies for the same upstream. Other proxies are preserved.
+Configure credentials for the mirror separately from the upstream.
+
+When proxies are active but a locked registry package has no stored index, Pixi downloads it directly from its locked URL and emits a warning instead of using a proxy.
+Run `pixi lock` to update the lock file with index information before installing through a proxy.
+
+Each proxy accepts the following optional request settings.
+
+| Setting | Behavior |
+| --- | --- |
+| `authenticate` | `"auto"` uses credentials when needed. `"always"` requires credentials before querying the Simple API. `"never"` disables credential lookup and rejects supplied credentials. |
+| `ignore-error-codes` | An array of HTTP status codes that allow uv to continue searching other indexes. Use `[403]` only if the mirror returns 403 for missing packages, since this can also hide permission errors. |
+| `cache-control` | Override the server's Cache-Control headers for Simple API responses with `api` and package downloads with `files`. You can set either value independently. |
+
+Omit these settings to keep uv's defaults.
 
 ### `s3-options`
 
@@ -776,11 +847,15 @@ packages on Github](https://github.com/orgs/channel-mirrors/packages).
 For private OCI registries, credentials configured with
 `pixi auth login <registry-host>` are also used for `oci://` mirrors.
 
-### Mirrors for PyPi resolving and PyPi package downloading
+### PyPI Mirrors
 
-The mirrors also affect the PyPi resolving and downloading steps of `uv`.
-You can set mirrors for the main pypi index and extra indices. But the base part of
-downloading urls may vary from their index urls. For example, the default pypi index
-is `https://pypi.org/simple`, and the package downloading urls are in the form of
-`https://files.pythonhosted.org/packages/<h1>/<h2>/<hash>/<package>.whl`. You need two mirror
-config entries for `https://pypi.org/simple` and `https://files.pythonhosted.org/packages`.
+Prefer [PyPI](#pypi-proxies) for Python packages.
+Existing `[mirrors]` entries continue to work for unrelated URLs, such as Conda channels.
+Pixi rejects mirror rules whose source prefixes overlap with a proxy's upstream or
+mirror URLs, including package file prefixes.
+
+!!! warning "Mirroring only the package files can break metadata downloads"
+    The upstream Simple API may advertise separate metadata files under PEP 658 or PEP 714.
+    If you redirect only `https://files.pythonhosted.org/packages/` to a mirror without those files,
+    requests for `.whl.metadata` can return HTTP 404.
+    A proxy index lets uv read the mirror's own metadata declarations.
