@@ -153,9 +153,11 @@ To install `pixi`, run:
         pixi add cowpy python
         ```
     3. **Create your script:**
+        <!-- fmt: off -->
         ```py title="hello.py"
-        --8 < --"docs/source_files/pixi_workspaces/introduction/deps_add/hello.py"
+        --8<-- "docs/source_files/pixi_workspaces/introduction/deps_add/hello.py"
         ```
+        <!-- fmt: on -->
     5. **Add a task:**
         ```
         pixi task add start python hello.py
@@ -2617,9 +2619,11 @@ Here are examples for languages that have a great selection of libraries on cond
 
 === "Python"
 
+    <!-- fmt: off -->
     ```py title="main.py"
     --8<-- "docs/source_files/conda_scripts/main.py"
     ```
+    <!-- fmt: on -->
 
 === "R"
 
@@ -8991,9 +8995,11 @@ The package will be called `python_rich`, so we will create the following struct
 The Python package has a single function `main`.
 Calling that, will print a table containing the name, age and city of three people.
 
+<!-- fmt: off -->
 ```py title="src/python_rich/__init__.py"
---8 < --"docs/source_files/pixi_workspaces/pixi_build/python/src/python_rich/__init__.py"
+--8<-- "docs/source_files/pixi_workspaces/pixi_build/python/src/python_rich/__init__.py"
 ```
+<!-- fmt: on -->
 
 
 The metadata of the Python package is defined in `pyproject.toml`.
@@ -9412,8 +9418,8 @@ The source directory structure now looks like this:
 Within a Pixi manifest, you can manage a workspace and/or describe a package.
 In the case of `python_rich` we choose to do both, so the only thing we have to add `cpp_math` as a [run dependency](../reference/pixi_manifest.md#run-dependencies) of `python_rich`.
 
-```py title="pixi.toml"
---8 < --"docs/source_files/pixi_workspaces/pixi_build/workspace/pixi.toml:run-dependencies"
+```toml title="pixi.toml"
+--8<-- "docs/source_files/pixi_workspaces/pixi_build/workspace/pixi.toml:run-dependencies"
 ```
 
 We only want to use the `workspace` table of the top-level manifest.
@@ -9450,9 +9456,11 @@ We need to add one year to the age of every person.
 Luckily `cpp_math` exposes a function `add` which allows us to do exactly that.
 
 
+<!-- fmt: off -->
 ```py title="src/python_rich/__init__.py"
---8 < --"docs/source_files/pixi_workspaces/pixi_build/workspace/src/python_rich/__init__.py"
+--8<-- "docs/source_files/pixi_workspaces/pixi_build/workspace/src/python_rich/__init__.py"
 ```
+<!-- fmt: on -->
 
 If you run `pixi run start`, the age of each person should now be accurate:
 
