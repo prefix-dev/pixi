@@ -70,7 +70,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ee2b2e91eb5db869ce567ad25f44ac14e1e3d1017d9866214b4314c108909860"
 dependencies = [
  "cfg-if 1.0.4",
- "getrandom 0.3.4",
  "getrandom 0.4.2",
  "once_cell",
  "serde",
@@ -2617,7 +2616,7 @@ checksum = "ad5208a115eaba24916f7456929832e310a81518c641f93fee4f89aa93aa3675"
 dependencies = [
  "cfg-if 1.0.4",
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2926,7 +2925,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3993,7 +3992,7 @@ dependencies = [
  "libc",
  "percent-encoding",
  "pin-project-lite",
- "socket2 0.5.10",
+ "socket2 0.6.3",
  "system-configuration",
  "tokio",
  "tower-service",
@@ -4013,7 +4012,7 @@ dependencies = [
  "js-sys",
  "log",
  "wasm-bindgen",
- "windows-core 0.61.2",
+ "windows-core 0.62.2",
 ]
 
 [[package]]
@@ -4257,7 +4256,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20fd6de4ccfcc187e38bc21cfa543cb5a302cb86a8b114eb7f0bf0dc9f8ac00f"
 dependencies = [
  "io-lifetimes 3.0.1",
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -4309,7 +4308,7 @@ version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "82cb6a9f675da968c63b6208c641b9dca58fc0133ae53375736b1767b0cab8bd"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4350,6 +4349,15 @@ name = "itertools"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
+dependencies = [
+ "either",
+]
+
+[[package]]
+name = "itertools"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
 dependencies = [
  "either",
 ]
@@ -4775,7 +4783,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8cfc352a66ba903c23239ef51e809508b6fc2b0f90e3476ac7a9ff47e863ae95"
 dependencies = [
  "scopeguard",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4785,7 +4793,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "160f2eade097f30263b548aae5deb12ad349c909baa710fa24b92c9090b2e006"
 dependencies = [
  "scopeguard",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -4803,7 +4811,7 @@ version = "1.4.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7a1886916523694cd6ea3d175f03a1e5010699a2a4cc13696d83d7bea1d80638"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -5360,7 +5368,7 @@ version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "7957b9740744892f114936ab4a57b3f487491bbeafaf8083688b16841a4240e5"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6452,7 +6460,7 @@ dependencies = [
  "hex",
  "indexmap 2.15.0",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "libc",
  "miette 7.6.0",
  "minijinja",
@@ -6518,7 +6526,7 @@ dependencies = [
  "hex",
  "indexmap 2.15.0",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "jsonrpc-core",
  "jsonrpc-http-server",
@@ -6553,7 +6561,7 @@ name = "pixi_build_backend_passthrough"
 version = "0.1.0"
 dependencies = [
  "fs-err",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "ordermap",
  "pixi_build_frontend",
  "pixi_build_types",
@@ -6573,7 +6581,7 @@ version = "0.1.0"
 dependencies = [
  "dunce",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "miette 7.6.0",
  "ordermap",
  "pixi_build_discovery",
@@ -6617,7 +6625,7 @@ name = "pixi_build_type_conversions"
 version = "0.1.0"
 dependencies = [
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "ordermap",
  "pixi_build_types",
  "pixi_manifest",
@@ -6673,7 +6681,7 @@ dependencies = [
  "indicatif",
  "insta",
  "is_executable",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "libc",
  "miette 7.6.0",
  "miette-arborium",
@@ -6757,7 +6765,7 @@ dependencies = [
  "futures",
  "indexmap 2.15.0",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "miette 7.6.0",
  "nanoid",
  "once_cell",
@@ -6913,7 +6921,7 @@ dependencies = [
  "fs-err",
  "indexmap 2.15.0",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "miette 7.6.0",
  "nix 0.32.0",
  "pixi_consts",
@@ -6968,7 +6976,7 @@ dependencies = [
  "indexmap 2.15.0",
  "indicatif",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "libc",
  "miette 7.6.0",
@@ -7067,7 +7075,7 @@ dependencies = [
  "ahash",
  "console",
  "indexmap 2.15.0",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "pixi_consts",
  "pixi_manifest",
  "rattler_conda_types",
@@ -7084,7 +7092,7 @@ version = "0.1.0"
 dependencies = [
  "clap",
  "fs-err",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "pixi_cli",
  "rattler_conda_types",
 ]
@@ -7122,7 +7130,7 @@ dependencies = [
  "hex",
  "ignore",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "memchr",
  "parking_lot 0.13.0",
  "pixi_path",
@@ -7150,7 +7158,7 @@ dependencies = [
  "indexmap 2.15.0",
  "insta",
  "is_executable",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "miette 7.6.0",
  "once_cell",
  "ordermap",
@@ -7205,7 +7213,7 @@ dependencies = [
  "csv",
  "fancy_display",
  "fs-err",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "miette 7.6.0",
  "pep440_rs",
  "pep508_rs",
@@ -7277,7 +7285,7 @@ dependencies = [
  "glob",
  "indexmap 2.15.0",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "miette 7.6.0",
  "minijinja",
@@ -7352,7 +7360,7 @@ name = "pixi_pypi_spec"
 version = "0.1.0"
 dependencies = [
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "pep440_rs",
  "pep508_rs",
  "pixi_git",
@@ -7383,7 +7391,7 @@ dependencies = [
  "file_url",
  "hex",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "miette 7.6.0",
  "pixi_git",
  "pixi_path",
@@ -7412,7 +7420,7 @@ dependencies = [
  "human_bytes",
  "indexmap 2.15.0",
  "indicatif",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "parking_lot 0.13.0",
  "pixi_build_discovery",
@@ -7469,7 +7477,7 @@ dependencies = [
  "hex",
  "humantime",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "pathdiff",
  "pixi_build_types",
@@ -7499,7 +7507,7 @@ dependencies = [
 name = "pixi_spec_containers"
 version = "0.1.0"
 dependencies = [
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "ordermap",
  "pixi_spec",
  "rattler_conda_types",
@@ -7526,7 +7534,7 @@ dependencies = [
  "crossbeam-channel",
  "deno_task_shell",
  "fs-err",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "miette 7.6.0",
  "pixi_consts",
  "pixi_core",
@@ -7555,7 +7563,7 @@ dependencies = [
  "assert_matches",
  "fancy_display",
  "indexmap 2.15.0",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "miette 7.6.0",
  "pixi_consts",
  "pixi_manifest",
@@ -7590,7 +7598,7 @@ dependencies = [
  "chrono",
  "console",
  "fs-err",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "miette 7.6.0",
  "pixi_consts",
@@ -7611,7 +7619,7 @@ dependencies = [
  "hex",
  "indexmap 2.15.0",
  "insta",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "miette 7.6.0",
  "strsim",
  "strum",
@@ -7672,7 +7680,7 @@ dependencies = [
  "indicatif",
  "insta",
  "is_executable",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "miette 7.6.0",
  "pep508_rs",
  "pixi_auth",
@@ -8128,7 +8136,7 @@ dependencies = [
  "hex",
  "http 1.6.0",
  "http-cache-reqwest",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "miette 7.6.0",
  "pep440_rs",
  "pep508_rs",
@@ -8211,7 +8219,7 @@ dependencies = [
  "quinn-udp",
  "rustc-hash",
  "rustls",
- "socket2 0.5.10",
+ "socket2 0.6.3",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -8249,9 +8257,9 @@ dependencies = [
  "cfg_aliases",
  "libc",
  "once_cell",
- "socket2 0.5.10",
+ "socket2 0.6.3",
  "tracing",
- "windows-sys 0.59.0",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]
@@ -9448,7 +9456,7 @@ dependencies = [
  "cfg-if 1.0.4",
  "libc",
  "rustix 1.1.4",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10083,7 +10091,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys 0.12.1",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10173,7 +10181,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs 1.0.12",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -10439,7 +10447,7 @@ checksum = "609c5606d9d357b26e4ee1a7a01beac396628d0fa01ebbade2a09cefb88e65af"
 dependencies = [
  "fastrand",
  "tempfile",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -11541,10 +11549,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.2",
  "once_cell",
  "rustix 1.1.4",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -11554,7 +11562,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "230a1b821ccbd75b185820a1f1ff7b14d21da1e442e22c0863ea5f08771a8874"
 dependencies = [
  "rustix 1.1.4",
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -14083,7 +14091,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.59.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
