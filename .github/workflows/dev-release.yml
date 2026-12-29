@@ -78,7 +78,7 @@ jobs:
           name: pixi-${{ matrix.artifact }}-${{ github.event.workflow_run.head_sha }}
           path: ${{ runner.temp }}/to-sign
 
-      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+      - uses: prefix-dev/setup-pixi@d1af373bdf6d2a003fc7eb787cdc422fc85ab0aa # v0.11.4
         if: runner.os == 'macOS'
         with:
           environments: release
@@ -91,7 +91,7 @@ jobs:
 
       - name: Azure login (OIDC)
         if: runner.os == 'Windows'
-        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
