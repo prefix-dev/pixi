@@ -287,15 +287,22 @@ impl SolveCondaEnvironmentSpec {
             // TODO: This only holds up when the channel priority is strict. We should
             // probably enforce this better somehow..
             let mut solvable_records = Vec::with_capacity(self.binary_repodata.len() + 1);
-            solvable_records.push(
-                url_to_source_package
+            solvable_records.push(rattler_solve::ChannelRepoData {
+                records: url_to_source_package
                     .values()
                     .map(|(_, record)| record)
                     .chain(url_to_dev_source.values().map(|(_, record)| record))
                     .collect_vec(),
-            );
+                multi_channel: None,
+            });
+            // The gateway marks the repodata of every channel of a
+            // multichannel with its name, so the solver can put them in one
+            // priority tier.
             for repo_data in &self.binary_repodata {
-                solvable_records.push(repo_data.iter().collect_vec());
+                solvable_records.push(rattler_solve::ChannelRepoData {
+                    records: repo_data.iter().collect_vec(),
+                    multi_channel: repo_data.multi_channel(),
+                });
             }
 
             // Construct a solver task that we can start solving.

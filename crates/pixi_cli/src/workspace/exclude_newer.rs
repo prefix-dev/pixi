@@ -634,6 +634,7 @@ fn stale_exemptions(
     pixi_manifest::stale_exemptions(
         &config.exclude_newer,
         channels.iter().map(|channels| channels.values().copied()),
+        &config.multichannels,
         &workspace.channel_config(),
         &config.exclude_newer_package_overrides,
         Utc::now(),

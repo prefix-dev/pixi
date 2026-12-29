@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use itertools::Itertools;
 use miette::Diagnostic;
 use pixi_core::{
     UpdateLockFileOptions, Workspace,
@@ -11,7 +12,7 @@ use pixi_manifest::{
     AddChannelOutcome, EnvironmentName, FeatureName, LoadManifestsError, PrioritizedChannel,
     RemoveChannelsError, TomlError,
 };
-use rattler_conda_types::{ChannelConfig, NamedChannelOrUrl, ParseChannelError};
+use rattler_conda_types::{ChannelConfig, MultiChannels, NamedChannelOrUrl, ParseChannelError};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -103,7 +104,11 @@ pub async fn add<I: Interface>(
     let channel_config = workspace.channel_config();
     let priority_suffix = priority_suffix(priority);
     for (channel, outcome) in outcomes {
-        let channel = describe_channel(&channel, &channel_config)?;
+        let channel = describe_channel(
+            &channel,
+            &workspace.workspace.value.workspace.multichannels,
+            &channel_config,
+        )?;
         match outcome {
             AddChannelOutcome::Added => {
                 interface
@@ -172,6 +177,7 @@ pub async fn remove<I: Interface>(
         &options.channels,
         priority,
         "Removed",
+        &workspace.workspace.value.workspace.multichannels,
         &workspace.channel_config(),
     )
     .await?;
@@ -212,6 +218,7 @@ pub async fn set<I: Interface>(
         &options.channels,
         None,
         "Using",
+        &workspace.workspace.value.workspace.multichannels,
         &workspace.channel_config(),
     )
     .await?;
@@ -234,10 +241,12 @@ async fn report<I: Interface>(
     channels: &Vec<NamedChannelOrUrl>,
     priority: Option<i32>,
     operation: &str,
+    multichannels: &MultiChannels,
     channel_config: &ChannelConfig,
 ) -> Result<(), ChannelError> {
     for channel in channels {
-        let message = format_channel_message(channel, priority, operation, channel_config)?;
+        let message =
+            format_channel_message(channel, priority, operation, multichannels, channel_config)?;
         interface.success(&message).await;
     }
     Ok(())
@@ -247,11 +256,12 @@ fn format_channel_message(
     channel: &NamedChannelOrUrl,
     priority: Option<i32>,
     operation: &str,
+    multichannels: &MultiChannels,
     channel_config: &ChannelConfig,
 ) -> Result<String, ChannelError> {
     Ok(format!(
         "{operation} {}{}",
-        describe_channel(channel, channel_config)?,
+        describe_channel(channel, multichannels, channel_config)?,
         priority_suffix(priority)
     ))
 }
@@ -260,12 +270,17 @@ fn priority_suffix(priority: Option<i32>) -> String {
     priority.map_or_else(String::new, |p| format!(" at priority {p}"))
 }
 
-/// The channel as the user wrote it, followed by its URL for named channels.
+/// The channel as the user wrote it, followed by its URL for named channels
+/// or its channels for multichannels.
 fn describe_channel(
     channel: &NamedChannelOrUrl,
+    multichannels: &MultiChannels,
     channel_config: &ChannelConfig,
 ) -> Result<String, ChannelError> {
     Ok(match channel {
+        NamedChannelOrUrl::Name(name) if let Some(members) = multichannels.get(name) => {
+            format!("{name} ({})", members.iter().join(", "))
+        }
         NamedChannelOrUrl::Name(name) => {
             let base_url = channel
                 .clone()
@@ -293,8 +308,14 @@ mod tests {
     #[test]
     fn test_format_named_channel_without_priority() {
         let channel = NamedChannelOrUrl::Name("conda-forge".into());
-        let result =
-            format_channel_message(&channel, None, "Added", &default_channel_config()).unwrap();
+        let result = format_channel_message(
+            &channel,
+            None,
+            "Added",
+            &MultiChannels::default(),
+            &default_channel_config(),
+        )
+        .unwrap();
 
         assert_eq!(
             result,
@@ -306,8 +327,14 @@ mod tests {
     #[test]
     fn test_format_named_channel_with_priority() {
         let channel = NamedChannelOrUrl::Name("conda-forge".into());
-        let result =
-            format_channel_message(&channel, Some(10), "Added", &default_channel_config()).unwrap();
+        let result = format_channel_message(
+            &channel,
+            Some(10),
+            "Added",
+            &MultiChannels::default(),
+            &default_channel_config(),
+        )
+        .unwrap();
 
         assert_eq!(
             result,

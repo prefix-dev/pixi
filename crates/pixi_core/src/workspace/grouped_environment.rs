@@ -179,11 +179,7 @@ impl<'p> GroupedEnvironment<'p> {
             .map(|(name, inline)| {
                 (
                     name,
-                    pixi_command_dispatcher::InlinePackage {
-                        manifest: Arc::new(inline.manifest.clone()),
-                        workspace: workspace.clone(),
-                        content_hash: inline.content_hash,
-                    },
+                    pixi_command_dispatcher::InlinePackage::new(inline, workspace.clone()),
                 )
             })
             .collect()

@@ -29,6 +29,8 @@
 //! and `recipe.yaml` manifests, and can be extended to support additional protocols.
 
 mod backend_spec;
+#[cfg(feature = "serde")]
+pub mod channel_serde;
 mod discovery;
 
 pub use backend_spec::{

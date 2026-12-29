@@ -100,6 +100,29 @@ pub struct InlinePackageManifest {
 }
 
 impl InlinePackageManifest {
+    /// Backend groups live outside the inline table. Regrouping the same URLs
+    /// can select a different backend without changing the source or its spec.
+    pub fn content_hash_for_channels(
+        &self,
+        channels: &indexmap::IndexSet<crate::PrioritizedChannel>,
+        multichannels: &rattler_conda_types::MultiChannels,
+    ) -> InlineContentHash {
+        if multichannels.is_empty() {
+            return self.content_hash;
+        }
+        let mut hash = self.content_hash;
+        for (index, channel) in self.manifest.build.backend_channels(channels).enumerate() {
+            if let rattler_conda_types::NamedChannelOrUrl::Name(name) = channel
+                && let Some(members) = multichannels.get(name)
+            {
+                let mut hasher = Xxh3::new();
+                (hash, index, name, members).hash(&mut hasher);
+                hash = InlineContentHash(hasher.finish());
+            }
+        }
+        hash
+    }
+
     /// Converts a parsed inline `package` table into an
     /// [`InlinePackageManifest`], fingerprinting the assembled manifest so
     /// editing the inline definition invalidates the content-addressed build

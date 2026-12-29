@@ -6,12 +6,13 @@ use miette::Diagnostic;
 use pixi_spec::ResolvedExcludeNewer;
 use pixi_spec_containers::DependencyMap;
 use rattler_conda_types::{
-    ChannelConfig, ChannelUrl, NamedChannelOrUrl, ParseChannelError, Subdir,
+    ChannelConfig, ChannelOrMultiChannel, ChannelUrl, NamedChannelOrUrl, Subdir,
 };
 
 use crate::{
     CondaConstraints, CondaDependencies, Feature, PixiPlatform, PixiPlatformName,
-    PrioritizedChannel, PyPiConstraints, PyPiDependencies, SpecType,
+    PrioritizedChannel, PyPiConstraints, PyPiDependencies, ResolveChannelsError, SpecType,
+    channel::resolve_channels,
     dependencies::CondaDevDependencies,
     exclude_newer::{ExcludeNewerError, resolve_exclude_newer, resolve_pypi_exclude_newer},
     has_features_iter::HasFeaturesIter,
@@ -73,19 +74,32 @@ pub trait FeaturesExt<'source>: HasWorkspaceManifest<'source> + HasFeaturesIter<
         self.prioritized_channels().into_keys().collect()
     }
 
-    /// Returns the channels associated with this collection.
-    ///
-    /// This function is similar to [`Self::channels]` but it resolves the
-    /// channel urls using the provided channel config.
+    /// Returns the channels associated with this collection, resolved
+    /// against the multichannels of the workspace: a channel name that
+    /// refers to one of them resolves to that multichannel.
+    fn resolved_channels(
+        &self,
+        channel_config: &ChannelConfig,
+    ) -> Result<Vec<ChannelOrMultiChannel>, ResolveChannelsError> {
+        resolve_channels(
+            self.channels().into_iter().cloned(),
+            &self.workspace_manifest().workspace.multichannels,
+            channel_config,
+        )
+    }
+
+    /// Returns the urls of the channels associated with this collection, in
+    /// order of preference. A multichannel contributes the urls of its
+    /// channels, see [`Self::resolved_channels`].
     fn channel_urls(
         &self,
         channel_config: &ChannelConfig,
-    ) -> Result<Vec<ChannelUrl>, ParseChannelError> {
-        self.channels()
-            .into_iter()
-            .cloned()
-            .map(|channel| channel.into_base_url(channel_config))
-            .collect()
+    ) -> Result<Vec<ChannelUrl>, ResolveChannelsError> {
+        Ok(
+            crate::channel_urls(&self.resolved_channels(channel_config)?)
+                .cloned()
+                .collect(),
+        )
     }
 
     /// Returns the channel priority, error on multiple, different values, return None if
@@ -116,6 +130,7 @@ pub trait FeaturesExt<'source>: HasWorkspaceManifest<'source> + HasFeaturesIter<
         resolve_exclude_newer(
             &workspace.exclude_newer,
             self.prioritized_channels().into_values(),
+            &workspace.multichannels,
             channel_config,
             &workspace.exclude_newer_package_overrides,
             self.workspace_manifest().loaded_at,

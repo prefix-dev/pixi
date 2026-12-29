@@ -127,6 +127,23 @@ class TestCondaEnv:
             }
         )
 
+    def test_import_uses_workspace_multichannels(
+        self, pixi: Path, tmp_pixi_workspace: Path
+    ) -> None:
+        manifest = tmp_pixi_workspace / "pixi.toml"
+        manifest.write_text(
+            '[workspace]\nname = "test"\nchannels = []\nplatforms = ["linux-64"]\n'
+            '[workspace.multichannels]\ndefaults = ["a", "b"]\n'
+        )
+        env_file = tmp_pixi_workspace / "environment.yml"
+        env_file.write_text("name: imported\nchannels: [defaults]\ndependencies: [a::python]\n")
+
+        verify_cli_command([pixi, "import", "--manifest-path", manifest, env_file])
+
+        imported = tomli.loads(manifest.read_text())["environments"]["imported"]
+        assert imported["channels"] == ["defaults"]
+        assert imported["dependencies"]["python"]["channel"] == "a"
+
     def test_import_no_format(self, pixi: Path, tmp_pixi_workspace: Path) -> None:
         # should default to CondaEnv
         manifest_path = tmp_pixi_workspace / "pixi.toml"

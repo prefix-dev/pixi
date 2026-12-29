@@ -153,8 +153,7 @@ fn build_env_yaml(
     name: String,
     include_pypi: bool,
 ) -> Result<EnvironmentYaml, ExportError> {
-    let channels =
-        channels_with_nodefaults(environment.channels().into_iter().cloned().collect_vec());
+    let channels = environment_channels(environment);
     let mut env_yaml = rattler_conda_types::EnvironmentYaml {
         name: Some(name),
         channels,
@@ -285,8 +284,7 @@ fn build_env_yaml_from_lock_file(
         .environment(env_name)
         .ok_or_else(|| ExportError::EnvironmentNotLocked(environment.name().clone()))?;
 
-    let channels =
-        channels_with_nodefaults(environment.channels().into_iter().cloned().collect_vec());
+    let channels = environment_channels(environment);
     let mut env_yaml = rattler_conda_types::EnvironmentYaml {
         name: Some(name),
         channels,
@@ -404,6 +402,22 @@ fn build_env_yaml_from_lock_file(
     }
 
     Ok(env_yaml)
+}
+
+/// The channels of `environment` for an environment file. conda does not know
+/// the multichannels of the workspace, so a multichannel is replaced by its
+/// channels.
+fn environment_channels(environment: &Environment) -> Vec<NamedChannelOrUrl> {
+    let multichannels = &environment.workspace_manifest().workspace.multichannels;
+    let channels = environment
+        .channels()
+        .into_iter()
+        .flat_map(|channel| match multichannels.get(channel.as_str()) {
+            Some(members) => members.to_vec(),
+            None => vec![channel.clone()],
+        })
+        .collect_vec();
+    channels_with_nodefaults(channels)
 }
 
 /// Add `nodefaults` channel if the environment doesn't have `main`, `r`, or

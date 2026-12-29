@@ -20,7 +20,7 @@ use pixi_record::PixiRecord;
 use pixi_spec::{BinarySpec, ResolvedExcludeNewer, SourceSpec, SpecConversionError};
 use pixi_spec_containers::DependencyMap;
 use rattler_conda_types::{
-    Channel, ChannelConfig, ChannelUrl, GenericVirtualPackage, MatchSpec, PackageName,
+    ChannelConfig, ChannelOrMultiChannel, GenericVirtualPackage, MatchSpec, PackageName,
     PackageNameMatcher, ParseMatchSpecOptions, RepodataRevision, Subdir,
 };
 use rattler_repodata_gateway::{GatewayError, sparse::PackageFormatSelection};
@@ -58,7 +58,7 @@ pub struct SolveCondaSpec {
     /// Target platform.
     pub platform: Subdir,
     /// Channels to search.
-    pub channels: Vec<ChannelUrl>,
+    pub channels: Vec<ChannelOrMultiChannel>,
     /// Virtual packages to pretend are installed.
     pub virtual_packages: Vec<GenericVirtualPackage>,
     /// Solver strategy.
@@ -182,6 +182,9 @@ pub enum SolveCondaKeyError {
     #[error(transparent)]
     Gateway(Arc<GatewayError>),
 
+    #[error(transparent)]
+    InvalidSource(#[from] rattler_repodata_gateway::MultiSourceError),
+
     #[error("failed to read the package cache")]
     CacheIndex(#[source] Arc<std::io::Error>),
 }
@@ -273,7 +276,11 @@ impl Key for SolveCondaKey {
         });
         let mut query = gateway
             .query(
-                spec.channels.iter().cloned().map(Channel::from_url),
+                spec.channels
+                    .iter()
+                    .cloned()
+                    .map(rattler_repodata_gateway::Source::try_from)
+                    .collect::<Result<Vec<_>, _>>()?,
                 [spec.platform, Subdir::NoArch],
                 binary_match_specs
                     .into_iter()
@@ -337,7 +344,9 @@ impl Key for SolveCondaKey {
             binary_repodata,
             installed: spec.installed.clone(),
             platform: spec.platform,
-            channels: spec.channels.clone(),
+            channels: pixi_manifest::channel_urls(&spec.channels)
+                .cloned()
+                .collect(),
             virtual_packages: spec.virtual_packages.clone(),
             strategy: spec.strategy,
             channel_priority: spec.channel_priority,

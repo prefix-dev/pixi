@@ -389,6 +389,30 @@ def test_search(pixi: Path) -> None:
     )
 
 
+def test_search_multichannel_precedence(
+    pixi: Path, tmp_pixi_workspace: Path, dummy_channel_1: str, multiple_versions_channel_1: str
+) -> None:
+    (tmp_pixi_workspace / "pixi.toml").write_text(
+        '[workspace]\nname = "test"\nchannels = ["shared"]\nplatforms = ["linux-64"]\n'
+        f'[workspace.multichannels]\nshared = ["{dummy_channel_1}"]\n'
+    )
+    (tmp_pixi_workspace / ".pixi/config.toml").write_text(
+        f'[multichannels]\nshared = ["{multiple_versions_channel_1}"]\n'
+        f'fallback = ["{multiple_versions_channel_1}"]\n'
+    )
+
+    verify_cli_command(
+        [pixi, "search", "dummy-a", "-c", "shared"],
+        cwd=tmp_pixi_workspace,
+        stdout_contains="dummy-a",
+    )
+    verify_cli_command(
+        [pixi, "search", "package", "-c", "fallback"],
+        cwd=tmp_pixi_workspace,
+        stdout_contains="package",
+    )
+
+
 def test_search_wildcard(pixi: Path, dummy_channel_1: str) -> None:
     verify_cli_command(
         [pixi, "search", "this-will-not-be-found", "-c", dummy_channel_1],

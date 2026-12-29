@@ -26,8 +26,8 @@ use rattler::{
     package_cache::PackageCache,
 };
 use rattler_conda_types::{
-    ChannelUrl, GenericVirtualPackage, MatchSpec, PackageName, PackageRecord, ParseChannelError,
-    Subdir, referenced_virtual_packages,
+    ChannelUrl, GenericVirtualPackage, MatchSpec, PackageName, PackageRecord, Subdir,
+    referenced_virtual_packages,
 };
 use rattler_repodata_gateway::{GatewayError, sparse::PackageFormatSelection};
 use rattler_solve::{SolveError, SolverImpl, SolverTask, resolvo::Solver};
@@ -115,7 +115,11 @@ pub enum ExecError {
     Spec(String),
 
     #[error(transparent)]
-    Channel(#[from] ParseChannelError),
+    #[diagnostic(transparent)]
+    Channel(#[from] pixi_manifest::ResolveChannelsError),
+
+    #[error(transparent)]
+    InvalidSource(#[from] rattler_repodata_gateway::MultiSourceError),
 
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -318,11 +322,17 @@ pub async fn create_exec_prefix(
 ) -> Result<Prefix, ExecError> {
     let specs = specs.to_vec();
 
-    let channels = args
-        .channels
-        .resolve_from_config(config)?
+    let channels = args.channels.resolve_from_config(config)?;
+    // Grouping changes solver priority even when the URLs are identical.
+    let cache_channels = channels
         .iter()
-        .map(|c| c.base_url.to_string())
+        .flat_map(|channel| {
+            let multichannel = channel.multi_channel_name();
+            channel.channels().iter().map(move |c| match multichannel {
+                Some(name) => format!("{name}={}", c.base_url),
+                None => c.base_url.to_string(),
+            })
+        })
         .collect();
 
     // The `exclude-newer` of the configuration applies to `pixi exec`, which
@@ -343,7 +353,7 @@ pub async fn create_exec_prefix(
         .map(pixi_config::exclude_newer_to_toml);
 
     let environment_hash =
-        EnvironmentHash::new(specs.clone(), channels, platform, config.offline())
+        EnvironmentHash::new(specs.clone(), cache_channels, platform, config.offline())
             .with_exclude_newer(exclude_newer_toml);
 
     let dir_prefix = exec_dir_prefix(
@@ -393,16 +403,16 @@ pub async fn create_exec_prefix(
     // Construct a gateway to get repodata.
     let gateway = config.gateway()?.with_client(client.clone()).finish();
 
-    let channels = args.channels.resolve_from_config(config)?;
-    let channel_urls: Vec<ChannelUrl> = channels
-        .iter()
-        .map(|channel| channel.base_url.clone())
-        .collect();
+    let channel_urls: Vec<ChannelUrl> = pixi_manifest::channel_urls(&channels).cloned().collect();
+    let sources = channels
+        .into_iter()
+        .map(rattler_repodata_gateway::Source::try_from)
+        .collect::<Result<Vec<_>, _>>()?;
 
     // Get the repodata for the specs
     let query_output = await_in_progress("fetching repodata for environment", |_| async {
         gateway
-            .query(channels, [platform, Subdir::NoArch], specs.clone())
+            .query(sources, [platform, Subdir::NoArch], specs.clone())
             .recursive(true)
             .package_format_selection(PackageFormatSelection::PreferCondaWithWhl)
             .channel_notices(true)
@@ -473,7 +483,7 @@ pub async fn create_exec_prefix(
             virtual_packages: virtual_packages.clone(),
             excluded_candidates: excluded_candidates.clone(),
             exclude_newer: exclude_newer.clone(),
-            ..SolverTask::from_iter(&repodata.clone())
+            ..SolverTask::from_iter(channel_repodata(&repodata))
         })
     });
 
@@ -498,7 +508,7 @@ pub async fn create_exec_prefix(
                     virtual_packages: virtual_packages.clone(),
                     excluded_candidates: excluded_candidates.clone(),
                     exclude_newer: exclude_newer.clone(),
-                    ..SolverTask::from_iter(&repodata.clone())
+                    ..SolverTask::from_iter(channel_repodata(&repodata))
                 })
             })
             .map_err(ExecError::SolveWithoutGuess)?;
@@ -661,6 +671,23 @@ fn to_exec_match_specs(specs: &[MatchSpecOrPath]) -> Result<Vec<MatchSpec>, Exec
         .iter()
         .cloned()
         .map(|spec| spec.into_exec_match_spec().map_err(ExecError::Spec))
+        .collect()
+}
+
+/// Pairs the records of every channel subdirectory with the multichannel the
+/// gateway marked it with, so the solver puts the channels of a multichannel
+/// in a single priority tier.
+fn channel_repodata(
+    repodata: &[rattler_repodata_gateway::RepoData],
+) -> Vec<
+    rattler_solve::ChannelRepoData<'_, impl Iterator<Item = &rattler_conda_types::RepoDataRecord>>,
+> {
+    repodata
+        .iter()
+        .map(|repo_data| rattler_solve::ChannelRepoData {
+            records: repo_data.iter(),
+            multi_channel: repo_data.multi_channel(),
+        })
         .collect()
 }
 

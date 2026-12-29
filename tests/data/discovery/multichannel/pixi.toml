@@ -1,0 +1,14 @@
+[workspace]
+channels = ["build-tools"]
+preview = ["pixi-build"]
+
+[workspace.multichannels]
+build-tools = ["https://prefix.dev/pixi-build-backends", "https://prefix.dev/conda-forge"]
+
+[package]
+name = "multichannel"
+version = "0.1.0"
+
+[package.build.backend]
+name = "pixi_build_backend"
+version = "*"

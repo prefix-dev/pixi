@@ -109,7 +109,9 @@ pub async fn execute_impl<W: Write>(
     };
 
     // Resolve channels from project / CLI args
-    let channels = args.channels.resolve_from_project(workspace.as_ref())?;
+    let channels = args
+        .channels
+        .resolve_from_project(workspace.as_ref(), &args.config_source.source())?;
     eprintln!(
         "Using channels: {}",
         channels

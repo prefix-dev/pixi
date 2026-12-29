@@ -39,21 +39,31 @@ pub fn verify_environment_satisfiability(
 
     // Check if the channels in the lock file match our current configuration. Note
     // that the order matters here. If channels are added in a different order,
-    // the solver might return a different result.
+    // the solver might return a different result. The same holds for the
+    // multichannel each channel belongs to, because the channels of a
+    // multichannel share a priority tier.
     let config = environment.channel_config();
-    let channels: Vec<ChannelUrl> = grouped_env
-        .channels()
-        .into_iter()
-        .map(|channel| channel.clone().into_base_url(&config))
-        .try_collect()?;
+    let channels: Vec<(ChannelUrl, Option<String>)> = grouped_env
+        .resolved_channels(&config)?
+        .iter()
+        .flat_map(|channel| {
+            let multichannel = channel.multi_channel_name().map(ToOwned::to_owned);
+            channel
+                .channels()
+                .iter()
+                .map(move |c| (c.base_url.clone(), multichannel.clone()))
+        })
+        .collect();
 
-    let locked_channels: Vec<ChannelUrl> = locked_environment
+    let locked_channels: Vec<(ChannelUrl, Option<String>)> = locked_environment
         .channels()
         .iter()
         .map(|c| {
             NamedChannelOrUrl::from_str(&c.url)
                 .unwrap_or_else(|_err| NamedChannelOrUrl::Name(c.url.clone()))
                 .into_base_url(&config)
+                .map(|url| (url, c.multichannel.clone()))
+                .map_err(pixi_manifest::ResolveChannelsError::from)
         })
         .try_collect()?;
 
@@ -61,6 +71,15 @@ pub fn verify_environment_satisfiability(
     // If locked_channels is a prefix of channels, only lower-priority channels were added,
     // which doesn't affect existing package selections due to channel priority semantics.
     if channels.starts_with(&locked_channels) {
+        // A channel appended to the multichannel of the last locked channel
+        // shares its priority tier, so it can change existing selections.
+        let extends_last_multichannel = locked_channels
+            .last()
+            .zip(channels.get(locked_channels.len()))
+            .is_some_and(|((_, last), (_, next))| last.is_some() && last == next);
+        if extends_last_multichannel {
+            return Err(EnvironmentUnsat::ChannelsMismatch);
+        }
         if channels.len() > locked_channels.len() {
             // Channels were extended - lock file needs update but packages are still valid
             return Err(EnvironmentUnsat::ChannelsExtended);

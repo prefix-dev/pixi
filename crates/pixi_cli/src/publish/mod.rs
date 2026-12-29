@@ -679,8 +679,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let channel_config = workspace.channel_config();
     let channels = workspace
         .default_environment()
-        .channel_urls(&channel_config)
-        .into_diagnostic()?;
+        .resolved_channels(&channel_config)?;
 
     // Build with the `exclude-newer` of the workspace, the same cutoff that
     // applies when the package is built as a source dependency of the
@@ -1092,12 +1091,15 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let mut built_packages: Vec<(PathBuf, BTreeMap<String, VariantValue>)> = Vec::new();
     let mut seen_artifacts: BTreeSet<PathBuf> = BTreeSet::new();
 
+    let channel_urls = pixi_manifest::channel_urls(&channels)
+        .cloned()
+        .collect::<Vec<_>>();
     for record in resolved_records {
         let record = Arc::unwrap_or_clone(record);
         let variants = record.variants.clone();
         let build_spec = SourceBuildSpec {
             record: Arc::new(record.into()),
-            channels: channels.clone(),
+            channels: channel_urls.clone(),
             exclude_newer: exclude_newer.clone(),
             build_environment: build_environment.clone(),
             build_profile: BuildProfile::Release,

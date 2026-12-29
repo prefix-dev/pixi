@@ -9,7 +9,9 @@ use pixi_spec::{
     BinarySpec, ConfiguredCutoffs, DetailedSpec, ExcludeNewer, InvalidExemptionError, PixiSpec,
     ResolvedExcludeNewer, SpecConversionError,
 };
-use rattler_conda_types::{ChannelConfig, MatchSpec, PackageName, ParseChannelError};
+use rattler_conda_types::{
+    ChannelConfig, MatchSpec, MultiChannelError, MultiChannels, PackageName, ParseChannelError,
+};
 use serde::ser::SerializeMap;
 
 use crate::{
@@ -296,6 +298,9 @@ pub enum ExcludeNewerError {
     #[error("failed to resolve the channel for the exclude-newer configuration")]
     Channel(#[from] ParseChannelError),
 
+    #[error("failed to resolve the channel for the exclude-newer configuration")]
+    MultiChannel(#[source] Box<MultiChannelError>),
+
     #[error("the exclude-newer exemption for '{}' is not a valid match spec", .name.as_source())]
     Exemption {
         name: PackageName,
@@ -316,10 +321,13 @@ pub enum ExcludeNewerError {
 ///
 /// `package_overrides` are the per-package cutoffs of the deprecated top-level
 /// `[exclude-newer]` table. They keep working until that table is removed.
-/// Relative cutoffs are resolved as if the current time were `now`.
+/// Relative cutoffs are resolved as if the current time were `now`. The
+/// override of a channel that names one of `multichannels` applies to every
+/// channel of that multichannel.
 pub fn resolve_exclude_newer<'a>(
     config: &ExcludeNewerConfig,
     channels: impl IntoIterator<Item = &'a PrioritizedChannel>,
+    multichannels: &MultiChannels,
     channel_config: &ChannelConfig,
     package_overrides: impl IntoIterator<Item = (&'a PackageName, &'a ExcludeNewer)>,
     now: DateTime<Utc>,
@@ -337,15 +345,21 @@ pub fn resolve_exclude_newer<'a>(
             continue;
         };
 
-        let channel_key = channel.channel.clone().into_base_url(channel_config)?;
-        configured
-            .channel_cutoffs
-            .insert(channel_key.clone(), channel_exclude_newer);
-        let config = exclude_newer
-            .get_or_insert_with(|| ResolvedExcludeNewer::from_datetime(DateTime::<Utc>::MAX_UTC));
-        *config = config
-            .clone()
-            .with_channel_cutoff(channel_key, channel_exclude_newer.cutoff_at(now));
+        let resolved =
+            crate::resolve_channel(channel.channel.clone(), multichannels, channel_config)
+                .map_err(|err| ExcludeNewerError::MultiChannel(Box::new(err)))?;
+        for member in resolved.channels() {
+            let channel_key = member.base_url.clone();
+            configured
+                .channel_cutoffs
+                .insert(channel_key.clone(), channel_exclude_newer);
+            let config = exclude_newer.get_or_insert_with(|| {
+                ResolvedExcludeNewer::from_datetime(DateTime::<Utc>::MAX_UTC)
+            });
+            *config = config
+                .clone()
+                .with_channel_cutoff(channel_key, channel_exclude_newer.cutoff_at(now));
+        }
     }
 
     #[allow(deprecated)]
@@ -411,6 +425,7 @@ fn exemption_match_spec(
 pub fn stale_exemptions<'a, Channels>(
     config: &ExcludeNewerConfig,
     environments: impl IntoIterator<Item = Channels>,
+    multichannels: &MultiChannels,
     channel_config: &ChannelConfig,
     package_overrides: impl IntoIterator<Item = (&'a PackageName, &'a ExcludeNewer)> + Clone,
     now: DateTime<Utc>,
@@ -429,6 +444,7 @@ where
                 resolve_exclude_newer(
                     config,
                     channels.iter().copied(),
+                    multichannels,
                     channel_config,
                     package_overrides.clone(),
                     now,
@@ -440,6 +456,7 @@ where
             resolved.push(resolve_exclude_newer(
                 config,
                 [],
+                multichannels,
                 channel_config,
                 package_overrides.clone(),
                 now,
@@ -707,6 +724,7 @@ mod tests {
         stale_exemptions(
             config,
             environments.iter().copied(),
+            &MultiChannels::default(),
             &ChannelConfig::default_with_root_dir("/".into()),
             [],
             "2026-10-27T00:00:00Z".parse().unwrap(),
@@ -715,6 +733,39 @@ mod tests {
         .into_iter()
         .map(|name| name.as_source().to_string())
         .collect()
+    }
+
+    /// The cutoff of a multichannel applies to each of its channels.
+    #[test]
+    fn test_multichannel_cutoff_applies_to_its_channels() {
+        let channel_config = ChannelConfig::default_with_root_dir("/".into());
+        let multichannels = MultiChannels::from_iter([(
+            "grp".to_string(),
+            vec![
+                NamedChannelOrUrl::Name("a".into()),
+                NamedChannelOrUrl::Name("b".into()),
+            ],
+        )]);
+        let resolved = resolve_exclude_newer(
+            &ExcludeNewerConfig::default(),
+            &[channel("grp", Some("2026-10-20T00:00:00Z"))],
+            &multichannels,
+            &channel_config,
+            [],
+            "2026-10-27T00:00:00Z".parse().unwrap(),
+        )
+        .unwrap()
+        .unwrap();
+        let foo = "foo".parse().unwrap();
+        let cutoff = |name: &str| {
+            let url = NamedChannelOrUrl::Name(name.into())
+                .into_base_url(&channel_config)
+                .unwrap();
+            resolved.cutoff_for(&foo, &url).to_rfc3339()
+        };
+        assert_eq!(cutoff("a"), "2026-10-20T00:00:00+00:00");
+        assert_eq!(cutoff("b"), "2026-10-20T00:00:00+00:00");
+        assert_eq!(cutoff("c"), DateTime::<Utc>::MAX_UTC.to_rfc3339());
     }
 
     #[test]
@@ -890,6 +941,7 @@ mod tests {
             let resolved = resolve_exclude_newer(
                 config,
                 &channels,
+                &MultiChannels::default(),
                 &ChannelConfig::default_with_root_dir("/".into()),
                 [],
                 now.parse().unwrap(),

@@ -10,9 +10,9 @@ use pixi_core::{
     workspace::{AddSpecsError, WorkspaceLocatorError},
 };
 use pixi_manifest::{
-    EnvironmentEditError, EnvironmentName, FeatureName, HasFeaturesIter, LoadManifestsError,
-    NewEnvironment, ParseEnvironmentNameError, PixiPlatformName, PlatformEditError,
-    PrioritizedChannel, TomlError,
+    EnvironmentEditError, EnvironmentName, FeatureName, HasFeaturesIter, HasWorkspaceManifest,
+    LoadManifestsError, NewEnvironment, ParseEnvironmentNameError, PixiPlatformName,
+    PlatformEditError, PrioritizedChannel, TomlError,
 };
 use pixi_utils::conda_environment_file::{CondaEnvFile, CondaEnvFileError};
 use pixi_uv_conversions::{ConversionError, convert_uv_requirements_to_pep508};
@@ -289,10 +289,12 @@ async fn import(args: Args, format: &ImportFileFormat) -> Result<(), ImportComma
             // TODO: handle `variables` section
             // let env_vars = file.variables();
 
-            // TODO: Improve this:
-            //  - Use .condarc as channel config
-            let (conda_deps, pypi_deps, channels) =
-                env_file.to_manifest(workspace.workspace().config())?;
+            let destination = workspace.workspace();
+            let (conda_deps, pypi_deps, channels) = env_file.to_manifest(
+                destination.config().default_channels(),
+                &destination.workspace_manifest().workspace.multichannels,
+                &destination.channel_config(),
+            )?;
             workspace.manifest().add_channels(
                 channels.iter().map(|c| PrioritizedChannel::from(c.clone())),
                 &feature_name,

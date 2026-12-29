@@ -30,8 +30,8 @@ use pixi_spec::{
 use pixi_spec_containers::DependencyMap;
 use pixi_variant::VariantValue;
 use rattler_conda_types::{
-    ChannelConfig, ChannelUrl, MatchSpec, PackageName, PackageNameMatcher, ParseMatchSpecOptions,
-    RepodataRevision,
+    ChannelConfig, ChannelOrMultiChannel, MatchSpec, PackageName, PackageNameMatcher,
+    ParseMatchSpecOptions, RepodataRevision,
 };
 use rattler_solve::SolveStrategy;
 use tracing::instrument;
@@ -59,13 +59,31 @@ use pixi_compute_sources::SourceCheckoutExt;
 /// present in the environment's channel list.
 fn check_missing_channels(
     binary_specs: DependencyMap<PackageName, BinarySpec>,
-    channels: &[ChannelUrl],
+    channels: &[ChannelOrMultiChannel],
     channel_config: &ChannelConfig,
 ) -> Result<(), Box<SolvePixiEnvironmentError>> {
     for (pkg, spec) in binary_specs.iter_specs() {
         if let BinarySpec::DetailedVersion(v) = spec
             && let Some(channel) = &v.channel
         {
+            if let rattler_conda_types::NamedChannelOrUrl::Name(name) = channel
+                && let Some(group) = channels
+                    .iter()
+                    .find(|group| group.multi_channel_name() == Some(name.as_str()))
+            {
+                return Err(Box::new(
+                    SolvePixiEnvironmentError::MultiChannelDependency {
+                        package: pkg.as_normalized().to_string(),
+                        name: name.clone(),
+                        members: group
+                            .channels()
+                            .iter()
+                            .map(|channel| &channel.base_url)
+                            .join(", "),
+                    },
+                ));
+            }
+
             let base_url = channel
                 .clone()
                 .into_base_url(channel_config)
@@ -73,7 +91,7 @@ fn check_missing_channels(
                     Box::new(SolvePixiEnvironmentError::ParseChannelError(Arc::new(err)))
                 })?;
 
-            if !channels.iter().any(|c| c == &base_url) {
+            if !pixi_manifest::channel_urls(channels).any(|url| url == &base_url) {
                 return Err(Box::new(SolvePixiEnvironmentError::MissingChannel(
                     Box::new(MissingChannelError {
                         package: pkg.as_normalized().to_string(),
@@ -434,6 +452,7 @@ async fn compute_inner(
                 SolvePixiEnvironmentError::SpecConversionError(a)
             }
             SolveCondaKeyError::Gateway(a) => SolvePixiEnvironmentError::QueryError(a),
+            SolveCondaKeyError::InvalidSource(err) => SolvePixiEnvironmentError::InvalidSource(err),
             SolveCondaKeyError::CacheIndex(a) => SolvePixiEnvironmentError::CacheIndexError(a),
         })?;
     tracing::debug!(

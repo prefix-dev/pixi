@@ -64,8 +64,9 @@ use pixi_utils::{
     rlimit::try_increase_rlimit_to_sensible,
 };
 use rattler_conda_types::{
-    ChannelConfig, ChannelUrl, GenericVirtualPackage, MatchSpec, PackageName, ParseChannelError,
-    PrefixRecord, Subdir, Version, menuinst::MenuMode, package::CondaArchiveIdentifier,
+    ChannelConfig, ChannelUrl, GenericVirtualPackage, MatchSpec, MultiChannels, PackageName,
+    ParseChannelError, PrefixRecord, Subdir, Version, menuinst::MenuMode,
+    package::CondaArchiveIdentifier,
 };
 use rattler_menuinst::MenuInstError;
 use rattler_networking::LazyClient;
@@ -135,6 +136,9 @@ pub enum InferPackageNameError {
     CommandDispatcher(#[from] CommandDispatcherError),
     #[error("failed to get build backend metadata for package name inference")]
     BuildBackendMetadata(#[source] Box<dyn Diagnostic + Send + Sync>),
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    Channels(#[from] pixi_manifest::ResolveChannelsError),
     #[error(transparent)]
     #[diagnostic(transparent)]
     ExcludeNewer(#[from] ExcludeNewerError),
@@ -281,6 +285,10 @@ pub enum InstallEnvironmentError {
 
     #[error(transparent)]
     Channel(#[from] ParseChannelError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    MultiChannel(#[from] pixi_manifest::ResolveChannelsError),
 
     #[error(transparent)]
     #[diagnostic(transparent)]
@@ -1063,6 +1071,7 @@ impl Project {
         resolve_exclude_newer(
             &self.manifest.parsed.exclude_newer,
             channels,
+            &self.config.multichannels,
             self.global_channel_config(),
             std::iter::empty(),
             chrono::Utc::now(),
@@ -1080,6 +1089,7 @@ impl Project {
             self.environments()
                 .values()
                 .map(|environment| &environment.channels),
+            &self.config.multichannels,
             self.global_channel_config(),
             std::iter::empty(),
             now,
@@ -1134,11 +1144,8 @@ impl Project {
         inline: &InlinePackageManifest,
         channels: impl IntoIterator<Item = PrioritizedChannel>,
     ) -> InlinePackage {
-        InlinePackage {
-            manifest: Arc::new(inline.manifest.clone()),
-            workspace: Arc::new(workspace_manifest_with_channels(channels)),
-            content_hash: inline.content_hash,
-        }
+        let workspace = workspace_manifest_with_channels(channels, &self.config.multichannels);
+        InlinePackage::new(inline, Arc::new(workspace))
     }
 
     /// Solves an environment from the manifest without touching its prefix.
@@ -1149,15 +1156,14 @@ impl Project {
         let environment = self
             .environment(env_name)
             .ok_or_else(|| ManifestError::EnvironmentNotFound(env_name.clone()))?;
-        let channels = environment
-            .channels()
-            .into_iter()
-            .map(|channel| {
-                channel
-                    .clone()
-                    .into_channel(self.config.global_channel_config())
-            })
-            .collect::<Result<Vec<_>, _>>()?;
+        let resolved_channels = pixi_manifest::resolve_channels(
+            environment.channels().into_iter().cloned(),
+            &self.config.multichannels,
+            self.config.global_channel_config(),
+        )?;
+        let channels = pixi_manifest::channel_urls(&resolved_channels)
+            .cloned()
+            .collect::<Vec<_>>();
 
         let exclude_newer = self.resolved_exclude_newer(&environment.channels)?;
 
@@ -1190,17 +1196,13 @@ impl Project {
                 specs.push(MatchSpec::from_nameless(nameless, name.clone().into()));
             }
         }
-        let channel_urls: Vec<ChannelUrl> = channels
-            .iter()
-            .map(|channel| channel.base_url.clone())
-            .collect();
         let host = HostDetector::with_gateway(
             self.config.clone(),
             self.detector_consent.clone(),
             self.authenticated_client()?.clone(),
             self.repodata_gateway()?.clone(),
         )
-        .detect_for_specs(&channel_urls, platform, &specs)
+        .detect_for_specs(&channels, platform, &specs)
         .await?;
         let solve_virtual_packages = host.platform()?.solver_virtual_package_records();
 
@@ -1215,11 +1217,6 @@ impl Project {
 
         let command_dispatcher = self.command_dispatcher()?;
 
-        let channels = channels
-            .into_iter()
-            .map(|channel| channel.base_url.clone())
-            .collect::<Vec<_>>();
-
         let build_environment = BuildEnvironment::simple(platform, solve_virtual_packages.to_vec());
 
         // Derive the `c_stdlib` build variants for source builds, mirroring what
@@ -1230,7 +1227,8 @@ impl Project {
         // Inline package definitions from the manifest, threaded into the
         // solve and install so backend discovery uses them instead of reading
         // a manifest from the source checkout.
-        let inline_packages = inline_packages_for_environment(environment);
+        let inline_packages =
+            inline_packages_for_environment(environment, &self.config.multichannels);
 
         // Create solve spec (compute-engine keys path).
         let solve_spec = SolvePixiEnvironmentSpec {
@@ -1244,7 +1242,7 @@ impl Project {
             env_ref: EnvironmentRef::Ephemeral(EphemeralEnv::new(
                 env_name.to_string(),
                 EnvironmentSpec {
-                    channels: channels.clone(),
+                    channels: resolved_channels,
                     build_environment: build_environment.clone(),
                     variants: variant_config.clone(),
                     exclude_newer: exclude_newer.clone(),
@@ -1401,7 +1399,7 @@ impl Project {
             &prefix,
             &host,
             requirements,
-            source_fingerprints_for_environment(environment),
+            source_fingerprints_for_environment(environment, &self.config.multichannels),
         )?;
 
         let install_changes = get_install_changes(result.transaction);
@@ -1766,7 +1764,8 @@ impl Project {
         // implies. A missing record (older pixi, or never installed) counts as
         // out of sync, which triggers a one-time rebuild.
         if !source_package_names.is_empty() {
-            let expected_fingerprints = source_fingerprints_for_environment(environment);
+            let expected_fingerprints =
+                source_fingerprints_for_environment(environment, &self.config.multichannels);
             let recorded_fingerprints = match pixi_core::environment::read_environment_file(
                 env_dir.path(),
             ) {
@@ -2385,6 +2384,11 @@ impl Project {
         inline: Option<InlinePackage>,
         channels: &[PrioritizedChannel],
     ) -> Result<PackageName, InferPackageNameError> {
+        let resolved_channels = pixi_manifest::resolve_channels(
+            PrioritizedChannel::sort_channels_by_priority(channels).cloned(),
+            &self.config.multichannels,
+            self.global_channel_config(),
+        )?;
         let exclude_newer = self.resolved_exclude_newer(channels)?;
         let command_dispatcher = self.command_dispatcher()?;
         let checkout = command_dispatcher
@@ -2397,22 +2401,13 @@ impl Project {
         let pinned_source_spec = checkout.pinned;
 
         // Create the metadata spec
-        let channels = channels
-            .iter()
-            .filter_map(|c| {
-                c.channel
-                    .clone()
-                    .into_base_url(self.global_channel_config())
-                    .ok()
-            })
-            .collect();
         let metadata_spec = BuildBackendMetadataSpec {
             manifest_source: pinned_source_spec.clone(),
             preferred_build_source: None,
             env_ref: EnvironmentRef::Ephemeral(EphemeralEnv::new(
                 pinned_source_spec.to_string(),
                 EnvironmentSpec {
-                    channels,
+                    channels: resolved_channels,
                     build_environment: pixi_command_dispatcher::BuildEnvironment::default(),
                     variants: VariantConfig::default(),
                     exclude_newer,
@@ -2483,9 +2478,11 @@ impl Project {
 /// doesn't pin `build.backend.channels`).
 fn workspace_manifest_with_channels(
     channels: impl IntoIterator<Item = PrioritizedChannel>,
+    multichannels: &MultiChannels,
 ) -> WorkspaceManifest {
     let mut workspace_manifest = WorkspaceManifest::default();
     workspace_manifest.workspace.channels = channels.into_iter().collect();
+    workspace_manifest.workspace.multichannels = multichannels.clone();
     workspace_manifest
 }
 
@@ -2495,7 +2492,10 @@ fn workspace_manifest_with_channels(
 /// at install time to detect when a source dependency's *specification*
 /// changed (e.g. an edited git `rev` or inline `package.*` table). Binary
 /// dependencies are matched against the prefix directly and are not included.
-fn source_fingerprints_for_environment(environment: &ParsedEnvironment) -> BTreeMap<String, u64> {
+fn source_fingerprints_for_environment(
+    environment: &ParsedEnvironment,
+    multichannels: &MultiChannels,
+) -> BTreeMap<String, u64> {
     environment
         .dependencies
         .specs
@@ -2509,7 +2509,9 @@ fn source_fingerprints_for_environment(environment: &ParsedEnvironment) -> BTree
             // Fold in the inline package definition, if any, via its content
             // hash so edits to `package.*` invalidate the fingerprint.
             if let Some(inline) = environment.inline_packages.get(name) {
-                inline.content_hash.as_u64().hash(&mut hasher);
+                inline
+                    .content_hash_for_channels(&environment.channels, multichannels)
+                    .hash(&mut hasher);
             }
             (name.as_normalized().to_string(), hasher.finish())
         })
@@ -2521,26 +2523,19 @@ fn source_fingerprints_for_environment(environment: &ParsedEnvironment) -> BTree
 /// and build keys.
 fn inline_packages_for_environment(
     environment: &ParsedEnvironment,
+    multichannels: &MultiChannels,
 ) -> BTreeMap<PackageName, InlinePackage> {
     if environment.inline_packages.is_empty() {
         return BTreeMap::new();
     }
     let workspace = Arc::new(workspace_manifest_with_channels(
         environment.channels.iter().cloned(),
+        multichannels,
     ));
     environment
         .inline_packages
         .iter()
-        .map(|(name, inline)| {
-            (
-                name.clone(),
-                InlinePackage {
-                    manifest: Arc::new(inline.manifest.clone()),
-                    workspace: workspace.clone(),
-                    content_hash: inline.content_hash,
-                },
-            )
-        })
+        .map(|(name, inline)| (name.clone(), InlinePackage::new(inline, workspace.clone())))
         .collect()
 }
 

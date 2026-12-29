@@ -193,6 +193,12 @@ impl KeyPath {
         &self.target_key
     }
 
+    /// Whether the target is a name the user chose, such as the name of a
+    /// multichannel, which is only ever spelled exactly as given.
+    fn is_user_defined(&self) -> bool {
+        self.parent_keys == ["multichannels"]
+    }
+
     fn consent_origin(&self) -> Option<ChannelUrl> {
         if self.parent_keys != ["virtual-package-detectors", "consent"] {
             return None;
@@ -740,7 +746,12 @@ fn transplant_config_key(
         .as_ref()
         .map(ChannelUrl::as_str)
         .unwrap_or_else(|| key_path.target());
-    current_item = get_any_spelling(current_item, serialized_target).unwrap_or(&Item::None);
+    current_item = if key_path.is_user_defined() {
+        current_item.get(serialized_target)
+    } else {
+        get_any_spelling(current_item, serialized_target)
+    }
+    .unwrap_or(&Item::None);
 
     if current_item.is_none() {
         // fall back into unset
@@ -812,7 +823,8 @@ fn transplant_config_key(
     }
 
     // Replace legacy snake_case keys while preserving their comments.
-    if let Some(alias) = legacy_alias(&key_path.target_key) {
+    if let Some(alias) = legacy_alias(&key_path.target_key).filter(|_| !key_path.is_user_defined())
+    {
         let _ = remove_entry(target_table, &alias).into_diagnostic()?;
     }
     let spellings = matching_target_keys(target_table, &key_path);
@@ -865,6 +877,12 @@ fn matching_target_keys(item: &Item, key_path: &KeyPath) -> Vec<String> {
                     .map(|_| key.to_string())
             })
             .collect();
+    }
+    if key_path.is_user_defined() {
+        return item
+            .get(key_path.target())
+            .map(|_| vec![key_path.target().to_string()])
+            .unwrap_or_default();
     }
     key_spellings(key_path.target())
         .into_iter()

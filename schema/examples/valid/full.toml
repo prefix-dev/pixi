@@ -3,7 +3,7 @@
 [project]
 authors = ["Author <author@bla.com>"]
 channel-priority = "strict"
-channels = ["stable"]
+channels = ["stable", "defaults"]
 conda-pypi-map = {
   "robostack" = "robostack_mapping.json",
   "conda-forge" = {
@@ -35,6 +35,10 @@ readme = "README.md"
 repository = "https://github.com/author/project"
 solve-strategy = "lowest"
 version = "0.1.0"
+
+
+[project.multichannels]
+defaults = ["https://repo.anaconda.com/pkgs/main", "https://repo.anaconda.com/pkgs/r"]
 
 [project.pypi-options]
 no-build = false

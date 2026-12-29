@@ -50,6 +50,24 @@ def test_pixi_init_pixi_home_parent(pixi: Path, tmp_pixi_workspace: Path) -> Non
     )
 
 
+def test_init_import_multichannel_member_pin(pixi: Path, tmp_pixi_workspace: Path) -> None:
+    # The configured defaults overlap, but the imported file requests only the group.
+    (tmp_pixi_workspace / ".pixi/config.toml").write_text(
+        'default-channels = ["defaults", "other"]\n'
+        '[multichannels]\ndefaults = ["conda-forge", "other"]\n'
+    )
+    (tmp_pixi_workspace / "environment.yml").write_text(
+        "name: test\nchannels: [defaults]\ndependencies: [conda-forge::python]\n"
+    )
+
+    verify_cli_command([pixi, "init", "--import", "environment.yml"], cwd=tmp_pixi_workspace)
+
+    manifest = tomli.loads((tmp_pixi_workspace / "pixi.toml").read_text())
+    assert manifest["workspace"]["channels"] == ["defaults"]
+    assert manifest["workspace"]["multichannels"] == {"defaults": ["conda-forge", "other"]}
+    assert manifest["dependencies"]["python"] == {"channel": "conda-forge"}
+
+
 def test_pixi_init_import_environment_empty_pip(pixi: Path, tmp_pixi_workspace: Path) -> None:
     environment_file = tmp_pixi_workspace / "environment.yml"
     environment_file.write_text(
