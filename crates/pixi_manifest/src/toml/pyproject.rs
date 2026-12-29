@@ -569,6 +569,12 @@ impl<'de> Deserialize<'de> for Tool {
         let mut th = TableHelper::new(value)?;
 
         let poetry = th.optional("poetry");
+        if let Some(legacy) = th.table.get("pixi-audit") {
+            return Err(super::legacy_audit_table(
+                legacy.span,
+                "tool.pixi.workspace.audit",
+            ));
+        }
         let pixi = th.optional("pixi");
 
         th.finalize(Some(value))?;
@@ -581,6 +587,19 @@ impl<'de> Deserialize<'de> for Tool {
 mod tests {
     use super::*;
     use crate::toml::FromTomlStr;
+
+    #[test]
+    fn legacy_audit_table_is_rejected_in_both_manifest_formats() {
+        for error in [
+            PyProjectManifest::from_toml_str("[tool.pixi-audit]").unwrap_err(),
+            crate::toml::TomlManifest::from_toml_str(
+                "[workspace]\nname='test'\nchannels=[]\nplatforms=[]\n[tool.pixi-audit]",
+            )
+            .unwrap_err(),
+        ] {
+            assert!(error.to_string().contains("[tool.pixi-audit]"), "{error}");
+        }
+    }
 
     #[test]
     fn pep_794_import_name_metadata_is_accepted() {
