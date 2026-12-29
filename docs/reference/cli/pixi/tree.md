@@ -24,6 +24,8 @@ pixi tree [OPTIONS] [REGEX]
 :  The environment to list packages for. Defaults to the default environment
 - <a id="arg---invert" href="#arg---invert">`--invert (-i)`</a>
 :  Invert tree and show what depends on given package in the regex argument
+- <a id="arg---no-dedupe" href="#arg---no-dedupe">`--no-dedupe`</a>
+:  Show the packages that depend on a package every time it appears, instead of once followed by `(*)`
 - <a id="arg---json" href="#arg---json">`--json`</a>
 :  Output the dependency tree as JSON
 

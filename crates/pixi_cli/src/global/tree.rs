@@ -34,6 +34,9 @@ pub struct Args {
     #[arg(short, long, requires = "regex")]
     pub invert: bool,
 
+    #[clap(flatten)]
+    pub invert_options: crate::tree::InvertArgs,
+
     /// Output the dependency tree as JSON
     #[arg(long)]
     pub json: bool,
@@ -103,7 +106,7 @@ pub async fn execute(args: Args) -> Result<(), GlobalCommandError> {
         &packages,
         &direct_deps,
         args.regex.as_deref(),
-        args.invert,
+        args.invert.then(|| args.invert_options.options()).as_ref(),
         args.json,
         // Global environments don't track requests.
         FeatureLabels::Show,
