@@ -9,7 +9,7 @@ expression: render(&tree)
 │   ├── c 1.0  (dev: mypkg, otherpkg) (*)
 │   └── ghost  
 ├── b 1.0  (*)
-├── d 1.0 
+├── d 1.0  (pypi)
 │   └── c 1.0 (extra: x) (dev: mypkg, otherpkg) (*)
 ├── c 1.0  (dev: mypkg, otherpkg) (*)
 ├── e 1.0  (dev: mypkg)

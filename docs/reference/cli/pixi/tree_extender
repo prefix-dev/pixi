@@ -15,6 +15,7 @@ Output will look like this, where direct packages in the [manifest file](../../p
 Once a package has been displayed once, the tree won't continue to recurse through its dependencies (compare the first time `python` appears, vs the rest), and it will instead be marked with a star `(*)`.
 
 Version numbers are colored by the package type, yellow for Conda packages and blue for PyPI.
+A package that a `pypi-dependencies` entry requests is labelled `(pypi)`, also when a conda package provides it.
 
 ```shell
 ➜ pixi tree

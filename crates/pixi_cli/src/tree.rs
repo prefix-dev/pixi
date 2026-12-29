@@ -991,7 +991,7 @@ packages:
   - pkg:pypi/torch
 "#;
         insta::assert_snapshot!(render_tree(manifest, lock, None), @"
-        └── pytorch 2.15.0
+        └── pytorch 2.15.0  (pypi)
             └── libtorch 2.15.0
         ");
     }
@@ -1077,7 +1077,7 @@ packages:
         ");
         insta::assert_snapshot!(render_tree(manifest, lock, None), @"
         ├── python 3.12.12
-        └── rich 15.0.0
+        └── rich 15.0.0  (pypi)
             └── pygments 2.21.0
         ");
     }
