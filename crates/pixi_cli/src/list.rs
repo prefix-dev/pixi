@@ -223,7 +223,7 @@ pub async fn execute(args: Args) -> miette::Result<()> {
     let workspace_ctx = cli_workspace_context(workspace.clone());
     let (mut packages_to_output, selected_platform) = workspace_ctx
         .list_packages(
-            args.regex,
+            args.regex.clone(),
             args.platform.clone(),
             args.environment,
             args.explicit,
@@ -245,18 +245,24 @@ pub async fn execute(args: Args) -> miette::Result<()> {
         }
     }
 
-    if packages_to_output.is_empty() && !args.json {
-        miette::bail!(
-            "no packages found in '{}' environment for '{}' platform",
-            environment.name(),
-            selected_platform,
-        );
-    }
-
     // Print as table string or JSON
     if args.json {
         // print packages as json
         json_packages(&packages_to_output)?;
+    } else if packages_to_output.is_empty() {
+        if let Some(regex) = args.regex {
+            miette::bail!(
+                "no packages matching '{regex}' found in '{}' environment for '{}' platform",
+                environment.name(),
+                selected_platform,
+            );
+        }
+
+        eprintln!(
+            "No packages found in '{}' environment for '{}' platform.",
+            environment.name().fancy_display().for_stderr(),
+            selected_platform,
+        );
     } else {
         if !environment.is_default() {
             eprintln!("Environment: {}", environment.name().fancy_display());

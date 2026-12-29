@@ -1239,6 +1239,80 @@ def test_list_reports_why_the_regex_is_invalid(
     )
 
 
+def test_list_empty_environment(
+    pixi: Path,
+    tmp_pixi_workspace: Path,
+    dummy_channel_1: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for var in (
+        "PIXI_BUILD_BACKEND_OVERRIDE",
+        "PIXI_BUILD_BACKEND_OVERRIDE_ALL",
+        "RUST_LOG",
+        "FORCE_COLOR",
+        "CLICOLOR_FORCE",
+        "PIXI_COLOR",
+    ):
+        monkeypatch.delenv(var, raising=False)
+
+    manifest = tmp_pixi_workspace / "pixi.toml"
+    manifest.write_text(
+        f"""
+[workspace]
+name = "empty-env-test"
+channels = ["{dummy_channel_1}"]
+platforms = ["{CURRENT_PLATFORM}"]
+
+[feature.empty]
+
+[feature.populated.dependencies]
+dummy-a = "*"
+
+[environments]
+empty = {{ features = ["empty"], no-default-feature = true }}
+populated = {{ features = ["populated"], no-default-feature = true }}
+"""
+    )
+
+    def normalize(text: str) -> str:
+        return text.replace(CURRENT_PLATFORM, "<platform>").strip()
+
+    verify_cli_command([pixi, "install", "--manifest-path", manifest])
+
+    default_out = verify_cli_command([pixi, "list", "--manifest-path", manifest])
+    assert default_out.stdout == ""
+    assert normalize(default_out.stderr) == snapshot(
+        "No packages found in 'default' environment for '<platform>' platform."
+    )
+
+    named_out = verify_cli_command([pixi, "list", "--manifest-path", manifest, "-e", "empty"])
+    assert named_out.stdout == ""
+    assert normalize(named_out.stderr) == snapshot(
+        "No packages found in 'empty' environment for '<platform>' platform."
+    )
+
+    explicit_out = verify_cli_command([pixi, "list", "--manifest-path", manifest, "--explicit"])
+    assert explicit_out.stdout == ""
+    assert normalize(explicit_out.stderr) == snapshot(
+        "No packages found in 'default' environment for '<platform>' platform."
+    )
+
+    for extra in ([], ["asdfasdf"]):
+        json_out = verify_cli_command([pixi, "list", "--manifest-path", manifest, "--json", *extra])
+        assert json.loads(json_out.stdout) == []
+        assert json_out.stderr == ""
+
+    for env_args, env_name in (([], "default"), (["-e", "populated"], "populated")):
+        verify_cli_command(
+            [pixi, "list", "--manifest-path", manifest, *env_args, "asdfasdf"],
+            ExitCode.FAILURE,
+            stderr_contains=(
+                f"no packages matching 'asdfasdf' found in '{env_name}' environment "
+                f"for '{CURRENT_PLATFORM}' platform"
+            ),
+        )
+
+
 def test_pixi_manifest_path(pixi: Path, tmp_pixi_workspace: Path) -> None:
     manifest_path = tmp_pixi_workspace / "pixi.toml"
 
