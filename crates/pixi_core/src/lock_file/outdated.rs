@@ -1,7 +1,7 @@
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, LazyLock},
 };
 
 use super::{
@@ -32,6 +32,7 @@ use pixi_manifest::{EnvironmentName, FeaturesExt, PixiPlatformName};
 use pixi_record::LockFileResolver;
 use pixi_uv_context::UvResolutionContext;
 use rattler_lock::{LockFile, LockedPackage};
+use regex::Regex;
 
 /// Cache for build-related resources that can be shared between
 /// satisfiability checking and PyPI resolution.
@@ -82,6 +83,9 @@ pub struct OutdatedEnvironments<'p> {
     /// longer exist in the workspace manifest. These environments should be
     /// removed from the lock-file.
     pub removed_environments: HashSet<String>,
+
+    /// why targets are out of date, as logged.
+    reasons: Vec<String>,
 
     /// Lazily initialized UV context for building dynamic metadata.
     /// This is shared between satisfiability checking and pypi resolution.
@@ -137,6 +141,7 @@ impl<'p> OutdatedEnvironments<'p> {
                 mut outdated_conda,
                 mut outdated_pypi,
                 disregard_locked_content,
+                mut reasons,
             },
             uv_context,
             build_caches,
@@ -156,6 +161,7 @@ impl<'p> OutdatedEnvironments<'p> {
             &outdated_conda,
             &mut conda_solve_groups_out_of_date,
             &mut pypi_solve_groups_out_of_date,
+            &mut reasons,
         );
 
         // Mark the rest of the environments out of date for all solve groups
@@ -199,8 +205,11 @@ impl<'p> OutdatedEnvironments<'p> {
             .map(|(name, _)| name.to_string())
             .filter(|name| workspace.environment(name.as_str()).is_none())
             .inspect(|name| {
-                tracing::info!(
-                    "environment '{name}' is out of date because it no longer exists in the manifest but is still present in the lock-file.",
+                note(
+                    &mut reasons,
+                    format!(
+                        "environment '{name}' is out of date because it no longer exists in the manifest but is still present in the lock-file"
+                    ),
                 );
             })
             .collect();
@@ -210,6 +219,7 @@ impl<'p> OutdatedEnvironments<'p> {
             pypi: outdated_pypi,
             disregard_locked_content,
             removed_environments,
+            reasons,
             uv_context,
             build_caches,
             static_metadata_cache,
@@ -222,6 +232,30 @@ impl<'p> OutdatedEnvironments<'p> {
     pub(crate) fn is_empty(&self) -> bool {
         self.conda.is_empty() && self.pypi.is_empty() && self.removed_environments.is_empty()
     }
+
+    /// warns with one reason, unless `-v` already logged them all.
+    pub(crate) fn warn_reason(&self) {
+        // targets finish in any order, so the first reason isn't stable.
+        if !tracing::enabled!(tracing::Level::INFO)
+            && let Some(reason) = self.reasons.iter().min()
+        {
+            // uv and build backends can put newlines in theirs.
+            let reason = reason.split_whitespace().join(" ");
+            match self.reasons.len() - 1 {
+                0 => tracing::warn!("{reason}"),
+                more => tracing::warn!("{reason} ({more} more, run with `-v` to see all)"),
+            }
+        }
+    }
+}
+
+fn note(reasons: &mut Vec<String>, reason: String) {
+    static USERINFO: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"://[^/\s@]+@").expect("valid regex"));
+
+    let reason = USERINFO.replace_all(&reason, "://****@").into_owned();
+    tracing::info!("{reason}");
+    reasons.push(reason);
 }
 
 #[derive(Debug, Default)]
@@ -229,6 +263,7 @@ struct UnsatisfiableTargets<'p> {
     outdated_conda: HashMap<Environment<'p>, HashSet<PixiPlatformName>>,
     outdated_pypi: HashMap<Environment<'p>, HashSet<PixiPlatformName>>,
     disregard_locked_content: DisregardLockedContent<'p>,
+    reasons: Vec<String>,
 }
 
 /// Find all targets (combination of environment and platform) who's
@@ -273,9 +308,12 @@ async fn find_unsatisfiable_targets<'p>(
 
         // Get the locked environment from the environment
         let Some(locked_environment) = lock_file.environment(environment.name().as_str()) else {
-            tracing::info!(
-                "environment '{0}' is out of date because it does not exist in the lock file.",
-                environment.name().fancy_display()
+            note(
+                &mut unsatisfiable_targets.reasons,
+                format!(
+                    "environment '{0}' is out of date because it does not exist in the lock file",
+                    environment.name().fancy_display()
+                ),
             );
 
             unsatisfiable_targets
@@ -291,9 +329,12 @@ async fn find_unsatisfiable_targets<'p>(
         if let Err(unsat) =
             verify_environment_satisfiability(&environment, locked_environment, resolver)
         {
-            tracing::info!(
-                "environment '{0}' is out of date because {unsat}",
-                environment.name().fancy_display()
+            note(
+                &mut unsatisfiable_targets.reasons,
+                format!(
+                    "environment '{0}' is out of date because {unsat}",
+                    environment.name().fancy_display()
+                ),
             );
 
             unsatisfiable_targets
@@ -408,9 +449,12 @@ async fn find_unsatisfiable_targets<'p>(
                         // remaining platforms will be skipped automatically.
                     }
                     Err(CommandDispatcherError::Failed(unsat)) if unsat.is_pypi_only() => {
-                        tracing::info!(
-                            "the pypi dependencies of environment '{0}' for platform {platform} are out of date because {unsat}",
-                            environment.name().fancy_display()
+                        note(
+                            &mut unsatisfiable_targets.reasons,
+                            format!(
+                                "the pypi dependencies of environment '{0}' for platform {platform} are out of date because {unsat}",
+                                environment.name().fancy_display()
+                            ),
                         );
 
                         unsatisfiable_targets
@@ -420,9 +464,12 @@ async fn find_unsatisfiable_targets<'p>(
                             .insert(platform);
                     }
                     Err(CommandDispatcherError::Failed(unsat)) => {
-                        tracing::info!(
-                            "the dependencies of environment '{0}' for platform {platform} are out of date because {unsat}",
-                            environment.name().fancy_display()
+                        note(
+                            &mut unsatisfiable_targets.reasons,
+                            format!(
+                                "the dependencies of environment '{0}' for platform {platform} are out of date because {unsat}",
+                                environment.name().fancy_display()
+                            ),
                         );
 
                         unsatisfiable_targets
@@ -460,9 +507,12 @@ async fn find_unsatisfiable_targets<'p>(
                 continue;
             };
 
-            tracing::info!(
-                "the dependencies of solve group '{0}' for platform {platform} are out of date because {unsat}",
-                solve_group.name(),
+            note(
+                &mut unsatisfiable_targets.reasons,
+                format!(
+                    "the dependencies of solve group '{0}' for platform {platform} are out of date because {unsat}",
+                    solve_group.name(),
+                ),
             );
 
             for env in solve_group.environments() {
@@ -481,9 +531,12 @@ async fn find_unsatisfiable_targets<'p>(
             continue;
         };
 
-        tracing::info!(
-            "the dependencies of environment '{0}' for platform {platform} are out of date because {unsat}",
-            individual_env.name().fancy_display(),
+        note(
+            &mut unsatisfiable_targets.reasons,
+            format!(
+                "the dependencies of environment '{0}' for platform {platform} are out of date because {unsat}",
+                individual_env.name().fancy_display(),
+            ),
         );
 
         unsatisfiable_targets
@@ -559,6 +612,7 @@ fn find_inconsistent_solve_groups<'p>(
     outdated_conda: &HashMap<Environment<'p>, HashSet<PixiPlatformName>>,
     conda_solve_groups_out_of_date: &mut HashMap<SolveGroup<'p>, HashSet<PixiPlatformName>>,
     pypi_solve_groups_out_of_date: &mut HashMap<SolveGroup<'p>, HashSet<PixiPlatformName>>,
+    reasons: &mut Vec<String>,
 ) {
     let solve_groups = project.solve_groups();
     let solve_groups_and_platforms = solve_groups.iter().flat_map(|solve_group| {
@@ -643,10 +697,13 @@ fn find_inconsistent_solve_groups<'p>(
 
         // If there is a mismatch there is a mismatch for the entire group
         if conda_package_mismatch {
-            tracing::info!(
-                "the locked conda packages in solve group {} are not consistent for all environments for platform {}",
-                consts::SOLVE_GROUP_STYLE.apply_to(solve_group.name()),
-                consts::PLATFORM_STYLE.apply_to(&platform)
+            note(
+                reasons,
+                format!(
+                    "the locked conda packages in solve group {} are not consistent for all environments for platform {}",
+                    consts::SOLVE_GROUP_STYLE.apply_to(solve_group.name()),
+                    consts::PLATFORM_STYLE.apply_to(&platform)
+                ),
             );
             conda_solve_groups_out_of_date
                 .entry(solve_group.clone())
@@ -655,15 +712,37 @@ fn find_inconsistent_solve_groups<'p>(
         }
 
         if pypi_package_mismatch && !conda_package_mismatch {
-            tracing::info!(
-                "the locked pypi packages in solve group {} are not consistent for all environments for platform {}",
-                consts::SOLVE_GROUP_STYLE.apply_to(solve_group.name()),
-                consts::PLATFORM_STYLE.apply_to(&platform)
+            note(
+                reasons,
+                format!(
+                    "the locked pypi packages in solve group {} are not consistent for all environments for platform {}",
+                    consts::SOLVE_GROUP_STYLE.apply_to(solve_group.name()),
+                    consts::PLATFORM_STYLE.apply_to(&platform)
+                ),
             );
             pypi_solve_groups_out_of_date
                 .entry(solve_group.clone())
                 .or_default()
                 .insert(platform);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn note_hides_url_credentials() {
+        let mut reasons = Vec::new();
+        note(
+            &mut reasons,
+            "https://me:p'w@a.com/x != git+https://token@b.com/y, 'c @ https://c.com/z@1'".into(),
+        );
+
+        insta::assert_snapshot!(
+            reasons[0],
+            @"https://****@a.com/x != git+https://****@b.com/y, 'c @ https://c.com/z@1'"
+        );
     }
 }

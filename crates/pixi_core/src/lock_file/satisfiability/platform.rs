@@ -940,7 +940,7 @@ async fn verify_package_platform_satisfiability(
         && !locked_pixi_records.is_empty()
     {
         return Err(CommandDispatcherError::Failed(Box::new(
-            PlatformUnsat::TooManyCondaPackages(Vec::new()),
+            PlatformUnsat::TooManyCondaPackages(locked_pixi_records.names().cloned().collect()),
         )));
     }
 

@@ -1270,6 +1270,45 @@ def test_pixi_manifest_path(pixi: Path, tmp_pixi_workspace: Path) -> None:
     )
 
 
+def test_locked_explains_stale_lock(pixi: Path, tmp_pixi_workspace: Path) -> None:
+    manifest = tmp_pixi_workspace / "pixi.toml"
+
+    def reported(workspace: str, *args: str) -> str:
+        manifest.write_text(workspace)
+        verify_cli_command([pixi, "lock"], cwd=tmp_pixi_workspace)
+        manifest.write_text(workspace + '\n[dependencies]\nzlib = ">=2"\n')
+        result = verify_cli_command(
+            [pixi, "list", "--json", "--locked", "--color", "never", *args],
+            ExitCode.FAILURE,
+            cwd=tmp_pixi_workspace,
+            env={"RUST_LOG": ""},
+            stderr_contains="lock file not up-to-date",
+        )
+        assert not result.stdout
+        return "\n".join(line.strip() for line in result.stderr.splitlines() if "zlib" in line)
+
+    single = '[workspace]\nchannels = []\nplatforms = ["linux-64"]\n'
+    assert reported(single) == snapshot(
+        "WARN the dependencies of environment 'default' for platform linux-64 are out of date because the requirement 'zlib >=2' could not be satisfied (required by '<environment>')"
+    )
+    assert reported(single, "-q") == ""
+
+    several = """
+[workspace]
+channels = []
+platforms = ["win-64", "linux-64"]
+
+[environments]
+qa = []
+ci = []
+"""
+    assert reported(several) == snapshot(
+        "WARN the dependencies of environment 'ci' for platform linux-64 are out of date because the requirement 'zlib >=2' could not be satisfied (required by '<environment>') (5 more, run with `-v` to see all)"
+    )
+    # `-v` already logs all six, so no extra warning
+    assert reported(several, "-v").count("zlib") == 6
+
+
 def test_pixi_lock(pixi: Path, tmp_pixi_workspace: Path, dummy_channel_1: str) -> None:
     manifest_path = tmp_pixi_workspace / "pixi.toml"
     lock_file_path = tmp_pixi_workspace / "pixi.lock"
