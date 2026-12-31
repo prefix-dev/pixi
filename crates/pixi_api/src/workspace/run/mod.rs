@@ -33,8 +33,8 @@ use pixi_manifest::{EnvironmentName, PixiPlatformName};
 use pixi_task::{
     AmbiguousTask, CacheUpdateError, CanSkip, DisambiguationSource, ExecutableTask,
     FailedToParseShellScript, InputHashesError, InvalidWorkingDirectory, ManifestEnvironment,
-    PreferExecutable, SearchEnvironments, StepError, TaskAndEnvironment, TaskGraph, TaskGraphError,
-    WorkspacePlatformResolver, get_task_env,
+    MissingTaskFilesError, PreferExecutable, SearchEnvironments, StepError, TaskAndEnvironment,
+    TaskGraph, TaskGraphError, WorkspacePlatformResolver, get_task_env,
 };
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -68,6 +68,10 @@ pub struct RunOptions {
 
     /// Only print the commands that would run.
     pub dry_run: bool,
+
+    /// Fail if a task's `inputs` or `outputs` globs match no files.
+    #[serde(default)]
+    pub fail_on_missing_files: bool,
 
     pub lock_file_usage: LockFileUsage,
 
@@ -138,6 +142,10 @@ pub enum RunError {
     #[error(transparent)]
     #[diagnostic(transparent)]
     CacheUpdate(#[from] CacheUpdateError),
+
+    #[error(transparent)]
+    #[diagnostic(transparent)]
+    MissingTaskFiles(#[from] MissingTaskFilesError),
 }
 
 impl From<StepError> for RunError {
@@ -405,12 +413,16 @@ pub async fn run<'p, I: Interface>(
         }
         task_idx += 1;
 
-        // Compute post-run hash, warn on missing globs, and update the cache
+        // Compute post-run hash, check or warn on missing globs, and update the cache
         let post_hash = executable_task
             .compute_post_run_hash(lock_file.as_lock_file(), task_cache)
             .await?;
         if let Some(ref hash) = post_hash {
-            executable_task.warn_on_missing_globs(hash);
+            if options.fail_on_missing_files {
+                executable_task.check_missing_globs(hash)?;
+            } else {
+                executable_task.warn_on_missing_globs(hash);
+            }
         }
         executable_task.save_cache(post_hash).await?;
     }

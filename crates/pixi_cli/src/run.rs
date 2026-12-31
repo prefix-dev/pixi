@@ -204,6 +204,10 @@ pub struct Args {
     #[clap(short = 'n', long)]
     pub dry_run: bool,
 
+    /// Fail if a task's `inputs` or `outputs` globs match no files
+    #[arg(long, env = "PIXI_FAIL_ON_MISSING_FILES")]
+    pub fail_on_missing_files: bool,
+
     #[clap(long, action = clap::ArgAction::HelpLong)]
     pub help: Option<bool>,
 
@@ -465,6 +469,7 @@ async fn execute_inner(mut args: Args) -> Result<ExitCode, RunCommandError> {
         skip_deps: args.skip_deps,
         templated: args.templated,
         dry_run: args.dry_run,
+        fail_on_missing_files: args.fail_on_missing_files,
         lock_file_usage: requested_lock_file_usage,
         no_install: args.lock_and_install_config.no_install(),
         custom_commands: stdin_script_command

@@ -70,6 +70,30 @@ pub enum CacheUpdateError {
     Serialization(#[from] serde_json::Error),
 }
 
+fn format_globs(globs: &[String]) -> String {
+    globs.iter().map(|g| format!("`{g}`")).join(", ")
+}
+
+#[derive(Debug, Error, Diagnostic)]
+pub enum MissingTaskFilesError {
+    #[error("no files matched the input globs for task '{task}': {}", format_globs(.globs))]
+    Inputs { task: String, globs: Vec<String> },
+
+    #[error("no files matched the output globs for task '{task}': {}", format_globs(.globs))]
+    Outputs { task: String, globs: Vec<String> },
+
+    #[error(
+        "no files matched the input globs ({}) or output globs ({}) for task '{task}'",
+        format_globs(.inputs),
+        format_globs(.outputs),
+    )]
+    InputsAndOutputs {
+        task: String,
+        inputs: Vec<String>,
+        outputs: Vec<String>,
+    },
+}
+
 pub enum CanSkip {
     Yes,
     No(Option<TaskHash>),
@@ -250,48 +274,70 @@ impl<'p, 's> ExecutableTask<'p, 's> {
         Ok(Some(hash))
     }
 
+    fn missing_globs(&self, post_hash: &TaskHash) -> (Vec<String>, Vec<String>) {
+        let Some(exe) = self.task().as_execute() else {
+            return (Vec::new(), Vec::new());
+        };
+        let render = |patterns: Option<&pixi_manifest::task::GlobPatterns>, present: bool| {
+            if present {
+                return Vec::new();
+            }
+            patterns
+                .map(|p| {
+                    p.render(&self.render_context())
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|g| g.inner().to_owned())
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        (
+            render(exe.inputs.as_ref(), post_hash.inputs.is_some()),
+            render(exe.outputs.as_ref(), post_hash.outputs.is_some()),
+        )
+    }
+
     /// Emit warnings for missing input/output globs given a computed hash.
     pub fn warn_on_missing_globs(&self, post_hash: &TaskHash) {
-        let (rendered_inputs, rendered_outputs) = match self.task().as_execute() {
-            Some(exe) => {
-                let context = self.render_context();
-                let ins = exe
-                    .inputs
-                    .as_ref()
-                    .map(|p| p.render(&context).unwrap_or_default());
-                let outs = exe
-                    .outputs
-                    .as_ref()
-                    .map(|p| p.render(&context).unwrap_or_default());
-                (ins, outs)
-            }
-            None => (None, None),
-        };
+        let (inputs, outputs) = self.missing_globs(post_hash);
 
-        // Outputs warning
-        if rendered_outputs.is_some()
-            && post_hash.outputs.is_none()
-            && let Some(globs) = rendered_outputs.as_ref()
-        {
+        if !outputs.is_empty() {
             tracing::warn!(
                 "No files matched the output globs for task '{}'",
                 self.name().unwrap_or_default()
             );
-            let formatted = globs.iter().map(|g| format!("`{}`", g.inner())).join(", ");
-            tracing::warn!("Output globs: {}", formatted);
+            tracing::warn!("Output globs: {}", format_globs(&outputs));
         }
 
-        // Inputs warning
-        if rendered_inputs.is_some()
-            && post_hash.inputs.is_none()
-            && let Some(globs) = rendered_inputs.as_ref()
-        {
+        if !inputs.is_empty() {
             tracing::warn!(
                 "No files matched the input globs for task '{}'",
                 self.name().unwrap_or_default()
             );
-            let formatted = globs.iter().map(|g| format!("`{}`", g.inner())).join(", ");
-            tracing::warn!("Input globs: {}", formatted);
+            tracing::warn!("Input globs: {}", format_globs(&inputs));
+        }
+    }
+
+    /// Return an error if any configured input or output globs matched no files.
+    pub fn check_missing_globs(&self, post_hash: &TaskHash) -> Result<(), MissingTaskFilesError> {
+        let (inputs, outputs) = self.missing_globs(post_hash);
+        let task = self.name().unwrap_or_default().to_string();
+        match (inputs.is_empty(), outputs.is_empty()) {
+            (true, true) => Ok(()),
+            (false, true) => Err(MissingTaskFilesError::Inputs {
+                task,
+                globs: inputs,
+            }),
+            (true, false) => Err(MissingTaskFilesError::Outputs {
+                task,
+                globs: outputs,
+            }),
+            (false, false) => Err(MissingTaskFilesError::InputsAndOutputs {
+                task,
+                inputs,
+                outputs,
+            }),
         }
     }
 
@@ -587,6 +633,88 @@ mod tests {
             cache_file
         );
         assert!(entries.next_entry().await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn check_missing_globs_reports_unmatched_inputs_and_outputs() {
+        let tmp = tempfile::tempdir().unwrap();
+        let workspace = workspace_at(
+            tmp.path(),
+            r#"
+missing_in = { cmd = "echo hi", inputs = ["in.txt"] }
+missing_out = { cmd = "echo hi", outputs = ["out.txt"] }
+missing_both = { cmd = "echo hi", inputs = ["in.txt"], outputs = ["out.txt"] }
+negated = { cmd = "echo hi", inputs = ["*.txt", "!ok.txt"] }
+templated = { cmd = "echo hi", args = ["name"], inputs = ["{{ name }}.txt"] }
+empty_globs = { cmd = "echo hi", inputs = [], outputs = [] }
+present = { cmd = "echo hi", inputs = ["ok.txt"], outputs = ["ok.txt"] }
+"#,
+        );
+        tokio_fs::write(tmp.path().join("ok.txt"), "ok")
+            .await
+            .unwrap();
+        let lock_file = LockFile::default();
+
+        for (name, expected) in [
+            (
+                "missing_in",
+                "no files matched the input globs for task 'missing_in': `in.txt`",
+            ),
+            (
+                "missing_out",
+                "no files matched the output globs for task 'missing_out': `out.txt`",
+            ),
+            (
+                "missing_both",
+                "no files matched the input globs (`in.txt`) or output globs (`out.txt`) for task 'missing_both'",
+            ),
+            (
+                "negated",
+                "no files matched the input globs for task 'negated': `*.txt`, `!ok.txt`",
+            ),
+        ] {
+            let task = task_from_snippet(&workspace, name);
+            let hash = task
+                .compute_post_run_hash(&lock_file, None)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                task.check_missing_globs(&hash).unwrap_err().to_string(),
+                expected
+            );
+        }
+
+        let mut templated = task_from_snippet(&workspace, "templated");
+        templated.args = ArgValues::TypedArgs {
+            args: vec![pixi_manifest::task::TypedArg {
+                name: "name".to_string(),
+                value: "missing".to_string(),
+            }],
+            extra: vec![],
+        };
+        let hash = templated
+            .compute_post_run_hash(&lock_file, None)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            templated
+                .check_missing_globs(&hash)
+                .unwrap_err()
+                .to_string(),
+            "no files matched the input globs for task 'templated': `missing.txt`"
+        );
+
+        for name in ["empty_globs", "present"] {
+            let task = task_from_snippet(&workspace, name);
+            let hash = task
+                .compute_post_run_hash(&lock_file, None)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(task.check_missing_globs(&hash).is_ok(), "{name}");
+        }
     }
 
     const PROJECT_BOILERPLATE: &str = r#"

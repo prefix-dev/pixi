@@ -1972,6 +1972,58 @@ def test_task_inputs_outputs_missing_no_initial_cache(
     )
 
 
+@pytest.mark.parametrize("in_out", ["input", "output"])
+def test_task_fail_on_missing_files(pixi: Path, tmp_pixi_workspace: Path, in_out: str) -> None:
+    manifest_path = tmp_pixi_workspace / "pixi.toml"
+    manifest_content = tomli.loads(EMPTY_BOILERPLATE_PROJECT)
+    manifest_content["tasks"] = {
+        "producer": {
+            "cmd": "echo producer-ran",
+            f"{in_out}s": ["missing.txt"],
+        },
+        "consumer": {
+            "cmd": "echo consumer-ran",
+            "depends-on": ["producer"],
+        },
+    }
+    manifest_path.write_text(tomli_w.dumps(manifest_content))
+
+    expected_err = f"no files matched the {in_out} globs for task 'producer': `missing.txt`"
+
+    verify_cli_command(
+        [pixi, "run", "--manifest-path", manifest_path, "--fail-on-missing-files", "consumer"],
+        ExitCode.FAILURE,
+        stdout_contains="producer-ran",
+        stdout_excludes="consumer-ran",
+        stderr_contains=expected_err,
+        stderr_excludes=f"No files matched the {in_out} globs",
+    )
+
+    verify_cli_command(
+        [pixi, "run", "--manifest-path", manifest_path, "producer"],
+        ExitCode.FAILURE,
+        env={"PIXI_FAIL_ON_MISSING_FILES": "true"},
+        stdout_contains="producer-ran",
+        stderr_contains=expected_err,
+        stderr_excludes="cache hit",
+    )
+
+    verify_cli_command(
+        [pixi, "run", "--manifest-path", manifest_path, "producer"],
+        ExitCode.SUCCESS,
+        env={"PIXI_FAIL_ON_MISSING_FILES": "false"},
+        stdout_contains="producer-ran",
+        stderr_contains=f"No files matched the {in_out} globs",
+    )
+
+    (tmp_pixi_workspace / "missing.txt").write_text("present")
+    verify_cli_command(
+        [pixi, "run", "--manifest-path", manifest_path, "--fail-on-missing-files", "consumer"],
+        ExitCode.SUCCESS,
+        stdout_contains=["producer-ran", "consumer-ran"],
+    )
+
+
 def test_run_without_task_lists_only_environments_with_the_platform(
     pixi: Path, tmp_pixi_workspace: Path
 ) -> None:

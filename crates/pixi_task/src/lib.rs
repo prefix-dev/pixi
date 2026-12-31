@@ -8,8 +8,8 @@ pub use pixi_manifest::{Task, TaskName};
 pub use task_hash::{ComputationHash, InputHashes, InputHashesError, TaskHash};
 
 pub use executable_task::{
-    CacheUpdateError, CanSkip, ExecutableTask, FailedToParseShellScript, TaskExecutionError,
-    get_task_env,
+    CacheUpdateError, CanSkip, ExecutableTask, FailedToParseShellScript, MissingTaskFilesError,
+    TaskExecutionError, get_task_env,
 };
 pub use pixi_task_resolve::{
     AmbiguousTask, DisambiguationError, DisambiguationSource, FindTaskError, FindTaskSource,
