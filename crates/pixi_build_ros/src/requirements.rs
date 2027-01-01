@@ -413,6 +413,10 @@ impl Rules {
         } else {
             build.extend(had);
         }
+        // emscripten-forge splits off Python's headers
+        if emscripten && host.contains("python") {
+            host.spec("python-dev");
+        }
         if host.contains(&self.conda_name("pybind11_vendor")) {
             host.spec("pybind11");
         }

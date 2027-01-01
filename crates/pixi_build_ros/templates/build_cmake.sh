@@ -133,17 +133,9 @@ EXTRA_CMAKE_ARGS="${EXTRA_CMAKE_ARGS:-}"
 if [[ $target_platform =~ emscripten.* ]]; then
   export CONDA_BUILD_CROSS_COMPILATION="1"
   PYTHON_EXECUTABLE=$BUILD_PREFIX/bin/python$PY_VER
-  echo "set_property(GLOBAL PROPERTY TARGET_SUPPORTS_SHARED_LIBS TRUE)"> $SRC_DIR/__vinca_shared_lib_patch.cmake
-  echo "set(CMAKE_STRIP FALSE)  # used by default in pybind11 on .so modules">> $SRC_DIR/__vinca_shared_lib_patch.cmake
+  echo "set(CMAKE_STRIP FALSE)  # used by default in pybind11 on .so modules"> $SRC_DIR/__vinca_shared_lib_patch.cmake
   echo "set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE BOTH)  # fixes an error where numpy header files are not found correctly">> $SRC_DIR/__vinca_shared_lib_patch.cmake
-
-  # No pthreads and no Asyncify: neither works with side modules loaded by dlopen()
-  SIDE_MODULE_FLAGS="-s ASSERTIONS=1 -s SIDE_MODULE=1 -sWASM_BIGINT -s ALLOW_MEMORY_GROWTH=1"
-  # SHARED_MODULE: CMake's MODULE libraries, e.g. pybind11 extensions
-  for KIND in SHARED_LIBRARY_CREATE_C SHARED_LIBRARY_CREATE_CXX SHARED_MODULE_CREATE_C SHARED_MODULE_CREATE_CXX; do
-    echo "set(CMAKE_${KIND}_FLAGS \"$SIDE_MODULE_FLAGS \")">> $SRC_DIR/__vinca_shared_lib_patch.cmake
-  done
-  echo "set(CMAKE_EXE_LINKER_FLAGS \"-sMAIN_MODULE=1 -sASSERTIONS=1 -fexceptions -lembind -sWASM_BIGINT -sALLOW_MEMORY_GROWTH=1 -L$SRC_DIR/build -L$PREFIX/lib\")  # remove SIDE_MODULE from exe linker flags">> $SRC_DIR/__vinca_shared_lib_patch.cmake
+  echo "set(CMAKE_EXE_LINKER_FLAGS \"-sMAIN_MODULE=1 -sALLOW_MEMORY_GROWTH=1 -L$SRC_DIR/build -L$PREFIX/lib\")">> $SRC_DIR/__vinca_shared_lib_patch.cmake
 
   # rmw_zenoh_pico then connects by WebSocket; a browser has no TCP sockets
   export EMCC_CFLAGS="${EMCC_CFLAGS:-} -DZENOH_EMSCRIPTEN"
