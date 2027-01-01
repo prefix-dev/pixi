@@ -28,6 +28,10 @@ else
   export LINK=$CXX
 fi
 
+if [[ "${target_platform}" == emscripten-* ]]; then
+  unset -f cmake  # emsdk's activation wraps every cmake call in emcmake
+fi
+
 # If defined, can use a custom CMake build directory which can be useful
 # to avoid too long path problems on windows
 if [[ -n "${VINCA_CUSTOM_CMAKE_BUILD_DIR:-}" ]]; then
@@ -129,28 +133,34 @@ EXTRA_CMAKE_ARGS="${EXTRA_CMAKE_ARGS:-}"
 if [[ $target_platform =~ emscripten.* ]]; then
   export CONDA_BUILD_CROSS_COMPILATION="1"
   PYTHON_EXECUTABLE=$BUILD_PREFIX/bin/python$PY_VER
-  echo "set_property(GLOBAL PROPERTY TARGET_SUPPORTS_SHARED_LIBS TRUE)"> $SRC_DIR/__vinca_shared_lib_patch.cmake
-  echo "set(CMAKE_STRIP FALSE)  # used by default in pybind11 on .so modules">> $SRC_DIR/__vinca_shared_lib_patch.cmake
+  echo "set(CMAKE_STRIP FALSE)  # used by default in pybind11 on .so modules"> $SRC_DIR/__vinca_shared_lib_patch.cmake
   echo "set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE BOTH)  # fixes an error where numpy header files are not found correctly">> $SRC_DIR/__vinca_shared_lib_patch.cmake
+  echo "set(CMAKE_EXE_LINKER_FLAGS \"-sMAIN_MODULE=1 -sALLOW_MEMORY_GROWTH=1 -L$SRC_DIR/build -L$PREFIX/lib\")">> $SRC_DIR/__vinca_shared_lib_patch.cmake
 
-  echo "set(CMAKE_SHARED_LIBRARY_CREATE_C_FLAGS \"-s ASSERTIONS=1 -s SIDE_MODULE=1 -sWASM_BIGINT -s USE_PTHREADS=0 -s ALLOW_MEMORY_GROWTH=1 -s DEMANGLE_SUPPORT=1 \")">> $SRC_DIR/__vinca_shared_lib_patch.cmake
-  echo "set(CMAKE_SHARED_LIBRARY_CREATE_CXX_FLAGS \"-s ASSERTIONS=1 -s SIDE_MODULE=1 -sWASM_BIGINT -s USE_PTHREADS=0 -s ALLOW_MEMORY_GROWTH=1 -s DEMANGLE_SUPPORT=1 \")">> $SRC_DIR/__vinca_shared_lib_patch.cmake
-  echo "set(CMAKE_EXE_LINKER_FLAGS \"-sMAIN_MODULE=1 -sASSERTIONS=1 -fexceptions -lembind -sWASM_BIGINT -s USE_PTHREADS=0 -sALLOW_MEMORY_GROWTH=1 -s DEMANGLE_SUPPORT=1 -L$SRC_DIR/build -L$PREFIX/lib\")  # remove SIDE_MODULE from exe linker flags">> $SRC_DIR/__vinca_shared_lib_patch.cmake
+  # rmw_zenoh_pico then connects by WebSocket; a browser has no TCP sockets
+  export EMCC_CFLAGS="${EMCC_CFLAGS:-} -DZENOH_EMSCRIPTEN"
+
+  # The only RMW for the browser, and its typesupport packages
+  export STATIC_ROSIDL_TYPESUPPORT_C=${STATIC_ROSIDL_TYPESUPPORT_C:-rosidl_typesupport_microxrcedds_c}
+  export STATIC_ROSIDL_TYPESUPPORT_CPP=${STATIC_ROSIDL_TYPESUPPORT_CPP:-rosidl_typesupport_microxrcedds_cpp}
+  # Message packages don't export these to their dependents, so find them here; not in
+  # message packages themselves, where it breaks the order of the exported targets
+  if ! grep -q "rosidl_generate_interfaces(" "@(source_dir)/CMakeLists.txt"; then
+    for TYPESUPPORT in $STATIC_ROSIDL_TYPESUPPORT_C $STATIC_ROSIDL_TYPESUPPORT_CPP; do
+      echo "find_package($TYPESUPPORT QUIET)">> $SRC_DIR/__vinca_shared_lib_patch.cmake
+    done
+  fi
 
   export BUILD_TYPE="Debug"
   EXTRA_CMAKE_ARGS=" \
       -DPYTHON_SOABI="cpython-${ROS_PYTHON_VERSION//./}-wasm32-emscripten" \
-      -DRMW_IMPLEMENTATION=rmw_wasm_cpp \
+      -DRMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_zenoh_pico} \
       -DCMAKE_FIND_ROOT_PATH=$PREFIX \
       -DCMAKE_POSITION_INDEPENDENT_CODE=TRUE \
       -DCMAKE_PROJECT_INCLUDE=$SRC_DIR/__vinca_shared_lib_patch.cmake \
   "
 
-  unset -f cmake
   export CMAKE_GEN="emcmake cmake"
-
-  export STATIC_ROSIDL_TYPESUPPORT_C=rosidl_typesupport_introspection_c
-  export STATIC_ROSIDL_TYPESUPPORT_CPP=rosidl_typesupport_introspection_cpp
 else
   export BUILD_TYPE="Release"
   export CMAKE_GEN="cmake"

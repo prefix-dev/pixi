@@ -413,10 +413,9 @@ impl Rules {
         } else {
             build.extend(had);
         }
-        // Emscripten resolves the generators out of `build`
-        let generators = self.conda_name("rosidl_default_generators");
-        if emscripten && host.contains(&generators) {
-            build.spec(generators);
+        // emscripten-forge splits off Python's headers
+        if emscripten && host.contains("python") {
+            host.spec("python-dev");
         }
         if host.contains(&self.conda_name("pybind11_vendor")) {
             host.spec("pybind11");
