@@ -28,6 +28,10 @@ else
   export LINK=$CXX
 fi
 
+if [[ "${target_platform}" == emscripten-* ]]; then
+  unset -f cmake  # emsdk's activation wraps every cmake call in emcmake
+fi
+
 # If defined, can use a custom CMake build directory which can be useful
 # to avoid too long path problems on windows
 if [[ -n "${VINCA_CUSTOM_CMAKE_BUILD_DIR:-}" ]]; then
@@ -164,7 +168,6 @@ if [[ $target_platform =~ emscripten.* ]]; then
       -DCMAKE_PROJECT_INCLUDE=$SRC_DIR/__vinca_shared_lib_patch.cmake \
   "
 
-  unset -f cmake
   export CMAKE_GEN="emcmake cmake"
 else
   export BUILD_TYPE="Release"
