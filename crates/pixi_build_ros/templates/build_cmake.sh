@@ -140,13 +140,13 @@ if [[ $target_platform =~ emscripten.* ]]; then
   # rmw_zenoh_pico then connects by WebSocket; a browser has no TCP sockets
   export EMCC_CFLAGS="${EMCC_CFLAGS:-} -DZENOH_EMSCRIPTEN"
 
-  # The RMW and typesupport packages to build with, from the build environment
-  export STATIC_ROSIDL_TYPESUPPORT_C=${VINCA_EMSCRIPTEN_STATIC_TYPESUPPORT_C:-rosidl_typesupport_introspection_c}
-  export STATIC_ROSIDL_TYPESUPPORT_CPP=${VINCA_EMSCRIPTEN_STATIC_TYPESUPPORT_CPP:-rosidl_typesupport_introspection_cpp}
+  # The only RMW for the browser, and its typesupport packages
+  export STATIC_ROSIDL_TYPESUPPORT_C=${STATIC_ROSIDL_TYPESUPPORT_C:-rosidl_typesupport_microxrcedds_c}
+  export STATIC_ROSIDL_TYPESUPPORT_CPP=${STATIC_ROSIDL_TYPESUPPORT_CPP:-rosidl_typesupport_microxrcedds_cpp}
   # Message packages don't export these to their dependents, so find them here; not in
   # message packages themselves, where it breaks the order of the exported targets
   if ! grep -q "rosidl_generate_interfaces(" "@(source_dir)/CMakeLists.txt"; then
-    for TYPESUPPORT in ${VINCA_EMSCRIPTEN_STATIC_TYPESUPPORT_C:-} ${VINCA_EMSCRIPTEN_STATIC_TYPESUPPORT_CPP:-}; do
+    for TYPESUPPORT in $STATIC_ROSIDL_TYPESUPPORT_C $STATIC_ROSIDL_TYPESUPPORT_CPP; do
       echo "find_package($TYPESUPPORT QUIET)">> $SRC_DIR/__vinca_shared_lib_patch.cmake
     done
   fi
@@ -154,7 +154,7 @@ if [[ $target_platform =~ emscripten.* ]]; then
   export BUILD_TYPE="Debug"
   EXTRA_CMAKE_ARGS=" \
       -DPYTHON_SOABI="cpython-${ROS_PYTHON_VERSION//./}-wasm32-emscripten" \
-      -DRMW_IMPLEMENTATION=${VINCA_EMSCRIPTEN_RMW_IMPLEMENTATION:-rmw_wasm_cpp} \
+      -DRMW_IMPLEMENTATION=${RMW_IMPLEMENTATION:-rmw_zenoh_pico} \
       -DCMAKE_FIND_ROOT_PATH=$PREFIX \
       -DCMAKE_POSITION_INDEPENDENT_CODE=TRUE \
       -DCMAKE_PROJECT_INCLUDE=$SRC_DIR/__vinca_shared_lib_patch.cmake \
